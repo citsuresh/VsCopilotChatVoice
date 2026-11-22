@@ -499,6 +499,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length == 1 && args[0] == "--pill-host-probe") return PillHostRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-host-protocol-probe") return PillHostProtocolRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-anchor-probe") return PillAnchorRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--pill-measure-probe") return PillMeasureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-window-visible-probe") return PillWindowRegressionTests.Visible();
         if (args.Length >= 1 && args[0] == "--reply-history-probe") return ReplyHistoryRegressionTests.Run(args);
         if (args.Length >= 1 && args[0] == "--speech-options-probe") return SpeechOptionsRegressionTests.Run(args);

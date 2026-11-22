@@ -15,5 +15,6 @@
     <Compile Include="..\Shared\PillHostController.cs" Link="Shared\PillHostController.cs" />
     <Compile Include="..\Shared\PillHostProtocol.cs" Link="Shared\PillHostProtocol.cs" />
     <Compile Include="..\Shared\PillAnchorMapper.cs" Link="Shared\PillAnchorMapper.cs" />
+    <Compile Include="..\Shared\PillChatMeasure.cs" Link="Shared\PillChatMeasure.cs" />
   </ItemGroup>
 </Project>

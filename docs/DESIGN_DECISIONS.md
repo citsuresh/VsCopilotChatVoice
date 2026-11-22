@@ -1142,3 +1142,23 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
   are not built. Live checks (follow-the-chat, High Contrast, notice timing, live microphone, Phase 5 gestures) remain gated.
 - **Verification:** Isolated no-deploy build; protocol 264, host 66, pill 151, anchor 34, window 108, settings 155 pass;
   the VSIX project compiles.
+
+## 2026-11-22 - Prompt-textbox measurer: read-only UIA on a background thread, host-owned, textbox-only anchor
+
+- **Decision:** `PillHost` measures the originating chat itself. `PillChatReader` (read-only UI Automation, no input, focus
+  or scrolling) finds the single visible Edit named "Ask Copilot" and uses its `WpfTextViewHost` parent as the prompt
+  textbox (the edit alone is only the text view). It reads geometry, owner, monitor work area, DPI, minimized state, whether
+  another process's window covers six sample points, and the draft line rectangles; one character is read to learn whether
+  the draft is empty and is discarded. `PillChatPoller` runs it every 250 ms on an MTA background thread into a
+  `PillMeasurementCache`; a reading older than 1.5 s counts as none, so a stalled chat hides the pill. A change posts
+  `Refresh` to the dispatcher; a vanished window ends the host. The UI-thread placement source only reads the cache.
+- **Modes:** `--measure-once <hwnd>` is read-only and prints numbers; `--chat-hwnd <hwnd>` paints and, like
+  `--test-anchor`, needs `VSCOPILOTCHATVOICE_PILL_UI=1`. The handle must be a devenv.exe window. ControlsTop stays null
+  because the real controls row (attach, picker, mic, send) lies below the textbox.
+- **Alternatives rejected:** Calling UIA on the UI thread (a 150 ms tree search would freeze the pill); anchoring to the
+  Edit (too narrow); anchoring to the whole tool window (user wants the textbox); in-process measurement in the VSIX.
+- **Finding:** On the real Exp chat at 150% the textbox host is 798x39 px (26 DIP), shorter than the 54 px a 32 DIP pill
+  plus 4 DIP gap needs, so a single-line draft box hides the pill as NoRoom. Placement was not changed; the options
+  (overlay the empty box, shrink further, use the strip above) await a user decision.
+- **Verification:** Isolated no-deploy build; `--pill-measure-probe` 61, anchor 34, host 66, protocol 264 pass;
+  `--measure-once` run on the real Exp window (no painting). Live follow-the-chat remains gated.

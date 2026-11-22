@@ -14,22 +14,41 @@ namespace VsCopilotChatVoice.PillHost;
 // the pill first) when input ends, on `quit`, or on any failure. Exit codes: 0 normal, 2 the controller faulted, 3 an
 // unhandled error, 4 a refused argument.
 //
-// Until a measurer for the real chat prompt textbox exists the host has no anchor, so the pill stays hidden. For gated
-// manual checks, `--test-anchor <left,top,right,bottom>` supplies a fixed textbox rectangle in device pixels; it is refused
-// unless VSCOPILOTCHATVOICE_PILL_UI=1 is set, so the pill cannot be painted by accident.
+// Without an anchor the host has nothing to attach to, so the pill stays hidden. Three modes, all refused with exit code 4
+// when malformed:
+//   --measure-once <hwnd>       read-only: prints the measured prompt textbox geometry and the placement result as numbers
+//                               and exits (no window is created, nothing is painted, no text is printed).
+//   --chat-hwnd <hwnd>          follows the prompt textbox of that Visual Studio window (read-only UI Automation on a
+//                               background thread; the pill hides when the textbox is missing, clipped, covered or stale).
+//   --test-anchor <l,t,r,b>     a fixed textbox rectangle in device pixels.
+// The last two paint on screen and are refused unless VSCOPILOTCHATVOICE_PILL_UI=1 is set, so the pill cannot be painted by
+// accident. <hwnd> is hexadecimal (0x optional) and must be a devenv.exe window.
 internal static class Program
 {
     private const double LevelFloor = 0;
+    private const int MeasureIntervalMilliseconds = 250;
+    private static bool measuring = true;
 
     [STAThread]
     private static int Main(string[] args)
     {
         PillChatMeasurement? fixedAnchor = null;
+        IntPtr chatWindow = IntPtr.Zero;
         if (args.Length != 0)
         {
-            if (args.Length != 2 || args[0] != "--test-anchor" || Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_PILL_UI") != "1") return 4;
-            fixedAnchor = ParseAnchor(args[1]);
-            if (fixedAnchor == null) return 4;
+            if (args.Length != 2) return 4;
+            if (args[0] == "--measure-once") return MeasureOnce(args[1]);
+            if (Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_PILL_UI") != "1") return 4;
+            if (args[0] == "--test-anchor")
+            {
+                fixedAnchor = ParseAnchor(args[1]);
+                if (fixedAnchor == null) return 4;
+            }
+            else if (args[0] == "--chat-hwnd")
+            {
+                if (!TryParseChatWindow(args[1], out chatWindow)) return 4;
+            }
+            else return 4;
         }
 
         int exitCode = 0;
@@ -40,8 +59,9 @@ internal static class Program
             double level = LevelFloor;
             Stopwatch clock = Stopwatch.StartNew();
             PillAppearanceResult appearance = PillAppearance.Resolve(null, PillAppearance.DefaultOpacity, SystemParameters.HighContrast);
+            PillMeasurementCache measurements = new PillMeasurementCache();
             PillHostController controller = new PillHostController(window,
-                () => PillAnchorMapper.ToPlacementInput(fixedAnchor),
+                () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.Get(clock.ElapsedMilliseconds)),
                 () => Volatile.Read(ref level),
                 appearance, PillWindow.WidthDipFor, PillWindow.PillHeightDip);
 
@@ -49,6 +69,7 @@ internal static class Program
             void Finish(int code)
             {
                 if (exitCode == 0) exitCode = code;
+                Volatile.Write(ref measuring, false);
                 controller.Shutdown();
                 dispatcher.BeginInvokeShutdown(DispatcherPriority.Send);
             }
@@ -93,6 +114,35 @@ internal static class Program
             { IsBackground = true, Name = "PillHostInput" };
             reader.Start();
 
+            if (chatWindow != IntPtr.Zero)
+            {
+                PillChatReader chat = new PillChatReader(chatWindow, Process.GetCurrentProcess().Id);
+                PillChatPoller poller = new PillChatPoller(chat.Read, measurements);
+                Thread measurer = new Thread(() =>
+                {
+                    while (Volatile.Read(ref measuring))
+                    {
+                        bool changed = poller.Poll(clock.ElapsedMilliseconds);
+                        if (chat.WindowGone)
+                        {
+                            dispatcher.BeginInvoke(new Action(() => Finish(0)));
+                            return;
+                        }
+                        // Scroll, move, resize, minimize, DPI change or covering: redraw (or hide) at the new place.
+                        if (changed)
+                            dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                controller.Refresh();
+                                if (controller.Faulted) Finish(2);
+                            }));
+                        Thread.Sleep(MeasureIntervalMilliseconds);
+                    }
+                })
+                { IsBackground = true, Name = "PillHostMeasurer" };
+                measurer.SetApartmentState(ApartmentState.MTA);
+                measurer.Start();
+            }
+
             Dispatcher.Run();
             timer.Stop();
         }
@@ -127,6 +177,36 @@ internal static class Program
 
     private static string Trim(System.Text.StringBuilder text) =>
         text.Length > 0 && text[text.Length - 1] == '\r' ? text.ToString(0, text.Length - 1) : text.ToString();
+
+    private static bool TryParseChatWindow(string text, out IntPtr window) => PillChatReader.TryParseDevenvWindow(text, out window);
+
+    // Read-only check of the real measurer: prints geometry, flags and the placement of the compact Listening pill as numbers
+    // and words only (never draft or chat text), then exits. Exit codes: 0 measured, 4 refused argument, 6 not measurable.
+    private static int MeasureOnce(string windowText)
+    {
+        if (!TryParseChatWindow(windowText, out IntPtr window)) return 4;
+        PillChatReader reader = new PillChatReader(window, Process.GetCurrentProcess().Id);
+        PillChatReading? reading = reader.Read();
+        PillChatMeasurement? measurement = PillChatMeasure.Build(reading);
+        if (reading == null || measurement == null || !measurement.TextboxBounds.HasValue)
+        {
+            Console.WriteLine("Unmeasured" + (reader.WindowGone ? " WindowGone" : ""));
+            return 6;
+        }
+        PillRect t = measurement.TextboxBounds.Value;
+        Console.WriteLine("Textbox=" + t.Left + "," + t.Top + "," + t.Right + "," + t.Bottom);
+        Console.WriteLine("Draft=" + reading.Draft + " DraftKnown=" + measurement.DraftKnown + " DraftBottom=" + (measurement.DraftBottom.HasValue ? measurement.DraftBottom.Value.ToString() : "none") + " Lines=" + reading.DraftLines.Count);
+        Console.WriteLine("Owner=" + measurement.OwnerBounds.Left + "," + measurement.OwnerBounds.Top + "," + measurement.OwnerBounds.Right + "," + measurement.OwnerBounds.Bottom);
+        Console.WriteLine("WorkArea=" + measurement.MonitorWorkArea.Left + "," + measurement.MonitorWorkArea.Top + "," + measurement.MonitorWorkArea.Right + "," + measurement.MonitorWorkArea.Bottom);
+        Console.WriteLine("DpiScale=" + measurement.DpiScale.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + " Minimized=" + measurement.OwnerMinimized + " Covered=" + measurement.CoveredByAnotherWindow);
+        PillPlacementInput? input = PillAnchorMapper.ToPlacementInput(measurement);
+        if (input == null) return 6;
+        input.PillWidthDip = PillWindow.WidthDipFor(PillState.Listening);
+        input.PillHeightDip = PillWindow.PillHeightDip;
+        PillPlacementResult placement = PillPlacement.Compute(input);
+        Console.WriteLine("ListeningPill=" + (placement.Visible ? "Visible " + placement.Bounds.Left + "," + placement.Bounds.Top + "," + placement.Bounds.Right + "," + placement.Bounds.Bottom : "Hidden " + placement.Reason));
+        return 0;
+    }
 
     private static PillChatMeasurement? ParseAnchor(string text)
     {

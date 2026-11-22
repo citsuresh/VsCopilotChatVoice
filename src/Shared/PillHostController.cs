@@ -26,6 +26,10 @@ internal sealed class PillHostController
     private readonly Func<PillState, double> widthDipFor;
     private readonly double heightDip;
     private PillAppearanceResult appearance;
+    // The last requested look, kept so a High Contrast change can be re-resolved without a new style command.
+    private string? styleColor;
+    private double styleOpacity = PillAppearance.DefaultOpacity;
+    private bool highContrast;
     private readonly PillModel model = new PillModel();
     private readonly PillLevelPoller poller;
 
@@ -37,6 +41,7 @@ internal sealed class PillHostController
         this.placementSource = placementSource ?? throw new ArgumentNullException(nameof(placementSource));
         if (levelSource == null) throw new ArgumentNullException(nameof(levelSource));
         this.appearance = appearance ?? throw new ArgumentNullException(nameof(appearance));
+        highContrast = appearance.UseSystemColors;
         this.widthDipFor = widthDipFor ?? throw new ArgumentNullException(nameof(widthDipFor));
         this.heightDip = heightDip;
         poller = new PillLevelPoller(model, levelSource, levelIntervalMilliseconds);
@@ -85,7 +90,21 @@ internal sealed class PillHostController
     internal bool SetStyle(string? colorText, double opacity, bool highContrast)
     {
         if (Faulted) return false;
+        styleColor = colorText;
+        styleOpacity = opacity;
+        this.highContrast = highContrast;
         appearance = PillAppearance.Resolve(colorText, opacity, highContrast);
+        Render(advanceWaveform: false);
+        return !Faulted;
+    }
+
+    // The system High Contrast state changed while running: switch between system colours and the saved look, redrawing only on a change.
+    internal bool SetHighContrast(bool on)
+    {
+        if (Faulted) return false;
+        if (on == highContrast) return true;
+        highContrast = on;
+        appearance = PillAppearance.Resolve(styleColor, styleOpacity, on);
         Render(advanceWaveform: false);
         return !Faulted;
     }

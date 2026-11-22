@@ -1190,3 +1190,7 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
   (a second process and protocol hop for no gain); the host calling `ReadGlobal`/`Load` (they write on first use).
 - **Verification:** `--pill-style-probe` 25 assertions with fake readers and one isolated temporary store; all other pill
   probes and `--settings-probe` still pass; isolated PillHost and VSIX builds succeed. Nothing was painted.
+
+## 2026-11-22 - The pill host polls the system High Contrast state
+
+Decision: the host reads High Contrast through SystemParametersInfo every 500 ms and calls PillHostController.SetHighContrast, which re-resolves the look from the last saved colour and opacity and redraws only on a change. Why: a live check showed the host evaluated High Contrast only at startup and on a style command, and the style watcher fires only when saved settings change, so a runtime switch was never applied. Rejected: relying on the cached WPF SystemParameters.HighContrast (not refreshed reliably from a background poll) and having the extension send a style line (the host is meant to stand alone).

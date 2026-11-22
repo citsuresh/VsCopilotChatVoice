@@ -17,6 +17,7 @@ internal static class PillHostRegressionTests
 
     private sealed class FakeSurface : IPillSurface
     {
+        internal readonly List<PillAppearanceResult> Appearances = new List<PillAppearanceResult>();
         internal readonly List<(PillPresentation Presentation, PillPlacementResult Placement, bool Advance)> Applied = new List<(PillPresentation, PillPlacementResult, bool)>();
         internal int Hides;
         internal bool ThrowOnApply;
@@ -25,6 +26,7 @@ internal static class PillHostRegressionTests
         public void Apply(PillPresentation presentation, PillPlacementResult placement, PillAppearanceResult appearance, bool advanceWaveform)
         {
             if (ThrowOnApply) throw new InvalidOperationException("apply failed");
+            Appearances.Add(appearance);
             Applied.Add((presentation, placement, advanceWaveform));
         }
 
@@ -35,6 +37,7 @@ internal static class PillHostRegressionTests
         }
 
         internal (PillPresentation Presentation, PillPlacementResult Placement, bool Advance) Last => Applied[Applied.Count - 1];
+        internal PillAppearanceResult Last2 => Appearances[Appearances.Count - 1];
     }
 
     private sealed class Rig
@@ -53,9 +56,9 @@ internal static class PillHostRegressionTests
         internal bool ThrowPlacement;
         internal int LevelReads;
 
-        internal Rig()
+        internal Rig(bool highContrast = false)
         {
-            PillAppearanceResult appearance = PillAppearance.Resolve(null, 0.9, false);
+            PillAppearanceResult appearance = PillAppearance.Resolve(null, 0.9, highContrast);
             Controller = new PillHostController(Surface, PlacementSource, LevelSource, appearance, state => state == PillState.Listening ? 180 : 300, 44);
         }
 
@@ -259,6 +262,40 @@ internal static class PillHostRegressionTests
         Check(refused && !argument.Controller.Faulted && argument.Surface.Applied.Count == 0, "A programming error is reported to the caller and does not fault the host");
     }
 
+    // A High Contrast switch while the pill is up must apply (or lift) system colours without a new style command, and keep the
+    // last requested colour and opacity for when it is lifted.
+    private static void HighContrastChange()
+    {
+        Rig rig = new Rig();
+        Guid a = Guid.NewGuid();
+        rig.Controller.Start(a, PillHint.None, 1000);
+        Check(!rig.Surface.Last2.UseSystemColors, "Normal look before High Contrast");
+        int drawn = rig.Surface.Applied.Count;
+        Check(rig.Controller.SetHighContrast(false) && rig.Surface.Applied.Count == drawn, "An unchanged High Contrast state does not redraw");
+        Check(rig.Controller.SetHighContrast(true) && rig.Surface.Applied.Count == drawn + 1, "Switching High Contrast on redraws");
+        Check(rig.Surface.Last2.UseSystemColors && rig.Surface.Last2.Opacity == 1.0, "High Contrast uses opaque system colours");
+        Check(rig.Controller.SetHighContrast(true) && rig.Surface.Applied.Count == drawn + 1, "Repeating the same state does not redraw");
+
+        rig.Controller.SetStyle("#336699", 0.5, false);
+        Check(!rig.Surface.Last2.UseSystemColors && rig.Surface.Last2.Opacity == 0.5, "A style command with High Contrast off shows the saved look");
+        rig.Controller.SetHighContrast(true);
+        Check(rig.Surface.Last2.UseSystemColors, "High Contrast wins over the saved look");
+        rig.Controller.SetHighContrast(false);
+        Check(!rig.Surface.Last2.UseSystemColors && rig.Surface.Last2.Opacity == 0.5 && (rig.Surface.Last2.Argb & 0x00FFFFFF) == 0x336699, "Lifting High Contrast restores the last saved colour and opacity");
+
+        Rig initial = new Rig(highContrast: true);
+        initial.Controller.Start(Guid.NewGuid(), PillHint.None, 1);
+        Check(initial.Surface.Last2.UseSystemColors, "A host that starts in High Contrast draws system colours");
+        int count = initial.Surface.Applied.Count;
+        Check(initial.Controller.SetHighContrast(true) && initial.Surface.Applied.Count == count, "Starting state counts as already applied");
+        initial.Controller.SetHighContrast(false);
+        Check(!initial.Surface.Last2.UseSystemColors, "Lifting High Contrast on a host that started in it");
+
+        Rig faulted = new Rig();
+        faulted.Controller.Shutdown();
+        Check(!faulted.Controller.SetHighContrast(true), "A shut down controller ignores a High Contrast change");
+    }
+
     internal static int Run()
     {
         try
@@ -268,6 +305,7 @@ internal static class PillHostRegressionTests
             Notices();
             Placement();
             Failures();
+            HighContrastChange();
         }
         catch (Exception error)
         {

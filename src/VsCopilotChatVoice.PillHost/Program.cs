@@ -2,6 +2,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
@@ -31,6 +32,7 @@ internal static class Program
     private const double LevelFloor = 0;
     private const int MeasureIntervalMilliseconds = 250;
     private const int SettingsIntervalMilliseconds = 1000;
+    private const int HighContrastIntervalMilliseconds = 500;
     private static bool measuring = true;
 
     [STAThread]
@@ -70,7 +72,7 @@ internal static class Program
             window = new PillWindow();
             double level = LevelFloor;
             Stopwatch clock = Stopwatch.StartNew();
-            PillAppearanceResult appearance = PillAppearance.Resolve(null, PillAppearance.DefaultOpacity, SystemParameters.HighContrast);
+            PillAppearanceResult appearance = PillAppearance.Resolve(null, PillAppearance.DefaultOpacity, SystemHighContrast());
             PillMeasurementCache measurements = new PillMeasurementCache();
             PillHostController controller = new PillHostController(window,
                 () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.Get(clock.ElapsedMilliseconds)),
@@ -93,9 +95,17 @@ internal static class Program
             };
 
             DispatcherTimer timer = new DispatcherTimer(DispatcherPriority.Normal, dispatcher) { Interval = TimeSpan.FromMilliseconds(PillLevelPoller.DefaultIntervalMilliseconds) };
+            long nextHighContrastCheck = 0;
             timer.Tick += (_, _) =>
             {
-                controller.Tick(clock.ElapsedMilliseconds);
+                long now = clock.ElapsedMilliseconds;
+                // High Contrast can be switched while the pill is up: re-resolve the look (system colours win) without a command.
+                if (now >= nextHighContrastCheck)
+                {
+                    nextHighContrastCheck = now + HighContrastIntervalMilliseconds;
+                    controller.SetHighContrast(SystemHighContrast());
+                }
+                controller.Tick(now);
                 if (controller.Faulted) Finish(2);
             };
             timer.Start();
@@ -111,7 +121,7 @@ internal static class Program
                         dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
-                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), () => SystemParameters.HighContrast);
+                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast);
                             if (!running) Finish(0);
                             else if (controller.Faulted) Finish(2);
                         }));
@@ -140,7 +150,7 @@ internal static class Program
                             dispatcher.BeginInvoke(new Action(() =>
                             {
                                 if (!PillHostProtocol.TryParse(styleLine, out PillHostCommand command)) return;
-                                PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, null, () => SystemParameters.HighContrast);
+                                PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, null, SystemHighContrast);
                                 if (controller.Faulted) Finish(2);
                             }));
                         Thread.Sleep(SettingsIntervalMilliseconds);
@@ -192,6 +202,21 @@ internal static class Program
             try { window?.Close(); } catch (Exception) { }
         }
         return exitCode;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HighContrastInfo { public uint Size; public uint Flags; public IntPtr DefaultScheme; }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SystemParametersInfo(uint action, uint size, ref HighContrastInfo info, uint winIni);
+
+    private static readonly IntPtr SchemeBuffer = Marshal.AllocHGlobal(1024);
+
+    // Read straight from the system each time (not the cached WPF value) so a runtime switch is seen; falls back to WPF if the call fails.
+    private static bool SystemHighContrast()
+    {
+        HighContrastInfo info = new HighContrastInfo { Size = (uint)Marshal.SizeOf(typeof(HighContrastInfo)), DefaultScheme = SchemeBuffer };
+        return SystemParametersInfo(0x42, info.Size, ref info, 0) ? (info.Flags & 1) != 0 : SystemParameters.HighContrast;
     }
 
     // Reads one line, discarding anything beyond the protocol limit so a hostile writer cannot grow memory; an over-long

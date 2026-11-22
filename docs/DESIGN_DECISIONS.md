@@ -1502,3 +1502,153 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   installation, staging, commit or push. This closes the prior offline build blocker, not live acceptance.
 
 - **Supervisor verification, slice 5 (2026-11-22):** isolated fresh rebuild of the VisualStudio, InputController, VoiceRunner, PillHost and Reader.Tests projects; only the pre-existing ChatToolbarIntegration.cs VSTHRD010 warning appears. All 35 probe routes I ran pass (including input-pill 275, input-wiring 221, speech-options 422, reply-history 651). VSIX 0.5.16 payload is unchanged in shape (manifest, DLL, pkgdef, bundled Reader) with no Capture, NAudio, Pill, runner or controller reference. Review: the window handle is a negotiated, positive, Start-only metadata field; the controller needs an absolute .exe path to launch the pill host, checks that the window belongs to the owner process, and a missing or crashed host never fails capture. No live pill painting yet; that is the next Exp check.
+
+## 2026-11-22 - Slice 6 approved draft fallback design (offline only, not implemented)
+
+**Decision:** Reuse the existing pure external-helper, commit and recovery contracts without adding
+types or a fake route. Design an external UIA adapter, not a native insertion API, and retain strict
+no-overwrite/exact-origin admission. This is the approved fallback direction, not proof that UIA
+can satisfy every guarantee. Capture/transcription, draft reads and any future mutation stay external;
+the VSIX gains no Capture, NAudio, runner, controller, pill, launcher, model or delivery dependency.
+Current status IPC remains content-free. No runtime behavior, manifest or protected audio file changes.
+
+### Safety ranking and supported operations
+
+Rank by direct target addressing and reduced dependence on global focus/clipboard, only after the
+common guards below are proved. Actual pattern support on the originating composer is unverified
+here; no real UIA query was run. None of these primitives supplies compare-revision-and-append.
+
+| Rank | Option | Read/write and target proof | No-overwrite/focus limitations |
+| --- | --- | --- | --- |
+| 1 | ValuePattern read and SetValue | Read the complete Value from one enabled, writable, uniquely bound prompt. Address that exact element without activation or keyboard input; write only the complete expected baseline-plus-append value. | SetValue replaces the entire draft, not just a suffix. An empty/unchanged preflight is insufficient: an intervening edit can be erased while final read-back still matches. Require a verified provider-side conditional mutation guard; otherwise refuse. Provider focus behavior must also be verified; no SetFocus or activation workaround. |
+| 2 | TextPattern read plus clipboard paste | Read the complete DocumentRange; TextPattern itself cannot insert. A separately approved paste operation needs a verified collapsed caret at the document end, the exact still-focused prompt and unchanged owning foreground window. | Paste can replace a selection or hit another control after focus changes. Never select-all, clear or replace selected text. Require a mutation-boundary revision/selection/focus guard; checking immediately before Ctrl+V is not atomic. Clipboard preparation/restoration introduces additional failure and privacy risks. |
+| 3 | Synthetic text keys | Read the complete draft through a supported value/text pattern, then dispatch only to the independently verified original focused prompt with a collapsed end caret. | Key/layout/IME/shortcut and partial-dispatch risks are greatest; Enter is not text insertion, and Ctrl+Esc can be global. No activation, caret-repositioning keys, special-key send fallback or automatic retry. Without an action-boundary guard this is inadmissible. |
+
+The prior `Insert-ChatDraftUia.ps1` exploration can reactivate Exp and has non-atomic checks; it is
+not a production `RevisionGuardedAppend` implementation. No script/toolkit changes or execution
+are part of slice6. Unsupported patterns/read failures are explicit refusals. Select a backend before
+an attempt; after any possible mutation, never retry via a lower-ranked mechanism.
+
+### Origin, baseline and focus proofs
+
+- Freeze one Start transaction: request ID, verified VS process/instance identity, native
+  `CommitOrigin` session/client/epoch, HWND, bounded non-content prompt identity and Start revision.
+  Pair the HWND with the original process lifetime; a recycled handle or identical caption is not
+  identity. A shared AutomationId/Name is not a unique prompt identity. Replaced UIA elements/chat
+  epochs invalidate the binding rather than silently reacquiring whichever input is active.
+- `ExternalDraftBinding.SameTarget` expresses instance/origin/HWND/prompt equality. The external
+  implementation must establish that those fields describe the same real composer, using verified
+  metadata and element ownership, not labels or the pill's anchoring HWND. The capture protocol's
+  session GUID identifies an IPC session, not the originating conversation. Metadata bridge
+  revisions remain advisory unless their complete mutation coverage/boundary is proved.
+- At Start, privately read the entire draft in the external adapter. Before append, require the
+  same baseline and Start revision, known trust, editable prompt and known idle chat. Empty at Start
+  is safe only while still unchanged. A draft edited then emptied/reverted must fail its revision
+  guard even when the current text equals the baseline. Hash equality, repeated stable reads and
+  observer polling cannot prove that no edit occurred or that a next write is still safe.
+- Preserve user focus: require the original foreground window and actual focused composer, never
+  SetForegroundWindow, Activate, SetFocus, click, tab-switch or Ctrl+End to reacquire it. Record
+  observations again before/after each effect and fail closed on unknown/change. These observations
+  detect some races, not all: a focus change after preflight requires an independent action-boundary
+  guard. An adapter must not claim a later focus check can undo misdirected input or stolen focus.
+- All successful methods preserve the entire baseline and append only the chosen payload. An
+  unchanged nonempty baseline may be appended to, never replaced by transcript-only text; it always
+  disables automatic send. Compute any separator once as part of the append payload, not ad hoc in
+  each transport. A failed preflight has no effects; there is no clear/rollback of user draft text.
+
+**Non-atomic boundary:** Plain ValuePattern, clipboard paste and synthetic keys cannot prove the
+required no-overwrite/exact-origin guarantee across their read/action gap. A local lock serializes
+this adapter, not the user's editor. Exact final text can hide an overwritten intervening edit.
+Keep these backends `LegacyUiaUnsupported` unless an independently verified conditional operation
+enforces the frozen revision/origin/focus at the mutation boundary. Fakes may advertise
+`RevisionGuardedAppend` to test policy, but do not establish a live capability. Best-effort manually
+approved UIA experimentation is a distinct future decision, not an implicit relaxation here.
+
+### Exact acknowledgement and smallest reusable contract
+
+- Use `IExternalDraftHelper.Inspect(origin)` and `Append(ExternalDraftRequest)` unchanged. The
+  external per-chat adapter holds a single frozen active request context while calling its existing
+  `ChatCommitSession`; helper request ID must be the same commit ID, never a new delivery attempt.
+  Baseline text, selected payload and full expected read-back are private adapter memory, not new
+  public DTO fields, capture pipe frames, diagnostics or persistent files. A future helper can live
+  inside the external controller; this design adds no separate transcript transport.
+- `ExternalDraftContract.Append` checks backend, exact binding, trust, Start revision and readiness,
+  then validates `ExternalDraftReply`: matching request/binding, Inserted, MutationAttempted,
+  AppendOnly, ExactReadBack=true and an advancing NewRevision. The helper must compare the complete
+  actual draft to baseline plus append payload, not merely find the transcript somewhere in it.
+  Default comparison is ordinal full-string equality. Only a separately verified provider rule may
+  normalize CRLF/lone CR to LF on both sides; no trimming, whitespace collapsing, Unicode rewriting,
+  lost prefix or duplicate suffix can count as success.
+- Revalidate binding/focus and read the same prompt after the action within a bounded deadline.
+  Provider output must be complete, not accessibility Name/placeholder, truncated text or stale
+  cached data. Then `ICommitTarget.VerifyAppended` provides the existing second policy check; it
+  must reuse the transaction's full expected-draft receipt, not search for a substring.
+- RevisionMismatch/Busy/Unreachable/Failed assert no mutation. An attempted/partial write, thrown
+  provider call, timeout, lost/wrong/late acknowledgement or incomplete/mismatched read-back cannot
+  use those statuses as a success-shaped or no-effect fallback. Propagate throw/null uncertainty
+  into the existing policy, retain the transcript, warn it may already be present and never retry.
+  Correlated read-back verifies the observed result, not the missing atomicity guarantee.
+
+### Send remains independently default-off
+
+The future external request producer sets `CommitRequest.AutoSend=false` unless a separate explicit
+send authorization and a proved send adapter are present. Capture/pill gates do not grant send.
+Reuse `GuardedCommitPolicy`: only completed, fully verified insertions can reach send; review-only,
+pre-existing/unknown drafts, cancellation, changed origin, busy state or changed post-append revision
+prevent it. A fresh before-send inspection must equal the verified NewRevision and exact full draft,
+with unchanged prompt/focus. The adapter additionally enforces these at the Send action boundary;
+the current policy's inspect-then-Send sequence alone is not atomic.
+
+Prefer a uniquely bound Send control's supported InvokePattern over Enter/global keys, but Invoke
+also needs a proved conditional origin/draft guard and same-request acceptance evidence. A cleared
+draft or a new busy indicator alone is not acceptance proof. `ICommitTarget.Send` returns Accepted,
+Rejected or Uncertain; exceptions/lost acknowledgements are Uncertain, attempted at most once.
+Never issue Enter as a retry or resend retained text automatically. Existing 4,096-ID replay/cancel
+fencing remains in force; do not construct a fresh policy to bypass a decided request.
+
+### Failure/recovery and clipboard boundaries
+
+| Event | Existing policy/recovery disposition |
+| --- | --- |
+| Draft changed before mutation, including edit-and-revert | RevisionMismatch / DraftChanged; no mutation or send; retain text for Copy/dismiss. |
+| Busy or unknown readiness | Busy / TargetBusy; no mutation or send; retain text. |
+| Different chat/epoch/instance/prompt, focus lost, or HWND gone | Treat the original target as unavailable; never redirect or reactivate. Use the originating session's unreachable/recovery path. |
+| Write/read-back uncertain | InsertUncertain or InsertUnverified; retain text with duplicate-risk notice; no retry/send/rollback. |
+| Verified insert, state changes before send | Preserve the inserted draft; StateChangedBeforeSend, no send. |
+| Send rejection/uncertainty | SendRejected / SendUncertain; keep the existing inserted-state notice and never retry sending. |
+
+`ChatCommitSession` owns recovery per originating chat. For an unreachable origin, the existing
+policy first tries its injected `ICommitClipboard`; confirmed Copy reports ClipboardCopied, failure
+retains text with a visible ClipboardFailed notice. Changed drafts/uncertainty retain without that
+automatic Copy. Reuse `GuardedClipboardAdapter` for an authorized backend, exact receipt and
+thread/reentrancy checks; there is no real clipboard implementation in this slice. No false success,
+silent clipboard default, text logging or attempt to paste recovery into the newly active chat.
+
+Paste transport clipboard staging is not recovery Copy: a future transport must preserve all
+supported existing formats or refuse before changing them, verify the staged data/clipboard
+ownership, and restore only while it still owns the staged sequence. Never overwrite another app's
+subsequent clipboard write. A fixed restoration delay does not prove paste consumed the data;
+early restoration can paste unrelated previous content. Unconfirmed consumption/restoration is an
+explicit failure/uncertainty, not permission to clear the draft or retry. These constraints require
+new fake/live evidence when a real paste backend is authorized; the recovery Copy tests do not prove them.
+
+Present accessible Copy/dismiss through `OriginRecoveryPresenter` on a verified originating-instance
+surface, not the click-through pill. Failed Copy keeps text; detach/unavailable surface is not
+dismissal. A switched chat may have recovery UI in the same verified instance without granting
+insertion into that chat. A vanished originating HWND has no reachable surface there: retain while
+the external session lives, do not attach its callbacks to a different HWND. Current owner-exit
+shutdown is not durable recovery; no recovery after owner/controller termination is promised.
+Surviving-owner UI/persistence or approved clipboard-on-exit needs separate implementation/acceptance,
+not unapproved transcript files. This limitation remains a production recovery blocker.
+
+**Alternatives rejected:** Promoting the legacy UIA script as atomic; using content hashes/poll
+revisions/local locks as a compare-and-append guarantee; clearing/replacing a changed draft;
+focus stealing or automatic transport downgrade; reading/passing text through the VSIX/status pipe;
+blind clipboard restoration; Enter/global-key send; automatic retry on uncertain results; new pure
+abstractions duplicating existing contracts; claiming live or durable recovery proof from fake tests.
+
+**Verification/scope:** Existing helper, policy, mapper, recovery/presentation code and helper fake
+tests inspected. Docs-only changes; no build or probes rerun, and no assertion counts newly measured.
+No real UIA/window/chat, insertion/send, clipboard, microphone, pill painting, Exp launch/install,
+DPI, stage/commit/push. Registered graph query returned `symbol not found`; source fallback used.
+Checklist116 is design-drafted/in-progress, not implemented; production/live acceptance stays pending.

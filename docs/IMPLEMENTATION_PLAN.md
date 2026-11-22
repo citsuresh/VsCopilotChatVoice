@@ -1090,6 +1090,75 @@ commit not cancellable). The window itself (non-focus-stealing WPF, external onl
 **2026-11-23 pill window (external, not wired):** `src\VsCopilotChatVoice.Pill` (net48 WPF, not referenced by the VSIX) draws `PillPresentation` as a click-through, never-activated, hidden-by-default window with a live waveform. Audit fixes applied; `--pill-window-probe` passes 108 synthetic assertions. The look follows VoiceType: compact 180x44 fully rounded pill with only 28 white bars while Listening (text stays in the accessible name); message states are 300 wide. Known limitation: it is a global topmost window, so the host must hide it when the owner is covered or minimized. The host process, level polling, real-VS follow and the gated `--pill-window-visible-probe` remain to do.
 
 
+### Phase 5 slice 6: approved external UIA fallback design (drafted, not implemented)
+
+The 2026-11-22 design approval selects external UIA as the fallback investigation direction;
+it does not waive no-overwrite/exact-origin requirements. Native atomic insertion is unsupported.
+The detailed safety ranking, limitations and recovery rules are in the dated slice6 decision in
+`docs\DESIGN_DECISIONS.md`. This section supersedes historical deferral notes for design only;
+no production reading, insertion, send or clipboard adapter is added.
+
+**Smallest pure offline contract: reuse, do not duplicate.** Existing `CommitOrigin`,
+`ExternalDraftBinding`, `ExternalDraftRequest`, `ExternalDraftReply`, `IExternalDraftHelper`,
+`ExternalDraftContract`, `ICommitTarget` and `ChatCommitSession` already express the transaction.
+They remain linked only into Tests. A later authorized external adapter can source-link these
+same files into an external project, never the VSIX; no new DTO, interface or fake route is needed
+for this design. Existing helper66/commit198/target55/recovery324/clipboard43/surface33 assertions
+are historical contract tests, not provider, focus, clipboard or live-delivery proof.
+
+Proposed transaction (not a wired runtime flow):
+
+1. At Start, an external adapter privately captures the complete draft and freezes the request ID,
+   owning instance/process identity and existing native session/client/epoch, HWND, prompt identity
+   and Start revision into `ExternalDraftBinding`/`CommitRequest`. Use `BridgeCommitMapper` for
+   fail-closed metadata mapping; a poll counter or text hash is not an atomic revision authority.
+   The existing capture status-pipe session and pill HWND alone cannot establish this binding.
+2. Select a proven backend before any mutation: direct ValuePattern read/set, then TextPattern
+   read with clipboard paste, then synthetic keys, ranked by reduced clipboard/focus dependencies.
+   Unsupported patterns are explicit refusals, not permission to blindly downgrade. Bare SetValue,
+   paste and keys have no atomic revision guard and remain `LegacyUiaUnsupported`.
+3. On completed transcription, enter the originating `ChatCommitSession` on its serialized
+   dispatcher with one frozen active request context. The external `ICommitTarget` adapter maps
+   AppendText to `ExternalDraftContract.Append` using that same request ID and Start binding.
+   Draft/transcript/read-back content is private external memory, never capture status IPC.
+4. Before writing, revalidate exact instance/chat/epoch/HWND/prompt, known trust/idle state,
+   unchanged foreground window and focused prompt, complete baseline and Start revision.
+   An initially empty draft must still be unchanged; becoming empty after an edit is not permission.
+   Never select-all, clear, replace a selection, activate, SetFocus, switch tabs or redirect to another
+   prompt. A provider must enforce the guard at the mutation boundary, not only during preflight.
+5. Return Inserted only for a correlated, append-only, exact-full-draft read-back acknowledgement
+   with an advancing revision. Read-back is baseline plus the precisely chosen append payload,
+   with no trimming, lost prefix, duplicate suffix or unaccounted provider transformation. Missing
+   or mismatched acknowledgement after an attempt is uncertainty, never a non-mutation failure.
+6. Run the existing policy verification and default-off send gate. No send for existing/unknown
+   draft content, review-only results, changed focus/origin/revision or uncertain insertion.
+   A future Send implementation must additionally enforce the verified post-append state at its
+   own action boundary; the policy's last Inspect is not atomic. Attempt once; never retry an
+   uncertain append or send, or downgrade to another transport after an attempted mutation.
+7. Changed/busy origins retain recovery; switched/gone origins take the existing unreachable
+   clipboard/recovery path, never the newly active chat. Use `OriginRecoveryPresenter` and
+   `GuardedClipboardAdapter` only through separately authorized implementations. Failed Copy
+   retains text; presentation detach does not discard it. A vanished HWND has no reachable Copy
+   surface there, and current owner-exit shutdown is not durable recovery storage.
+
+**Implementation admission:** No presently reviewed UIA primitive meets the guarded mutation
+boundary by itself. Repeated reads, an observer revision, a local lock and a successful post-write
+read do not close user-edit/focus/chat-switch races. Until a provider/helper demonstrates the
+missing guarantee, strict automatic insertion refuses without mutation and send stays off.
+An explicitly approved best-effort manual experiment would be a distinct capability, not
+`RevisionGuardedAppend`; this design does not authorize that weaker behavior.
+
+**Next offline acceptance, when adapter code is authorized:** fake-only capability/read failures;
+same-caption/different-instance, same-HWND/different-chat and replaced-prompt refusals; empty,
+unchanged nonempty, changed and edit-and-revert drafts; edits/focus changes between inspect and
+write; preserved prefix/exact suffix; lost/late/mismatched acknowledgements; no retry/transport
+downgrade; send-off/existing-draft/review-only gating and before-send state changes; busy/switched/
+closed-window recovery, failed Copy retention and unavailable recovery surface. Real UIA atomicity,
+origin/focus and clipboard guarantees need separately approved live evidence, not only fake tests.
+
+Slice6 is documentation-only: no build/test rerun or version bump, no runtime/dependency changes,
+and no live UIA/window/chat, clipboard, microphone, insertion/send, launch/install or publishing.
+
 ### Phase 5 continuation: insertion/recovery contract foundation (pure, fakes only)
 
 **2026-11-22 production wiring slice 2 (four-part decomposition approved; offline implementation):** shared

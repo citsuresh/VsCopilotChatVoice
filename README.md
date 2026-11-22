@@ -838,6 +838,36 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
+### Phase 5 slice 6 (approved fallback design drafted; offline only)
+
+Item116 now has a design, not a production adapter. See the slice6 sections in
+`docs\DESIGN_DECISIONS.md` and `docs\IMPLEMENTATION_PLAN.md`. The existing test-only pure
+helper, commit policy and originating-chat recovery contracts already express the required
+binding, revision, append/read-back acknowledgement, uncertainty and single-send decisions;
+no types, runtime wiring, dependencies, test routes or manifest changes were needed.
+
+The proposed external adapter ranks direct ValuePattern read/set ahead of TextPattern reading
+with clipboard paste, then synthetic keys, subject to the same safety requirements. TextPattern
+is not an insertion API. SetValue replaces the full value; paste/keys can replace a selection or
+reach a different focused control. None provides atomic compare-revision-and-append by itself.
+Preflight checks and matching read-back do not prove that concurrent user edits were preserved.
+The legacy UIA script remains unsupported by the guarded contract; the design does not relabel it
+as a revision-guarded backend or authorize best-effort automatic insertion.
+
+Future delivery must bind the originating instance/chat/epoch/HWND/prompt at Start, reject changed
+drafts (including edit-and-revert), never activate another window or retarget a switched chat,
+verify the complete expected draft, and retain uncertain/unreachable results through the existing
+recovery model. Automatic send remains off by default and needs independent conditional-send
+proof, exact read-back and fresh approval. The pill HWND and status-pipe session are not a draft
+identity or delivery capability. Transcript/baseline content stays external and out of status IPC,
+logs and docs. Closed-window recovery has no claim of durability after the external owner exits.
+
+Documentation-only verification: shared contracts/fake fixtures reviewed, checklist/dashboard
+regenerated, source/runtime unchanged. No build or probes rerun; the slice5 counts below remain
+historical measurements, not slice6 acceptance. No live UIA/window/chat, clipboard, microphone,
+insertion/send, Exp launch/install, DPI, staging, commit or push. Next is separately authorized
+offline adapter/capability work; there is no new manual live test in this slice.
+
 ### Phase 5 wiring slice 5 (0.5.16 candidate; offline verification complete)
 
 The external capture controller optionally drives the existing PillHost with an explicit

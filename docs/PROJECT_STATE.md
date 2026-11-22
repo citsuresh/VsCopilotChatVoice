@@ -1,9 +1,24 @@
 # Project state
 
-Updated: 2026-11-22; HEAD563b02f includes committed slice4. Slice5 is uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
+Updated: 2026-11-22; HEAD3032299 includes committed slice5. Slice6 design documentation is uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Slice6/item116 approved fallback design drafted, not implemented. Existing pure external helper,
+  commit and per-origin recovery contracts reused unchanged; no new types/routes/runtime/dependencies
+  or version bump. Ranked ValuePattern, TextPattern/clipboard and keys; immutable Start origin/baseline,
+  revision/focus guards, full read-back, uncertainty/no retry, default-off conditional send and recovery
+  documented. Raw UIA cannot provide atomic no-overwrite/exact-origin mutation; legacy UIA remains
+  unsupported by the guarded backend. Pill HWND/status session do not establish draft identity.
+  Closed-window Copy UI and recovery surviving owner exit remain unproved, not silently promised.
+  Changed: README, IMPLEMENTATION_PLAN, DESIGN_DECISIONS, checklist116, PROJECT_STATE and dashboard;
+  SCRIPTS index date reviewed for the approved regeneration. CODE_SUMMARY/KEY_FLOWS unchanged because
+  no structure or implemented flow changed. Docs-only: no build/tests rerun; prior slice5 assertions
+  remain historical. No live UIA/window/chat, clipboard, microphone, insertion/send, launch/install,
+  DPI, staging/commit/push. Protected files untouched; graph lookup returned symbol-not-found and source
+  fallback was used. Next: separately authorized external adapter/capability work and fake boundary tests;
+  no new manual live test. Detailed acceptance plan is in IMPLEMENTATION_PLAN's slice6 section.
 
 - Slice5 optional capture pill wiring offline-verified. Explicit --pill-host controller
   option + negotiated Start-only positive HWND; shared external bridge/protocol, bounded/flushed writer,

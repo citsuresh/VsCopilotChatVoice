@@ -246,7 +246,7 @@ internal static class GestureRegressionTests
             "Unpaired release/focus loss activated anything.");
     }
 
-    private static string NewName() => @"Local\VsCopilotChatVoice.Recording.Test." + Guid.NewGuid().ToString("N");
+    internal static string NewName() => @"Local\VsCopilotChatVoice.Recording.Test." + Guid.NewGuid().ToString("N");
 
     private static void Ownership()
     {
@@ -274,7 +274,7 @@ internal static class GestureRegressionTests
         Check(invalid, "Invalid/global ownership name accepted.");
     }
 
-    private static Process Child(string name, string mode)
+    internal static Process Child(string name, string mode)
     {
         return Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
             "--gesture-owner-child " + name + " " + mode)
@@ -284,7 +284,7 @@ internal static class GestureRegressionTests
         });
     }
 
-    private static string Line(Process child)
+    internal static string Line(Process child)
     {
         Task<string> read = child.StandardOutput.ReadLineAsync();
         if (!read.Wait(5000)) throw new TimeoutException("Ownership child did not acknowledge within 5 seconds.");
@@ -292,7 +292,7 @@ internal static class GestureRegressionTests
         return read.Result;
     }
 
-    private static void Finish(Process child)
+    internal static void Finish(Process child)
     {
         if (!child.HasExited)
         {

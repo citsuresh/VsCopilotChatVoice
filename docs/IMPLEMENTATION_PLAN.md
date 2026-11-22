@@ -1090,6 +1090,78 @@ commit not cancellable). The window itself (non-focus-stealing WPF, external onl
 **2026-11-23 pill window (external, not wired):** `src\VsCopilotChatVoice.Pill` (net48 WPF, not referenced by the VSIX) draws `PillPresentation` as a click-through, never-activated, hidden-by-default window with a live waveform. Audit fixes applied; `--pill-window-probe` passes 108 synthetic assertions. The look follows VoiceType: compact 180x44 fully rounded pill with only 28 white bars while Listening (text stays in the accessible name); message states are 300 wide. Known limitation: it is a global topmost window, so the host must hide it when the owner is covered or minimized. The host process, level polling, real-VS follow and the gated `--pill-window-visible-probe` remain to do.
 
 
+### Phase 5 continuation: insertion/recovery contract foundation (pure, fakes only)
+
+User approved continuation Parts 1, 2 and 6; Parts 3 (external-helper contract), 4 (production clipboard adapter)
+and 5 (originating-instance recovery UI) remain deferred. Native atomic insertion is unsupported. No production
+capture/transcription lifecycle wiring, microphone, live insertion/send or real-data clipboard use is included.
+
+- **Part 1 target mapping:** `BridgeCommitMapper` maps passive `BridgeTarget` metadata to exact session/client/epoch
+  origin and target state. Missing/ambiguous/replaced/read-only/transcript targets fail closed; unknown trust is
+  untrusted, unknown responding is busy, and unknown draft emptiness means existing draft (no auto-send).
+  Test-exe only; `--input-target-probe` passes 55 assertions; independent Part 1 audit found no findings.
+- **Part 2 recovery model:** `ChatCommitSession` owns one `GuardedCommitPolicy` per originating chat because policy
+  recovery is not origin-scoped. Wrong-origin requests are refused without adapter calls or recording the id.
+  Content-free `CommitNotice`/`RecoveryView` expose Copy/dismiss while text is retained; failed Copy retains text,
+  explicit dismissal/owning cancellation releases it, and uncertain insertion warns of duplicate risk.
+  New work during recovery is refused; callers must keep the refused text. Copy must be reachable from the
+  originating instance UI, not the click-through pill; this UI is deferred. Part 2 audit fixes F1-F4 applied.
+- **Part 6 hardening:** Policy/session lazily bind to the first caller so construction on another thread before
+  dispatcher handoff is allowed; later cross-thread state calls throw. Unlike ownership/capture driver construction,
+  this pure session acquires no thread-bound native resource. `InputGestureCoordinator` remains caller-serialized.
+  At 4,096 distinct decided/cancelled ids, new work refuses with SessionLimit; known ids replay/refuse and Copy/dismiss
+  remain available. Cancellation reports SessionLimit/Shutdown explicitly. Recovery has no time expiry: no silent
+  transcript deletion. Append failure/busy/revision/unreachable statuses guarantee no insertion; throw/null mean
+  uncertainty and are never retried. Approved Part 6 F1/F2/F4 fixes and lazy-binding F3 documentation are implemented.
+- **Verified checks:** recovery290/target55/commit198/capture-adapter212/foundation203 pass. Initial actual-DLL gesture
+  observer failure did not reproduce on the approved fresh no-deploy build/single gesture209 rerun; cause unestablished,
+  no gesture behavior changed. Remaining sweep and independent final audit passed all18 probes, self1868/integration320
+  (capture250 includes parallel Phase 4b checks), with isolated preferences and deployment disabled. Binary/VSIX isolation,
+  docs/dashboard parity checked; all task-owned isolated outputs removed. These are synthetic proofs, not production acceptance.
+- **Approved callback fixes:** Final-audit F1/F2 now applied: check shutdown after initial Inspect and unsuccessful
+  unreachable copying, returning Refused/Shutdown; successful Copy clears retention only if its request still owns it.
+  Fake callbacks prove no append/recovery restoration after inspection/copy shutdown and B's exact text plus busy/uncertain
+  recovery view surviving A's successful Copy. Affected probes pass once (commit198/target55/recovery324/foundation203),
+	then all18 probes/self1868/integration320 pass one serial sweep. Independent callback closure finds no scoped defects;
+  all20 routes pass (6,877 assertions), binary/VSIX isolation and dashboard parity checked. CallbackFixes/CallbackAudit outputs removed.
+  Earlier supplemental reproduction tooling failure was not a required-check failure; permanent fakes now exercise both issues.
+  Packaged/isolated Reader byte mismatch stays report-only/uninvestigated. No production gesture changes/wiring/staging/commit/push.
+- **New offline authorization / Part 3:** Supersedes the earlier Parts 3-5 deferral for pure/fake work only, one work item
+  at a time. Test-only `ExternalDraftContract` binds full originating identity to HWND/prompt, fences revision/trust/readiness,
+  correlates acknowledgements and requires append-only exact readback plus advancing revision. Native and legacy UIA
+  insertion remain unsupported; exceptions preserve uncertainty through the existing recovery policy without retry.
+  New `--input-helper-probe` passes 66 assertions; related commit198/target55/recovery324/foundation203/capture-adapter212
+  pass serially after an isolated no-deploy build. Independent Part 3 audit pending. Offline guarded clipboard Part 4 and
+  originating-instance Copy surface Part 5 are authorized next; production wiring and all live validation remain gated.
+- **Part 3 closure / Part 4 active:** Independent build and six serial routes pass 1,058 assertions; no scoped findings;
+  all six helper types confined to Tests. Part 4 is an injected fake-backend STA clipboard contract with a revision-guarded
+  write and exact acknowledgement, never automatic retry. It does not add a real clipboard implementation or host wiring.
+	Isolated no-deploy build/seven serial routes pass clipboard43/helper66/commit198/target55/recovery324/foundation203/
+  capture-adapter212. Fake recovery retains text on uncertainty/exception and releases only on confirmed explicit Copy;
+  foreign/MTA/reentrant calls refuse before backend work. Independent Part 4 audit pending.
+- **Part 4 closure / Part 5:** Independent isolated build/seven probes pass 1,101 assertions, no scoped findings;
+  all four clipboard types test-only. Pure OriginRecoveryPresenter binds fake surface identity/HWND to the session and
+  displayed recovery id; stale actions cannot Copy/dismiss newer text. Copy callbacks refresh newer recovery, errors surface
+  explicitly, detach preserves retention, and native insertion stays unsupported. Future actual UI must provide accessible
+  keyboard actions and notice minimum duration; no real UI host is implemented. Isolated no-deploy build/eight serial
+  input routes pass 1,134 assertions (surface33). Part 5 independent audit pending; production/live gates remain blocked.
+  Part 5 independent audit now passes the build/eight probes (1,134 assertions) and all three surface-type binary/package
+  exclusions; no presenter runtime defect found. F1 requests the missing RecoveryPresentation exclusion condition in
+  InputSurfaceRegressionTests.Isolation (test-only, under15 minutes/Low Risk). Await explicit approval; final sweep/audit
+  remains pending. Parts 3-4 are audited complete offline; production/native/UI/live acceptance is still blocked.
+  F1 now explicitly approved and applied as the one additional test-only RecoveryPresentation exclusion condition.
+  Affected routes and final serial sweep/audit are active; no production code or wiring change.
+  F1 recheck passes the isolated no-deploy build/eight serial input routes (1,134 assertions; surface33 unchanged).
+  Final offline Parts3/4/5 closure: independent no-deploy build/one 23-route serial sweep pass 7,019 assertions;
+  F1 closed, no scoped findings. All 13 continuation types excluded from Reader/VSIX and packaged binaries; no Capture/
+  NAudio references or package entries. Newest docs/checklist/dashboard parity checked. Helper66/clipboard43/surface33;
+  baseline counts unchanged. Eight task-owned OutDirs removed. Production/native/UI/lifecycle/live gates remain blocked;
+  supervisor commit gates preserved, no staging/commit/push. Packaged/fresh Reader byte mismatch is report-only.
+- **Dashboard:** Active Phase 5 work uses `[~]`; user/external blockers use `[!]` plus a short `Blocked:` reason (including
+  commit approval). Other open items use `[ ]`, verified completion `[x]`. Regenerate via New-FeatureDashboard.ps1 after
+  checklist edits and at task end; never hand-edit Progress
+  or derived HTML/Markdown dashboards. Production/live gates remain open.
+
 ### Independent Phase 6 captured-history data foundation (0.5.3; unused, bounded review passed)
 
 Under the user's park-and-continue instruction, active Settings/appearance depends on the parked

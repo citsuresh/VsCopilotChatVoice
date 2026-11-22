@@ -19,7 +19,15 @@
     <Compile Include="..\..\src\Shared\ChatMetadataServer.cs" Link="Shared\ChatMetadataServer.cs" />
     <Compile Include="..\..\src\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\..\src\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
+    <Compile Include="..\..\src\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />
     <Compile Include="..\..\src\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
+    <Compile Include="..\..\src\Shared\ExternalCaptureDriver.cs" Link="Shared\ExternalCaptureDriver.cs" />
+    <Compile Include="..\..\src\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
+    <Compile Include="..\..\src\Shared\BridgeCommitMapper.cs" Link="Shared\BridgeCommitMapper.cs" />
+    <Compile Include="..\..\src\Shared\ChatCommitSession.cs" Link="Shared\ChatCommitSession.cs" />
+    <Compile Include="..\..\src\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />
+    <Compile Include="..\..\src\Shared\GuardedClipboardAdapter.cs" Link="Shared\GuardedClipboardAdapter.cs" />
+    <Compile Include="..\..\src\Shared\OriginRecoveryPresenter.cs" Link="Shared\OriginRecoveryPresenter.cs" />
     <Compile Include="..\..\src\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
     <Compile Include="..\..\src\Shared\PillContent.cs" Link="Shared\PillContent.cs" />
     <Compile Include="..\..\src\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />

@@ -935,6 +935,44 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real device was re-probed afterwards (1.60 seconds/51,200 bytes, valid levels, WAV deleted). The earlier
   statement that Ready proves native start success only is superseded.
 
+## 2026-11-22 - Phase 5 foundation without production mutation or hardware
+
+- **Decision:** Implement the approved gesture/policy foundation independently of the missing external
+  transcription/model/pill backend. Reuse the Ctrl state model for keyboard and mouse lifecycle,
+  with separate physical mouse press/release tracking and sticky review-only intent.
+- **Rationale:** Preserve the established keyboard behavior while testing mouse startup/cancellation
+  races without microphone access. Readiness/stop acknowledgements are caller inputs, not inferred success.
+- **Alternative/boundary:** Do not enable Mic or treat policy eligibility as a native atomic contract.
+  The external helper can replace text or race focus; it is not invoked by this increment. Actual capture
+  reuse is confined to the external synthetic adapter in Part2; live insertion/send remain gated.
+
+## 2026-11-22 - Phase 5 Part 2 capture driver lives in Shared, linked only externally
+
+- **Decision:** `ExternalCaptureDriver` is a Shared source linked only into the external test executable. The
+  five-minute ceiling maps to a dedicated `CaptureLimitReached` coordinator/detector event (finalize, review-only)
+  rather than a user release. Ownership is released only after the capture session retires.
+- **Rationale:** Shared holds `RecordingOwnership`; moving it into Capture would duplicate the type (CS0436) where both are linked.
+  A static test guards that the VSIX never mentions Capture, NAudio or the driver.
+- **Alternative/boundary:** Putting the driver in the Capture library was rejected for that duplication. Abandonment
+  is only observable from a separate process, and the observing handle must exist before the owner dies; the test
+  creates its ownership object before the child abandons the mutex.
+
+## 2026-11-22 - Phase 5 Part 3 commit policy is adapter-only and tests-linked
+
+- **Decision:** `GuardedCommitPolicy` is a pure Shared source with `ICommitTarget`/`ICommitClipboard` interfaces, linked only into
+  the external test executable (no VSIX consumer). A pending recovery refuses new commits (`RecoveryPending`, not recorded so the id
+  can be retried); the refused text is not retained, so a caller must keep it or gate new captures while `HasRecovery`.
+- **Rationale:** Native atomic draft insertion is unsupported and the external helper is non-atomic, so the policy states the guarded
+  contract (append only at the snapshot revision, verify before send, one never-retried send) and proves it with fakes.
+  Overwriting a retained recovery would silently lose the earlier transcript. Decisions carry no text; requests compare by digest.
+- **Alternative/boundary:** Queuing multiple recoveries or redirecting to another chat was rejected. Linking into the VSIX is deferred
+  until a guarded target implementation is proven.
+- **Audit follow-up (same day):** Decided and cancelled ids are kept for the whole session (one small dictionary entry per decided request, unbounded for the session, cleared on `Shutdown`) because
+  evicting them from the 64-entry decision window let a late result or replay run again; the window only bounds stored decisions/digests.
+  A commit while one is in flight is refused and `Cancel` cannot undo it, so re-entrant adapters cannot double-run or report a false cancel.
+  Recovery is not origin-scoped, so one policy instance per chat session is required. `TextMayBeInDraft` marks uncertain/unverified
+  inserts, whose retained text may duplicate draft text if copied. Callers must call `ClearRecovery` on user cancel or dismiss.
+
 ## 2026-11-22 - Phase 4b transcription runner: explicit paths, no fallback, no stderr
 
 - **Decision:** The external runner takes only a user-provided engine `.exe` and ggml model path; it never searches, falls back or downloads.
@@ -974,6 +1012,43 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   VoiceType's overlay was rejected (primary-screen geometry). A host process (not built) must be per-monitor DPI aware. The visible probe is gated by
   `VSCOPILOTCHATVOICE_PILL_UI=1` and needs user approval; real-VS anchoring, DPI change, move/resize and multi-monitor behaviour are unverified.
 
+## 2026-11-22 - Phase 5 insertion/recovery continuation: bounded pure session, lazy dispatcher handoff
+
+- **Decision:** Unknown draft emptiness maps to an existing draft (no auto-send). `ChatCommitSession` owns one policy for one
+  origin because recovery is not origin-scoped; origin mismatch refuses without touching adapters or recording the request.
+  Native atomic insertion remains unsupported; mapping and recovery are fake-adapter foundations, not production adapters/UI.
+- **Thread boundary:** Keep lazy first-caller binding in `SingleThreadGuard`. A pure policy/session may be built on one thread
+  and handed to its dispatcher before first use. Unlike `RecordingOwnership` and `ExternalCaptureDriver`, construction owns no
+  thread-bound native resource; constructor-thread binding would reject that handoff. All later state operations must use the
+  bound thread; rejection precedes mutation/adapters. This does not add a guard to `InputGestureCoordinator`.
+- **Capacity/recovery:** Supersede the Part 3 unbounded decided-id dictionary with a 4,096-distinct-id cap: new commits/cancels
+  refuse explicitly, known ids still replay/refuse, and recovery Copy/dismissal remain available. Do not expire recovery text:
+  silent time-based deletion loses the user's transcript. Release only after confirmed Copy, explicit dismissal/cancel or shutdown.
+  Cancellation after capacity/shutdown reports SessionLimit/Shutdown, preserving the bool policy API for existing callers.
+- **Adapter contract:** Append failure/busy/revision/unreachable statuses promise no insertion; uncertain effects throw or return
+  null and are never retried. An Inspect exception is unreachable, not authority to redirect to another chat.
+- **Alternatives/boundary:** Evicting decided ids permits re-execution; constructor binding blocks dispatcher handoff; expiry
+  silently loses text. All are rejected. Parts 3/4/5 (external-helper contract, real clipboard adapter, originating-instance recovery
+  UI) and capture/transcription lifecycle wiring remain deferred; no live insertion, send, microphone or real-data clipboard proof.
+- **Checks:** Approved F1/F2/F4 fixes plus documented lazy binding pass recovery290/target55/commit198/capture-adapter212/foundation203
+  with isolated no-deploy outputs. Worker exceptions remain visible and joins are bounded; exact cap/replay/tombstone/recovery
+  boundary tests use only synthetic requests and fake adapters. Final sweep and independent audit are separate gates.
+- **Blocked final verification:** No-deploy build passed; eight final-sweep routes passed before the actual-DLL gesture probe
+  failed (handled native event not observed or changed). Later routes and the final audit were not run; no gesture fix or cause
+  is established. Task outputs were removed. Phase5 dashboard checks distinguish these fake proofs from pending acceptance.
+- **Approved retry:** Fresh isolated no-deploy build plus one actual-DLL gesture rerun passed209 without gesture edits.
+  Remaining final-sweep routes passed, including recovery290/capture250/self1868/integration320; no cause for the earlier
+  observer failure is established. Independent final audit and fresh output cleanup remain separate gates.
+- **Approved final-audit callback fixes:** F1/F2 approved 2026-11-22: revalidate shutdown after initial Inspect and unsuccessful
+  unreachable copying, refusing without later append/retention. Confirmed Copy clears only the request whose text it copied;
+  a synchronous adapter may dismiss A and retain B before returning, so unconditional clearing silently loses B. No broader
+  gesture changes, callback locks or new wiring. Fake callbacks check shutdown from both reachable/unreachable Inspect,
+  false/throwing copy shutdown, and exact B text plus busy/uncertain view remaining after Copy A. Affected probes pass once
+  (commit198/target55/recovery324/foundation203), then the full18-probe/self1868/integration320 serial sweep passes.
+  Independent closure found no scoped defects: F1/F2/consumer and 34 new assertions checked; all20 routes pass (6,877 assertions)
+  with deployment disabled, binary/VSIX isolation and dashboard parity checked. CallbackFixes/CallbackAudit outputs removed.
+  Existing toolbar VSTHRD010 warning and packaged Reader mismatch remain report-only/uninvestigated. No production acceptance or commit approval.
+
 ## 2026-11-22 - VoiceType notice recorded; live engine acceptance uses VoiceType's engine in place
 
 - **Notice:** the owner confirmed VoiceType is their own repository and approved recording the reuse. `NOTICE.md` lists the
@@ -988,3 +1063,60 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
 - **Pill anchor (user request):** the host must pass the chat prompt textbox bounds as the placement anchor, not the chat panel
   or window; the pill is centred horizontally on the textbox. Whether to also centre it vertically (when the draft is empty)
   is an open question; today it sits in the lower part of the textbox, above the controls row and below any draft.
+
+## 2026-11-22 - Phase 5 continuation Part 3 stays an offline external-helper contract
+
+- **Decision:** Newly authorized Parts 3-5 resume one offline work item at a time. Part 3 is a typed, test-only contract,
+  not a production helper or native editing capability. Bind immutable instance/session/client/epoch to HWND/prompt;
+  require unchanged revision, trusted readiness and a correlated append-only, exact-readback, advancing-revision reply.
+  Missing, mismatched or attempted-but-negative acknowledgements throw uncertainty; the owning policy retains recovery
+  and deduplicates. Neither executor nor helper retries or redirects.
+- **Rationale:** Passive bridge metadata and an HWND do not prove atomic draft authority. The existing UIA script is
+  non-atomic and cannot implement this guarantee. Fakes establish required future adapter behavior, not real insertion proof.
+- **Alternative rejected:** Wrapping the legacy paste/ValuePattern helper as if it were revision-guarded, or introducing
+  production wiring under offline approval. Native atomic insertion remains unsupported. No live UI, clipboard, mic or send.
+- **Verification:** Isolated no-deploy build and serial helper66/commit198/target55/recovery324/foundation203/capture-adapter212
+  pass. New contract is absent from rebuilt VSIX DLL and Reader.exe. Independent Part 3 audit pending.
+- **Part 3 audit closure:** Independent isolated build and six serial probes pass 1,058 assertions, no scoped findings;
+  all six helper types present in Tests, absent from Reader/VSIX.
+
+## 2026-11-22 - Phase 5 continuation Part 4 is an offline guarded STA clipboard adapter
+
+- **Decision:** Inject a backend into the test-only adapter, require the owning STA at first use and fence subsequent
+  foreign/reentrant calls. Forward exact bounded text and observed revision to one backend transaction; report confirmed
+  Copy only for an advancing revision plus exact-readback acknowledgement. No automatic retry, clipboard restoration,
+  native call or production consumer. The future backend must compare revision before writing and verify while owning
+  the transaction; fakes do not establish a Windows clipboard guarantee.
+- **Rationale:** Failure/uncertainty must retain the policy's exact text for explicit Copy retry. Pure construction may
+  happen before dispatcher handoff because it acquires no native resource; rejected MTA calls do not bind it. Reuse
+  SingleThreadGuard and the existing recovery policy rather than duplicating retention or exception-to-notice mapping.
+- **Alternative rejected:** Using WPF/WinForms clipboard APIs or live data under offline approval, or retrying a write
+  whose effect is unknown. Production backend and originating-instance UI remain separate work/acceptance gates.
+- **Verification:** Isolated no-deploy build/seven serial routes pass clipboard43/helper66/commit198/target55/recovery324/
+  foundation203/capture-adapter212. New adapter/backend absent from Reader/VSIX. Part 4 independent audit pending.
+- **Part 4 audit closure:** Independent isolated build/seven probes pass 1,101 assertions, no scoped findings;
+  all four clipboard types present in Tests, absent from Reader/VSIX.
+
+## 2026-11-22 - Phase 5 continuation Part 5 exposes only a pure originating-surface contract
+
+- **Decision:** The presenter supplies named Copy/dismiss callbacks to a fake originating-instance surface. Bind full
+  session origin and instance/HWND, recheck the surface before effects and after callbacks, and capture the displayed
+  recovery request id rather than acting on arbitrary newer retention. Native atomic insertion is always unsupported.
+  Reuse session notices/views and SingleThreadGuard; detach presentation never discards session-owned text.
+- **Rationale:** Recovery must remain accessible even when the chat is unreachable, but stale A actions must not silently
+  Copy or dismiss B. A Copy callback can replace retention or invalidate the UI host; publish only the current view to
+  the still-owning surface. Surface failures propagate explicitly; no global/foreground-window redirection or retry.
+- **Alternative rejected:** Making the click-through pill interactive, constructing a real WPF host or claiming native
+  authority under offline approval. The future host must implement accessible keyboard actions and minimum notice
+  timing; this pure contract/fake probe does not establish those production/live guarantees.
+- **Verification:** Isolated no-deploy build/eight serial input routes pass 1,134 assertions (surface33); fake Copy/dismiss,
+  stale actions, callback B recovery, surface failures/changes and thread/reentrant/detach fences checked. Part 5 audit pending.
+- **Part 5 audit outcome:** Independent build/eight serial routes pass 1,134 assertions and all three types are excluded
+  from Reader/VSIX (packaged binaries included). No presenter runtime defect. F1: Isolation checks presenter/interface
+  but omits RecoveryPresentation; proposed additional test condition is under15 minutes/Low Risk and awaits approval.
+  No fix applied, no final sweep/audit yet, no staging/commit/push.
+
+**Final offline Phase 5 closure (2026-11-22):** The approved F1 exclusion condition is applied and independently verified.
+One isolated no-deploy solution build and 23-route serial sweep pass 7,019 assertions; no scoped findings.
+Helper66/clipboard43/surface33; all 13 continuation types excluded from Reader/VSIX and packaged binaries.
+Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated; this is offline contract proof only.

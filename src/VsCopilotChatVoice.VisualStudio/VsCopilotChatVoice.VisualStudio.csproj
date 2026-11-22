@@ -31,6 +31,7 @@
     <Compile Include="..\Shared\ChatMetadataServer.cs" Link="Shared\ChatMetadataServer.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
+    <Compile Include="..\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />
     <Compile Include="..\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
     <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
     <Compile Include="..\Shared\SpeechWorkerHost.cs" Link="Shared\SpeechWorkerHost.cs" />

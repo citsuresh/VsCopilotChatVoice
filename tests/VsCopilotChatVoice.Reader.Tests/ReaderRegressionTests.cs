@@ -481,6 +481,14 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--input-capture-probe") return InputCaptureRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-commit-probe") return InputCommitRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-foundation-probe") return InputFoundationRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-target-probe") return InputTargetMappingRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-recovery-probe") return InputRecoveryRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-helper-probe") return InputHelperRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-clipboard-probe") return InputClipboardRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-surface-probe") return InputSurfaceRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--capture-probe") return CaptureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--capture-hardware-probe") return CaptureRegressionTests.Hardware();
         if (args.Length == 1 && args[0] == "--transcription-probe") return TranscriptionRegressionTests.Run();

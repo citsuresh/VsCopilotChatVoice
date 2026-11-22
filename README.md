@@ -756,6 +756,143 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
+### Phase 5 input foundation (approved parts 1-4; production backend remains gated)
+
+Part 1 adds a speech-free `InputGestureCoordinator`, source-linked into VSIX and the external
+regression executable but not consumed by production UI. It reuses the existing Ctrl detector
+for Hold/Toggle readiness, cancellation and result generations; mouse intent adds actual release
+inside/outside and a sticky review-only flag. Backend availability and acknowledged read-aloud stop
+are prerequisites, not actions performed by this model. Refused/held/busy presses cannot start
+mid-press. Esc, focus/capture loss and backend failure await retirement; late results are ignored.
+The decision's auto-send intent is not permission to mutate or submit a draft.
+
+`--input-foundation-probe` tests synthetic mouse/keyboard/gate/lifecycle cases without accessing
+the microphone, clipboard, VS input or personal preferences. Run from an isolated absolute OutDir.
+
+Part 2 adds `ExternalCaptureDriver` (`src\Shared`), an external-process-only adapter linked solely into the
+regression executable; the VSIX never references Capture/NAudio or the driver (checked statically). It
+connects coordinator decisions to the current-user recording-ownership primitive and `CaptureSession`:
+acquire before start, Busy refusal without creating a source, release only after capture retirement,
+abandoned-owner recovery reporting, Esc/focus-loss/capture-loss cancellation (WAV deleted), start/device-loss
+and ownership faults, thread-affine calls and a disposal that stays usable and keeps ownership while a blocked
+native stop is unresolved. A duration/byte ceiling is the five-minute rule: the coordinator's `CaptureLimitReached`
+stops, finalizes and yields review-only intent (never auto-send), including when the user released first; late
+releases and cancels are ignored or discard completed audio. `--input-capture-probe` runs 210 assertions with
+synthetic sources only (no microphone; `VSCOPILOTCHATVOICE_CAPTURE_HW` is not used).
+
+Part 3 adds `GuardedCommitPolicy` (`src\Shared`), a pure serialized commit/recovery policy over `ICommitTarget` and
+`ICommitClipboard` adapter interfaces; it is linked only into the regression executable and has no production
+implementation or consumer. It inserts only completed, non-blank text into the exact origin (session, client, epoch)
+whose draft revision still equals the snapshot, and never overwrites a changed draft. Responding, changed-draft,
+insert-uncertain, insert-failed or unverified results are retained for an explicit `RecoverToClipboard`/`ClearRecovery`
+(Shutdown clears it); an unreachable, untrusted or recreated origin goes to the clipboard with confirmation, retaining the
+text if the copy fails. Verification precedes any send; an existing draft, review-only intent or auto-send off is never
+sent, state is re-inspected immediately before the single send, and an uncertain or rejected send is never retried.
+Requests are deduplicated (a 64-entry window keeps decisions for duplicate replay; every decided or cancelled id is also remembered for the session so eviction cannot rerun it; request-id conflicts and a second commit while one is in flight are refused; cancel-before-commit tombstones; `Cancel` cannot undo an in-flight or decided commit); decisions
+carry no transcript text; error notices last at least 10 s and cancel acknowledgements 3 s. While recovery is pending new
+commits are refused (`RecoveryPending`), so a caller must keep the refused text or gate new captures; recovery is not scoped
+by origin, so use one policy instance per chat session. An uncertain or unverified insert sets `TextMayBeInDraft` because
+the retained text may already be in the draft; a shutdown that interrupts such an insert still reports it through `TextMayBeInDraft` (no text is retained). Native atomic draft
+insertion is unsupported; the policy never redirects to another chat. `--input-commit-probe` runs 198 assertions with
+fake adapters only (no clipboard, VS input, send or microphone). Part 4 verifies integration: dedicated routes, isolated no-deploy build and the full serial sweep (see Build and verify). No transcription/model/pill backend, live fallback insertion,
+Send or production microphone activation is included; Mic/Speaker remain disabled.
+The existing external insertion helper is non-atomic and is not invoked by this foundation.
+FEATURE_CHECKLIST remains user-curated and unchanged. Independent part/final audits precede closure.
+Part1 isolated no-deploy solution build passes (existing toolbar VSTHRD010 warning only);
+foundation203, preserved actual-DLL gesture209 and toolbar62 pass serially. Part2 adds capture-adapter208
+(stable over repeated runs) with capture218 unchanged. Part3 adds commit-policy198; all six routes pass serially.
+Independent Part3 audit fixes F1-F6 and F8 (in-flight/re-entrancy guard, session-wide decided ids, per-request duplicate
+recovery flag, control-character client ids, `TextMayBeInDraft`, shutdown clearing digests, new tests) are applied and re-verified.
+The final Phase5 audit fixes (shutdown mid-insert keeps `TextMayBeInDraft`; VSIX and Reader isolation also forbid `GuardedCommitPolicy`/`ICommitTarget`; doc corrections) are applied and re-verified.
+Independent Part1 audit fixes F1
+(unpaired mouse release ignored) and F2 (`CaptureLost` clears the mouse hold) are applied and re-verified.
+
+#### Phase 5 continuation: insertion/recovery contract foundation (pure; fakes only)
+
+Phase 5 stays open: native atomic insertion, an identity-correlated external insertion helper, a production clipboard
+adapter, a recovery UI surface and wiring capture/transcription into the gesture lifecycle are not implemented.
+The approved continuation is pure, synthetic and unwired. Parts deferred by the user: the external-helper contract,
+the production clipboard adapter and the recovery UI host.
+
+- **Target mapping.** `BridgeCommitMapper` (`src\Shared`, linked only into Reader.Tests) maps the passive bridge's `BridgeTarget` to
+  `CommitOrigin`/`CommitTargetState` and finds exactly one snapshot entry for an origin. It fails closed: invalid, invalidated,
+  read-only, transcript, replaced-epoch, missing or ambiguous chats are unreachable; unknown trust is untrusted; unknown
+  responding state is responding (`TargetBusy`); unknown draft emptiness is treated as an existing draft, which only disables
+  auto-send (the bridge has no draft-text source, so `DraftHasText` must come from a future verified reader). It reads no
+  content. `--input-target-probe` runs 55 assertions with synthetic metadata only; the capture route's isolation scan also
+  forbids the mapper in the VSIX and Reader (212 assertions with the Part 2 type below).
+- **Recovery model.** `ChatCommitSession` (`src\Shared\ChatCommitSession.cs`, linked only into Reader.Tests) owns exactly one
+  `GuardedCommitPolicy` for one originating chat (the policy's recovery is not origin-scoped, so there is one session per chat).
+  It refuses requests for another origin without calling any adapter or recording the id, and turns each decision into a
+  content-free `CommitNotice` plus a `RecoveryView` (Copy and dismiss are offered exactly while text is retained, with a
+  duplicate-risk message when the text may already be in the draft). Copy keeps the retention unless the copy is confirmed;
+  Dismiss and cancelling the owning request release it without copying; a new capture during recovery is refused
+  (`RecoveryPending`) and the caller must keep it; a replay after Copy or Dismiss reports the request as already handled;
+  shutdown messages distinguish uncertain-insert and inserted-before-shutdown. Every policy reason has a user message (a source
+  scan fails the route if a new reason is added without one) and no message contains transcript text. The Copy action must live on
+	the originating instance's UI. `--input-recovery-probe` runs 324 assertions with fake adapters only.
+- **Part 6 hardening.** Policy/session state binds lazily to the first calling thread: construction may occur on another
+  thread before dispatcher handoff; subsequent cross-thread operations throw before changing state or calling adapters.
+  At 4,096 distinct decided/cancelled ids, new commits and cancellations report `SessionLimit` (at least 10 s), while known
+  ids still replay/refuse and retained text remains available for Copy or dismissal. Shutdown cancellation reports `Shutdown`,
+  not an already-handled acknowledgement. Recovery has no expiry: text is released only by confirmed Copy, explicit dismissal
+  or shutdown. `ICommitTarget.AppendText` failure/busy/revision/unreachable statuses guarantee no insertion; uncertain effects
+  must throw or return null and are never retried. This guard does not extend to `InputGestureCoordinator`, whose calls still
+  require serialization. Approved audit fixes F1/F2/F4 and the documented lazy-binding choice pass the five Part 6 routes;
+  the initial serial sweep stopped at actual-DLL `--gesture-probe` (handled native event not observed or changed), after options422,
+  history651, capabilities152, settings271, native626, playback220, toolbar62 and bridge209 passed. The approved fresh no-deploy
+  rebuild and single actual-DLL gesture rerun pass209; the remaining serial routes pass contracts136/model379/speech110,
+  foundation203/capture-adapter212/commit198/target55/recovery290/capture250, Reader self1868 and integration320.
+	No gesture behavior was changed and the earlier failure's cause is unestablished. The earlier independent final audit passed
+  all18 probes/self1868/integration320 and checked test-only/VSIX isolation and dashboard parity. Its F1/F2 callback findings are
+  now approved and fixed: shutdown after initial Inspect or unsuccessful unreachable copying refuses further work/retention;
+  completing Copy clears recovery only if its request still owns it. Fake callbacks cover ready/unreachable inspection shutdown,
+  false/throwing copy shutdown, and B's exact text plus busy/uncertain view surviving A's successful Copy.
+  The affected probes pass commit198/target55/recovery324/foundation203 once, then the full serial sweep passes all18 probes,
+	self1868/integration320 (gesture209/capture250 unchanged). Independent callback-fix review found no scoped defects:
+  both fixes/consumer behavior and 34 new assertions checked; independent no-deploy build and all20 routes pass (6,877 assertions).
+  Binary/VSIX isolation and dashboard parity checked; CallbackFixes/CallbackAudit outputs are removed. No production acceptance.
+  Packaged/isolated Reader byte mismatch remains out-of-scope and uninvestigated; no production wiring or gesture change.
+	Phase5-P1/P2/P6/FinalRetry/FinalAudit output removal is verified; no cleanup remains for these task outputs.
+  No production adapter, recovery UI or lifecycle wiring is added.
+- **Continuation Part 3 (offline, newly authorized).** This authorization supersedes the earlier Parts 3-5 deferral
+  for pure/fake work only. `ExternalDraftContract` and `--input-helper-probe` are linked solely into Reader.Tests.
+  Immutable instance/session/client/epoch, HWND and prompt binding fences a single revision-guarded append;
+  acknowledgements must correlate, prove append-only exact readback and advance the revision. Uncertain effects throw
+  into the existing recovery policy and are never retried. Native atomic insertion and the existing non-atomic UIA
+  helper remain unsupported; no script, clipboard or real chat is invoked. Isolated no-deploy build passes helper66,
+  commit198/target55/recovery324/foundation203/capture-adapter212 serially. The first helper run exposed a test exception-type
+  expectation (InvalidDataException versus IOException), corrected without changing production behavior. Part 3 audit pending;
+  offline Parts 4-5 are authorized next, not implemented. Production/lifecycle/live gates and commit approval remain separate.
+- **Part 3 audit closure / active Part 4:** Independent isolated solution build and six serial probes pass 1,058 assertions;
+  no scoped defects found. All six helper types are in Tests and absent from Reader/VSIX. Part 4 now adds the offline
+  `GuardedClipboardAdapter` / `--input-clipboard-probe`: injected fake backend, owning STA, clipboard revision comparison,
+  one write and exact verification before confirmed release. No real clipboard backend, production wiring or automatic retry.
+  Clipboard43/helper66/commit198/target55/recovery324/foundation203/capture-adapter212 pass serially after an isolated
+  no-deploy build. Part 4 independent audit pending. Failed/unverified Copy retains text; only explicit user retry follows.
+- **Part 4 audit closure / Part 5 active:** Independent isolated build/seven serial probes pass 1,101 assertions, no scoped
+  findings; all four clipboard types confined to Tests. Part 5 adds pure `OriginRecoveryPresenter` and a fake UI surface
+  contract: named Copy/dismiss callbacks bound to originating instance/HWND/chat and displayed recovery id. Native insertion
+  is explicitly unsupported. No actual UI host, interactive pill, production wiring or real clipboard is added.
+  `--input-surface-probe` passes 33 assertions, including stale A actions preserving B, Copy A callbacks preserving B's
+  exact text/actions, surface changes/failures, thread/reentrant/detach fences and content-free notices. The future UI host
+  must honor accessible keyboard actions and notice minima; this is fake contract proof, not live UI acceptance.
+  Isolated no-deploy build/eight serial input routes pass 1,134 assertions; Part 5 independent audit pending.
+  **Part 5 audit outcome:** Independent build/eight serial probes pass 1,134 assertions; no presenter runtime defect.
+  All three surface types are absent from Reader/VSIX, including packaged binaries. F1 is a test-only omission:
+  the permanent binary exclusion assertion does not check RecoveryPresentation. Approval is required before adding
+  that condition; Part 5 is marked blocked and the final serial sweep/audit waits. No staging, commit or push performed.
+**Final offline Phase 5 closure (2026-11-22):** The approved F1 exclusion condition is applied and independently verified.
+One isolated no-deploy solution build and 23-route serial sweep pass 7,019 assertions; no scoped findings.
+Helper66/clipboard43/surface33; all 13 continuation types excluded from Reader/VSIX and packaged binaries.
+Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated; this is offline contract proof only.
+- **Phase 5 dashboard.** `docs\FEATURE_CHECKLIST.md` separates passing synthetic foundations from unchecked production,
+	live acceptance, final audit and commit gates. `[~]` means active work; `[!]` marks user/external-input blockers with a
+  `Blocked:` reason, including local commit approval. Other open items stay `[ ]`; completed evidence uses `[x]`.
+  Regenerate its derived `docs\feature-dashboard.html` and
+  `docs\FEATURE_DASHBOARD.md` with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent\New-FeatureDashboard.ps1`;
+  the generator updates the Progress line. Passing fake-adapter checks do not complete production Phase 5.
+
 ### PoC 1 bridge research and fallback proof (historical native increments)
 
 The 0.2.12 PoC build adds an opt-in binding/state probe and separately gated insertion-capability refusal, not production
@@ -1029,6 +1166,14 @@ integration 320/seven progress mappings. These counts describe automated checks,
 The 0.5.7 settings271 route and the toolbar/native routes pass with the actual rebuilt DLL. Official Exp
 installation, audible/audio restoration, live theme/DPI/High Contrast/accessibility and final local commit
 remain Phase 3 gates; real-chat reopen and Concise/Detailed acceptance remain Phase 6 work.
+
+Phase 5 foundation routes (run serially from the same isolated OutDir; none opens a microphone, clipboard, VS input or Send):
+`--input-foundation-probe` 203, `--input-capture-probe` 212, `--input-commit-probe` 198, `--input-target-probe` 55, `--input-recovery-probe` 324 and `--capture-probe` 250 (parallel Phase 4b level checks), alongside the
+actual-DLL `--gesture-probe` 209 and `--toolbar` 62. Build with an isolated absolute output directory and keep deployment off, e.g.
+`/p:DeployExtension=false '/p:OutDir=C:\path\to\isolated\out\'`; run tests from that directory's `VsCopilotChatVoice.Reader.Tests.exe` and
+pass `<OutDir>\VsCopilotChatVoice.VisualStudio.dll` to the DLL routes. The Part 4 isolated no-deploy build plus the sixteen
+probe routes, Reader self-test and integration route all passed serially (the native route reported 626 assertions, which is
+newer than the 560 quoted above).
 
 Final 0.4.6 no-deploy solution build/package and complete ten-route serial run passed; packaged version
 and tested-DLL SHA256 match. The first sequence had one five-second actual-worker startup timeout in

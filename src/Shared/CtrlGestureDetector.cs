@@ -129,6 +129,15 @@ internal sealed class CtrlGestureDetector
             finishWhenReady ? "FinalizeAfterReady" : "CaptureReady");
     }
 
+    // The backend ended the capture itself (duration or byte ceiling) while the gesture was still listening.
+    internal GestureDecision CaptureLimitReached(long generation)
+    {
+        if (generation != Generation || State != GestureState.Listening)
+            return Decision(GestureAction.None, "LateLimitIgnored");
+        State = GestureState.Stopping;
+        return Decision(GestureAction.FinalizeCapture, "CaptureLimitReached");
+    }
+
     internal GestureDecision CaptureStopped(long generation)
     {
         if (generation != Generation || (State != GestureState.Stopping && State != GestureState.Cancelling))

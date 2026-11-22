@@ -40,6 +40,7 @@ $specs = [ordered]@{
     '--input-surface-probe' = 'plain'
     '--input-insertion-adapter-probe' = 'plain'
     '--input-uia-provider-probe' = 'plain'
+    '--input-uia-paste-probe' = 'plain'
     '--voice-runner-probe' = 'plain'
     '--capture-probe' = 'plain'
     '--transcription-probe' = 'plain'

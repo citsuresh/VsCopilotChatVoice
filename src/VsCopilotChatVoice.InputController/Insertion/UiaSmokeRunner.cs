@@ -8,9 +8,11 @@ namespace VsCopilotChatVoice.Gestures;
 
 // Opt-in live smoke logic. It is inert unless VSCOPILOTCHATVOICE_INSERT_SMOKE=1 AND both --hwnd and --owner-pid are given.
 // Then, against that one window only, it checks the draft is empty, inserts the fixed text through the adapter's
-// best-effort ValuePattern path, reads it back, reports the result and the capability verdict as one JSON line, and
-// restores the draft to empty (read-back verified). It has no Send invoker, never presses Send, never takes focus, uses
-// no clipboard and no keys, and its JSON never contains draft text. The real UI Automation platform is supplied by the
+// best-effort ValuePattern path (or, for a TextPattern-only input and only when paste services are supplied, the best-effort
+// clipboard-paste path), reads it back, reports the result and the capability verdict as one JSON line, and restores the draft to
+// empty (read-back verified): the paste path clears only the marker it inserted, and the clipboard is put back. It has no Send
+// invoker, never presses Send, never takes focus, can send only the fixed chords Ctrl+V, Ctrl+A and Delete (through the injected
+// key sender), and its JSON never contains draft text or clipboard text. The real UI Automation platform is supplied by the
 // separate smoke executable; this file is pure and is exercised offline against fakes.
 
 internal sealed class UiaSmokeOptions
@@ -133,6 +135,12 @@ internal sealed class UiaSmokeResult
     internal bool Inserted { get; set; }
     internal bool? ReadBackExact { get; set; }
     internal bool? Restored { get; set; }
+    // Paste path only: content-free clipboard facts. null restored = the clipboard was never changed or the outcome is unknown.
+    internal string PasteStage { get; set; } = "None";
+    internal bool ClipboardChanged { get; set; }
+    internal bool? ClipboardRestored { get; set; }
+    internal bool ClipboardLeftForRecovery { get; set; }
+    internal bool MarkerClearKeysSent { get; set; }
     internal bool BestEffortGuard { get; set; }
     internal long ElapsedMilliseconds { get; set; }
     internal UiaCapabilityVerdict? Capability { get; set; }
@@ -156,6 +164,11 @@ internal sealed class UiaSmokeResult
         Bool(b, "inserted", Inserted);
         Bool(b, "readBackExact", ReadBackExact);
         Bool(b, "restored", Restored);
+        Str(b, "pasteStage", PasteStage);
+        Bool(b, "clipboardChanged", ClipboardChanged);
+        Bool(b, "clipboardRestored", ClipboardRestored);
+        Bool(b, "clipboardLeftForRecovery", ClipboardLeftForRecovery);
+        Bool(b, "markerClearKeysSent", MarkerClearKeysSent);
         Bool(b, "bestEffortGuard", BestEffortGuard);
         Bool(b, "atomicNoOverwrite", AtomicNoOverwrite);
         Bool(b, "sendInvoked", SendInvoked);
@@ -170,6 +183,8 @@ internal sealed class UiaSmokeResult
             Bool(b, "valuePattern", c.ValuePatternSupported);
             Bool(b, "textPattern", c.TextPatternSupported);
             Bool(b, "valueReadOnly", c.ValueReadOnly);
+            Bool(b, "textReadOnlyKnown", c.TextReadOnlyKnown);
+            Bool(b, "textReadOnly", c.TextReadOnly);
             Bool(b, "enabled", c.Enabled);
             Bool(b, "focused", c.Focused);
             Bool(b, "foreground", c.Foreground);
@@ -221,7 +236,7 @@ internal static class UiaSmokeRunner
     // Never throws for a refusal or a UI fault: every outcome becomes the result. Injected sleep and clock make the
     // wait deterministic offline.
     internal static UiaSmokeResult Run(UiaSmokeOptions options, IUiaDesktop desktop, IUiaTree tree,
-        Action<TimeSpan>? sleep = null, Func<long>? clockMilliseconds = null, UiaStaWorker? worker = null)
+        Action<TimeSpan>? sleep = null, Func<long>? clockMilliseconds = null, UiaStaWorker? worker = null, UiaPasteServices? paste = null)
     {
         if (options == null) throw new ArgumentNullException(nameof(options));
         if (desktop == null) throw new ArgumentNullException(nameof(desktop));
@@ -230,7 +245,7 @@ internal static class UiaSmokeRunner
         Func<long> clock = clockMilliseconds ?? (() => Environment.TickCount);
         long started = clock();
         var result = new UiaSmokeResult();
-        try { Execute(options, desktop, tree, pause, clock, worker, result); }
+        try { Execute(options, desktop, tree, pause, clock, worker, paste, result); }
         catch (UiaProviderException ex)
         {
             result.Status = "failed";
@@ -248,12 +263,12 @@ internal static class UiaSmokeRunner
     }
 
     private static void Execute(UiaSmokeOptions options, IUiaDesktop desktop, IUiaTree tree, Action<TimeSpan> pause,
-        Func<long> clock, UiaStaWorker? worker, UiaSmokeResult result)
+        Func<long> clock, UiaStaWorker? worker, UiaPasteServices? paste, UiaSmokeResult result)
     {
         var origin = new CommitOrigin(Guid.NewGuid(), "insert-smoke", Guid.NewGuid());
         var providerOptions = new UiaProviderOptions(TimeSpan.FromMilliseconds(options.TimeoutMilliseconds));
         UiaChatProvider provider;
-        try { provider = UiaChatProvider.Attach(desktop, tree, options.Window, options.OwnerProcessId, origin, providerOptions, worker); }
+        try { provider = UiaChatProvider.Attach(desktop, tree, options.Window, options.OwnerProcessId, origin, providerOptions, worker, paste); }
         catch (UiaProviderException ex)
         {
             result.Status = "attach-refused";
@@ -319,38 +334,68 @@ internal static class UiaSmokeRunner
                 result.ReadBackExact = helper.VerifyAppended(origin, UiaSmokeOptions.FixedText);
                 RestoreIfOurs(provider, origin, result, options, pause, clock);
                 result.Stage = "Restore";
+                CapturePaste(provider, result);
                 if (result.ReadBackExact != true)
                 {
                     result.Status = "readback-failed";
                     return;
                 }
-                result.Status = result.Restored == true ? "ok" : "restore-failed";
+                if (result.Restored != true) result.Status = "restore-failed";
+                else if (result.Mechanism == UiaMechanism.TextPatternClipboard && paste != null && !paste.PersistentClipboardRecovery &&
+                    result.ClipboardRestored != true) result.Status = "clipboard-not-restored";
+                else result.Status = "ok";
             }
-            finally { helper.End(requestId); }
+            finally
+            {
+                CapturePaste(provider, result);
+                helper.End(requestId);
+            }
         }
     }
 
-    // Clears the draft only when it still equals exactly the fixed text this route wrote; anything else is left alone and
-    // reported (never overwritten), and the result says the draft was not restored.
+    // Removes what this route wrote. ValuePattern: the draft is replaced back to empty only while it still equals exactly the
+    // fixed text. Clipboard paste: select-all and delete are sent only while the draft still equals exactly the fixed text
+    // (checked again between the two keys). Anything else is left alone and reported, and the draft counts as not restored.
     private static void RestoreIfOurs(UiaChatProvider provider, CommitOrigin origin, UiaSmokeResult result,
         UiaSmokeOptions options, Action<TimeSpan> pause, Func<long> clock)
     {
         long deadline = clock() + options.WaitSeconds * 1000L;
-        UiaSetOutcome outcome;
+        UiaWriteStatus status;
+        UiaProviderRefusal reason;
+        bool pasteClear = result.Mechanism == UiaMechanism.TextPatternClipboard;
+        UiaClearOutcome? clear = null;
+        UiaSetOutcome? replace = null;
         while (true)
         {
-            outcome = provider.ReplaceDraftForSmoke(UiaSmokeOptions.FixedText, "");
-            bool waitable = outcome.Reason == UiaProviderRefusal.NotFocused || outcome.Reason == UiaProviderRefusal.ForegroundChanged;
-            if (outcome.Status != UiaWriteStatus.Rejected || !waitable || clock() >= deadline) break;
+            if (pasteClear)
+            {
+                clear = provider.ClearMarkerForSmoke(UiaSmokeOptions.FixedText);
+                status = clear.Status;
+                reason = clear.Reason;
+            }
+            else
+            {
+                replace = provider.ReplaceDraftForSmoke(UiaSmokeOptions.FixedText, "");
+                status = replace.Status;
+                reason = replace.Reason;
+            }
+            bool waitable = reason == UiaProviderRefusal.NotFocused || reason == UiaProviderRefusal.ForegroundChanged;
+            if (status != UiaWriteStatus.Rejected || !waitable || clock() >= deadline) break;
             pause(PollInterval);
         }
-        result.ProviderReason = outcome.Reason;
-        if (outcome.Status == UiaWriteStatus.Rejected)
+        result.ProviderReason = reason;
+        if (status == UiaWriteStatus.Rejected)
         {
             result.Restored = false;
             return;
         }
         result.MutationAttempted = true;
+        if (clear != null) result.MarkerClearKeysSent = clear.SelectAllSent;
+        if (clear != null && !clear.SelectAllSent)
+        {
+            result.Restored = false;
+            return;
+        }
         for (int attempt = 0; attempt < ReadBackAttempts; attempt++)
         {
             if (attempt > 0) pause(ReadBackInterval);
@@ -362,5 +407,15 @@ internal static class UiaSmokeRunner
             }
         }
         result.Restored = false;
+    }
+
+    // Content-free clipboard facts of the last paste, copied from the provider.
+    private static void CapturePaste(UiaChatProvider provider, UiaSmokeResult result)
+    {
+        UiaPasteReport report = provider.LastPaste;
+        result.PasteStage = report.Stage;
+        result.ClipboardRestored = report.ClipboardRestored;
+        result.ClipboardLeftForRecovery = report.LeftForRecovery;
+        result.ClipboardChanged = report.ClipboardChanged;
     }
 }

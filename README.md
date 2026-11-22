@@ -1169,8 +1169,9 @@ model counts and later merged/adapter routes; the original slice5 closure above 
 | `--input-helper-probe` | 66 |
 | `--input-clipboard-probe` | 43 |
 | `--input-surface-probe` | 33 |
-| `--input-insertion-adapter-probe` | 568 |
-| `--input-uia-provider-probe` | 1,910 |
+| `--input-insertion-adapter-probe` | 569 |
+| `--input-uia-provider-probe` | 1,989 |
+| `--input-uia-paste-probe` | 361 |
 | `--voice-runner-probe` | 193 |
 | `--capture-probe` | 250 |
 | `--transcription-probe` | 96 |
@@ -1505,6 +1506,7 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
   read-back cannot prove one, and a writer that falsely declares the guard can hide an overwrite behind an exact read-back. `--input-insertion-adapter-probe`
   passes 568 assertions (success per rank, every refusal, mid-flight draft change, focus loss, origin mismatch, read-back mismatch, send gating,
   cancellation, and source/binary isolation); the VSIX-dependent isolation checks need the VSIX DLL beside Reader.Tests. Offline contract proof only.
+- **Clipboard-paste mechanism (slice 6c, offline; live paste smoke pending):** the first live smoke on an Exp chat input refused with PromptReadOnly (the real input exposes TextPattern only, no ValuePattern), so UiaChatProvider gained a best-effort, non-atomic ClipboardPaste writer, present only when UiaPasteServices is supplied and admitted only through AcceptBestEffortGuard. It needs an empty draft read through TextPattern, an enabled, focused, foreground input, no busy chat and no selection; it saves a plain-text clipboard (HTML/RTF refuses with ClipboardUnsupportedFormats), sends Ctrl+V through a key sender limited to Ctrl+V, Ctrl+A and Delete, verifies by TextPattern read-back, restores the clipboard only after a verified paste (unless persistent recovery is requested) and never presses Send. The smoke clears only the marker it inserted. The real clipboard and SendInput code is in UiaRealInput.cs, compiled only into InsertSmoke. --input-uia-paste-probe passes 361 assertions (fakes only); live behavior is unproven. Put plain text on the clipboard before running the smoke.
 - **Offline real UIA provider + opt-in smoke (slice 6b, not wired; live smoke pending):** UiaChatProvider (with UiaStaWorker, UiaPlatform, UiaSmokeRunner,
   all in src\VsCopilotChatVoice.InputController\Insertion\) is the real provider behind the adapter's interfaces. It attaches to a chat window by explicit hwnd and
   verifies the owner pid (and process start time), finds the input (Edit named Ask Copilot when empty, class WpfTextView, exactly one visible, host automation id checked) and

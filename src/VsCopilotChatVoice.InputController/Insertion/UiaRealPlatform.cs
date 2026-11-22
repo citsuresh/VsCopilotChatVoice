@@ -13,7 +13,7 @@ namespace VsCopilotChatVoice.Gestures;
 // and never run by the offline probes (the probe only source-scans this file).
 //
 // Read-only apart from ValuePattern.SetValue. It never invokes a control, takes focus, activates or moves a window,
-// touches the clipboard or sends keys; the Send button can only be found and described.
+// touches the clipboard or sends keys (those live in UiaRealInput.cs); the Send button can only be found and described.
 
 internal sealed class UiaRealDesktop : IUiaDesktop
 {
@@ -120,6 +120,14 @@ internal sealed class UiaRealElement : IUiaElement
     {
         if (!element.TryGetCurrentPattern(ValuePattern.Pattern, out object? pattern)) return null;
         return ((ValuePattern)pattern).Current.IsReadOnly;
+    });
+
+    // The document's read-only attribute when the control states one; null when it is absent, mixed or unsupported.
+    public bool? TextIsReadOnly => Guard<bool?>(() =>
+    {
+        if (!element.TryGetCurrentPattern(TextPattern.Pattern, out object? pattern)) return null;
+        object value = ((TextPattern)pattern).DocumentRange.GetAttributeValue(TextPattern.IsReadOnlyAttribute);
+        return value is bool flag ? flag : (bool?)null;
     });
 
     public string? ReadValue() => Guard<string?>(() =>

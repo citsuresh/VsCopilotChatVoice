@@ -32,11 +32,12 @@ internal static class InputUiaProviderRegressionTests
         return false;
     }
 
-    private sealed class FEl : IUiaElement
+    internal sealed class FEl : IUiaElement
     {
         internal string Key = "rt-1", NameValue = "Ask Copilot", Id = "WpfTextView", Class = "WpfTextView", Parent = "WpfTextViewHost";
         internal bool Offscreen, EnabledValue = true, Focus = true, Password, Value = true, TextP = true, Invokable;
         internal bool? ReadOnly = false;
+        internal bool? TextReadOnly;
         internal bool Stale, Complete = true, ValueNull, CaretFault, CaretEnd = true, Selection = false;
         internal string Text = "", TextOverride;
         internal int Reads;
@@ -67,6 +68,7 @@ internal static class InputUiaProviderRegressionTests
         public bool SupportsText => Touch(TextP);
         public bool SupportsInvoke => Touch(Invokable);
         public bool? ValueIsReadOnly => Touch(ReadOnly);
+        public bool? TextIsReadOnly => Touch(TextReadOnly);
         public string ReadValue() => Touch(ValueNull ? null : Text);
         public UiaTextRead ReadText(int max) => Touch(new UiaTextRead(TextOverride ?? Text, Complete));
 
@@ -88,7 +90,7 @@ internal static class InputUiaProviderRegressionTests
         }
     }
 
-    private sealed class FTree : IUiaTree
+    internal sealed class FTree : IUiaTree
     {
         internal readonly List<FEl> Inputs = new List<FEl>();
         internal readonly List<FEl> Buttons = new List<FEl>();
@@ -113,7 +115,7 @@ internal static class InputUiaProviderRegressionTests
         }
     }
 
-    private sealed class FDesktop : IUiaDesktop
+    internal sealed class FDesktop : IUiaDesktop
     {
         internal readonly Dictionary<IntPtr, int> Owners = new Dictionary<IntPtr, int>();
         internal readonly Dictionary<int, long> Ticks = new Dictionary<int, long>();
@@ -139,7 +141,7 @@ internal static class InputUiaProviderRegressionTests
         public IntPtr ForegroundWindow() => Foreground;
     }
 
-    private sealed class Rig : IDisposable
+    internal sealed class Rig : IDisposable
     {
         internal readonly FDesktop Desktop = new FDesktop();
         internal readonly FTree Tree = new FTree();
@@ -149,14 +151,14 @@ internal static class InputUiaProviderRegressionTests
         internal UiaChatProvider Provider;
         internal int Pauses;
 
-        internal Rig(bool attach = true, int timeoutMs = 2000)
+        internal Rig(bool attach = true, int timeoutMs = 2000, UiaPasteServices paste = null)
         {
             Desktop.Owners[Win] = Pid;
             Desktop.Ticks[Pid] = StartTicks;
             Desktop.Foreground = Win;
             Tree.Inputs.Add(Input);
             Tree.Buttons.Add(Send);
-            if (attach) Provider = UiaChatProvider.Attach(Desktop, Tree, Win, Pid, Origin, new UiaProviderOptions(TimeSpan.FromMilliseconds(timeoutMs)));
+            if (attach) Provider = UiaChatProvider.Attach(Desktop, Tree, Win, Pid, Origin, new UiaProviderOptions(TimeSpan.FromMilliseconds(timeoutMs)), null, paste);
         }
 
         internal UiaComposerObservation Observe() => Provider.Observer.Observe(Origin);
@@ -384,7 +386,7 @@ internal static class InputUiaProviderRegressionTests
             rig.Input.ReadOnly = null;
             rig.Input.Text = UserText;
             UiaComposerObservation o = rig.Observe();
-            Check(o != null && !o.ValuePatternSupported && o.TextPatternSupported && o.Text == UserText && o.TextComplete && o.ReadOnly == null, "TextPattern fallback read wrong.");
+            Check(o != null && !o.ValuePatternSupported && o.TextPatternSupported && o.Text == UserText && o.TextComplete && o.ReadOnly == false, "TextPattern fallback read wrong.");
             rig.Input.Complete = false;
             o = rig.Observe();
             Check(o != null && !o.TextComplete, "An incomplete text read was complete.");
@@ -1153,7 +1155,7 @@ internal static class InputUiaProviderRegressionTests
             string source = File.ReadAllText(Path.Combine(dir, file));
             foreach (string forbidden in new[]
             {
-                "System.Windows", "UIAutomation", "AutomationElement", "InvokePattern", "Clipboard.", "SendKeys", "SendInput", "keybd_event",
+                "System.Windows", "UIAutomation", "AutomationElement", "InvokePattern", "Clipboard.SetText", "Clipboard.GetText", "Clipboard.SetData", "Clipboard.Clear", "SendInput", "keybd_event",
                 "SetForegroundWindow", "SetFocus", "DllImport", "user32", "System.Diagnostics", "Process.", "File.", "Console.",
                 "NAudio", "VsCopilotChatVoice.Capture", "Environment.GetEnvironmentVariable", "System.Net", "IUiaSendInvoker()"
             })
@@ -1202,7 +1204,7 @@ internal static class InputUiaProviderRegressionTests
         foreach (string binary in binaries.Where(File.Exists))
         {
             Assembly assembly = Assembly.ReflectionOnlyLoadFrom(binary);
-            foreach (string name in new[] { "UiaChatProvider", "UiaStaWorker", "UiaRealDesktop", "UiaRealTree", "UiaRealElement", "UiaSmokeRunner", "IUiaElement", "IUiaTree", "IUiaDesktop", "UiaProviderRefusal" })
+            foreach (string name in new[] { "UiaChatProvider", "UiaStaWorker", "UiaRealDesktop", "UiaRealTree", "UiaRealElement", "UiaSmokeRunner", "UiaRealClipboard", "UiaRealKeySender", "UiaPasteServices", "IUiaPasteClipboard", "IUiaKeySender", "IUiaElement", "IUiaTree", "IUiaDesktop", "UiaProviderRefusal" })
                 Check(assembly.GetType("VsCopilotChatVoice.Gestures." + name, false) == null, "The opt-in UIA provider entered " + Path.GetFileName(binary));
         }
         Check(!UiaInsertionOptions.Default.Enabled && !UiaInsertionOptions.Default.AcceptBestEffortGuard && !UiaInsertionOptions.Default.SendAuthorized, "Adapter defaults are not all off.");

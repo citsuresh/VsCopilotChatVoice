@@ -14,6 +14,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
+    <Compile Include="..\Shared\SingleThreadGuard.cs" Link="Shared\SingleThreadGuard.cs" />
     <Compile Include="..\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaDraftAdapter.cs" Link="Insertion\UiaDraftAdapter.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaPlatform.cs" Link="Insertion\UiaPlatform.cs" />
@@ -21,7 +22,9 @@
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaChatProvider.cs" Link="Insertion\UiaChatProvider.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaSmokeRunner.cs" Link="Insertion\UiaSmokeRunner.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaRealPlatform.cs" Link="Insertion\UiaRealPlatform.cs" />
+    <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaRealInput.cs" Link="Insertion\UiaRealInput.cs" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
+    <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 </Project>

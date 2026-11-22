@@ -1895,3 +1895,36 @@ clipboard 43, surface 33; the smoke exe prints {"smoke":"inert"...} and exits 2 
 - **Rejected:** Persisting reply text, reading real preferences in tests, legacy migration through the
   new Speaker port, treating metadata completion as native authority, wiring unverified speech starts,
   accepting stale/wrong-origin acknowledgements, or enabling toolbar/CLI behavior implicitly.
+
+## 2026-11-25 - Slice 6c clipboard-paste mechanism after the live PromptReadOnly finding (offline; live smoke pending)
+
+**Finding:** The first live smoke on an Exp chat input refused with PromptReadOnly: the real input exposes TextPattern only (valuePattern false, textPattern true, enabled,
+focused, draft empty, one Send button), so a ValuePattern writer cannot work. The only viable mechanism is focus-then-clipboard-paste (Ctrl+V).
+
+**Decision:** UiaChatProvider gains a best-effort ClipboardPaste writer, present only when UiaPasteServices is supplied (default none: the previous behaviour is unchanged and
+the capability report says clipboardPaste NotSupported). It admits only an empty draft read through TextPattern, an enabled, focused, foreground input, the same pid/hwnd and
+process start, no busy chat, a plain caret at the end and no selection. The paste runs as one worker job: preflight, save the clipboard, set the text, re-run the preflight,
+send Ctrl+V, bounded TextPattern read-back that the draft equals the text. Send is never pressed or invoked. It declares EnforcesMutationBoundaryGuard=false and is admitted
+only through AcceptBestEffortGuard; the report says BestEffortGuard=true, ClaimsAtomicNoOverwrite=false. PromptReadOnly now means only that TextPattern reports a read-only
+document; an unknown read-only flag is treated as writable because the exact read-back is the proof.
+
+**Clipboard:** The task named an existing RecoveryClipboard abstraction; none exists (the existing contract is ICommitClipboard). IUiaPasteClipboard extends it with Save and
+Restore instead of duplicating a clipboard layer. The real implementation (UiaRealInput.cs, compiled only into InsertSmoke) is a strict text-only whitelist; any other format
+(for example HTML or RTF copied from Visual Studio) makes Save refuse with ClipboardUnsupportedFormats and nothing is touched. Restore happens only after the draft read-back
+proved the paste was consumed and only if the clipboard sequence number is unchanged; an unverified or uncertain paste leaves the clipboard for recovery, and persistent-recovery
+mode never restores. The key sender can send only Ctrl+V, Ctrl+A and Delete, checks the foreground window, refuses while a modifier key is down and releases Ctrl after a partial send.
+
+**Smoke clean-up:** The smoke clears only the marker it inserted: select-all, then delete, each only while the draft still equals the marker exactly (re-read between the two keys);
+anything else is left in place and reported (status restore-failed), and an unrestored clipboard reports clipboard-not-restored. The JSON line adds pasteStage, clipboardChanged,
+clipboardRestored, clipboardLeftForRecovery, markerClearKeysSent, textReadOnlyKnown and textReadOnly (content-free).
+
+**Alternatives rejected:** Typing the text with synthetic keys (no atomicity, layout dependent); auto-focusing or activating the chat (the smoke still offers --wait-seconds);
+a free-form key API; restoring the clipboard before the draft read-back; claiming the poll-based revision as an atomic guard.
+
+**Verification:** Isolated no-deploy builds of InputController, VSIX, InsertSmoke and Reader.Tests; probes: uia-paste 361 (new), uia-provider 1912, insertion-adapter 569,
+commit 198, target 55, recovery 324, clipboard 43, surface 33. Fixed by the new probe: the smoke result captured the clipboard facts after computing its status. Unverified live: whether
+GetSelection on an empty WPF editor returns a range, foreground and focus at Ctrl+V time, and whether the real clipboard sequence check holds. The real clipboard and SendInput
+code is compile-checked and source-scanned only; item 117 stays in progress and the live paste smoke is still pending.
+
+## 2026-11-23 - Supervisor note: paste mechanism merge
+Merged from worktree wt-insert into main on top of Phase 6 slice B. Supervisor-measured counts in main: --input-uia-paste-probe 361, --input-uia-provider-probe 1,989 (higher than the 1,912 above because main compiles more files into the isolation scan), --input-insertion-adapter-probe 569. InsertSmoke needed the SingleThreadGuard.cs include after slice B moved it into GuardedCommitPolicy's dependencies. Live finding recorded above: PromptReadOnly on the real Exp input. Supervisor also ran the gated real-clipboard recovery smoke on a plain-text clipboard (PASS, original text restored); with an HTML-bearing clipboard it refused UnsupportedFormat and left the clipboard unchanged. The live paste smoke has not run yet.

@@ -512,6 +512,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length == 1 && args[0] == "--input-surface-probe") return InputSurfaceRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--input-insertion-adapter-probe") return InputInsertionAdapterRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--input-uia-provider-probe") return InputUiaProviderRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--input-uia-paste-probe") return InputUiaPasteRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--capture-probe") return CaptureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--capture-hardware-probe") return CaptureRegressionTests.Hardware();
         if (args.Length == 1 && args[0] == "--transcription-probe") return TranscriptionRegressionTests.Run();

@@ -934,6 +934,7 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   Stop then only reaches a running loop. A synthetic NAudio-loop model covers early Stop/Cancel and a
   loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real device was re-probed afterwards (1.60 seconds/51,200 bytes, valid levels, WAV deleted). The earlier
   statement that Ready proves native start success only is superseded.
+
 ## 2026-11-22 - Phase 4b transcription runner: explicit paths, no fallback, no stderr
 
 - **Decision:** The external runner takes only a user-provided engine `.exe` and ggml model path; it never searches, falls back or downloads.
@@ -957,3 +958,33 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
     which hides user mistakes, so only its default values were reused. The clipboard notice may be the only confirmation that a transcript was copied.
   - **Alternative/boundary:** Copying VoiceType's overlay windows directly was rejected for now (primary-screen geometry, focus behaviour). The WPF
     window will be a thin external adapter over this model.
+
+## 2026-11-23 - Phase 4b pill window: external adapter, click-through, own project, live level polled
+
+- **Decision:** `PillWindow` lives in a new net48 WPF project `src\VsCopilotChatVoice.Pill` that the VSIX never references. It is a code-only,
+  borderless, topmost, `ShowActivated=false` window with `WS_EX_TRANSPARENT | NOACTIVATE | TOOLWINDOW | LAYERED` (and `APPWINDOW` removed), moved with
+  `SetWindowPos(SWP_NOACTIVATE)` to the exact pixel bounds from `PillPlacement`, and hidden whenever the presentation or placement is not visible.
+  Text comes from `PillMessages`, which maps enumerations to fixed strings (no transcript, path or exception text). The waveform is 28 bars (VoiceType-style compact 180x44 pill, bars only while Listening; 300 wide with text otherwise) from a ring
+  buffer fed by `CaptureSession.Level` (polled by the host; there is no event). `PillPresentation.cs` and `PillContent.cs` are linked, not referenced,
+  into both the Pill project and the test exe.
+- **Rationale:** The pill must never steal focus from the chat draft the user is dictating into, and Visual Studio must stay free of WPF windows,
+  capture and model code. Linking the pure files avoids duplicate types (CS0436) that a ProjectReference plus the tests' own links would create. Polling a
+  property avoids a cross-thread event surface for a 30-60 Hz visual.
+- **Alternative/boundary:** Putting action buttons on the pill was rejected (plan: recovery is reached through the originating instance). Copying
+  VoiceType's overlay was rejected (primary-screen geometry). A host process (not built) must be per-monitor DPI aware. The visible probe is gated by
+  `VSCOPILOTCHATVOICE_PILL_UI=1` and needs user approval; real-VS anchoring, DPI change, move/resize and multi-monitor behaviour are unverified.
+
+## 2026-11-22 - VoiceType notice recorded; live engine acceptance uses VoiceType's engine in place
+
+- **Notice:** the owner confirmed VoiceType is their own repository and approved recording the reuse. `NOTICE.md` lists the
+  files adapted from VoiceType `7c0b6f8`. No licence terms were invented (VoiceType has no tracked LICENSE/NOTICE).
+- **Live acceptance:** the opt-in `--transcription-live-probe` uses the engine and model VoiceType currently uses
+  (`whisper-cli.exe`, `ggml-base.en.bin`) from their existing folder; nothing is copied, bundled or downloaded. Audio is
+  synthesized with System.Speech (no microphone) and transcript text is never printed.
+  Alternative rejected: copying the engine or model into the repository (binaries must not be committed).
+- **Visible pill probe:** run once with approval; focus unchanged (6 assertions).
+- **Blocked marker:** `- [!]` in the checklist now means blocked on the user or an external input; the dashboard shows it in
+  red and does not count it as done.
+- **Pill anchor (user request):** the host must pass the chat prompt textbox bounds as the placement anchor, not the chat panel
+  or window; the pill is centred horizontally on the textbox. Whether to also centre it vertically (when the draft is empty)
+  is an open question; today it sits in the lower part of the textbox, above the controls row and below any draft.

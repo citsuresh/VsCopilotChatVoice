@@ -1087,6 +1087,8 @@ never clipped) and `PillAppearance` (strict colour/opacity parsing with explicit
 Linked into the test exe only; `--pill-probe` passes 132 synthetic assertions after the audit fixes (alpha floor, notices survive `Abandon`,
 commit not cancellable). The window itself (non-focus-stealing WPF, external only) is still to do.
 
+**2026-11-23 pill window (external, not wired):** `src\VsCopilotChatVoice.Pill` (net48 WPF, not referenced by the VSIX) draws `PillPresentation` as a click-through, never-activated, hidden-by-default window with a live waveform. Audit fixes applied; `--pill-window-probe` passes 108 synthetic assertions. The look follows VoiceType: compact 180x44 fully rounded pill with only 28 white bars while Listening (text stays in the accessible name); message states are 300 wide. Known limitation: it is a global topmost window, so the host must hide it when the owner is covered or minimized. The host process, level polling, real-VS follow and the gated `--pill-window-visible-probe` remain to do.
+
 
 ### Independent Phase 6 captured-history data foundation (0.5.3; unused, bounded review passed)
 

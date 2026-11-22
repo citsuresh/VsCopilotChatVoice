@@ -1,0 +1,204 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>VsCopilotChatVoice feature progress</title><style>
+:root{color-scheme:light dark;--bg:#f5f6fa;--fg:#1f2330;--muted:#6b7080;--card:#fff;--line:#e3e5ee;--track:#e3e5ee;--done:#2e7d32;--active:#1976d2;--blocked:#d32f2f;--glow:rgba(25,118,210,.55);--open:#9aa0ae;--shadow:0 1px 3px rgba(20,24,40,.08),0 4px 14px rgba(20,24,40,.06)}
+@media (prefers-color-scheme:dark){:root{--bg:#16171b;--fg:#e8e9ee;--muted:#9a9fae;--card:#22242a;--line:#32353d;--track:#34373f;--done:#66bb6a;--active:#64b5f6;--blocked:#ef5350;--glow:rgba(100,181,246,.6);--open:#7b8090;--shadow:0 1px 3px rgba(0,0,0,.4)}}
+*{box-sizing:border-box}body{background:var(--bg);color:var(--fg);font:14px/1.5 "Segoe UI",system-ui,sans-serif;margin:0;padding:28px 20px}.wrap{max-width:1040px;margin:0 auto}
+.hero{background:linear-gradient(120deg,#3f51b5,#1976d2 60%,#26a69a);color:#fff;border-radius:14px;padding:22px 26px;box-shadow:var(--shadow)}
+.hero h1{margin:0;font-size:24px;font-weight:600}.hero .sub{opacity:.85;font-size:12px;margin-top:4px}
+.legend{display:flex;flex-wrap:wrap;gap:16px;margin-top:12px;font-size:12px}.legend span{display:inline-flex;align-items:center;gap:6px}
+.sw{width:10px;height:10px;border-radius:50%;display:inline-block}.sw.d{background:#81c784}.sw.a{background:#64b5f6;animation:flash 1.2s ease-in-out infinite}.sw.o{background:rgba(255,255,255,.55)}.sw.b{background:#ef5350}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin:16px 0}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;box-shadow:var(--shadow)}
+.tile .n{font-size:30px;font-weight:600;line-height:1.1}.tile .l{color:var(--muted);font-size:12px;margin-top:2px}
+.tile.d .n{color:var(--done)}.tile.a .n{color:var(--active)}.tile.o .n{color:var(--open)}.tile.b .n{color:var(--blocked)}.tile.b.z .n{color:var(--open)}.tile.ring{display:flex;align-items:center;gap:14px}
+.ring-c{width:84px;height:84px;border-radius:50%;flex:none;display:grid;place-items:center;background:conic-gradient(var(--done) 0 var(--p1),var(--active) var(--p1) var(--p2),var(--blocked) var(--p2) var(--p3),var(--track) var(--p3) 100%)}
+.ring-c b{width:62px;height:62px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-size:19px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:12px 0;box-shadow:var(--shadow)}
+.bar{display:flex;height:12px;background:var(--track);border-radius:6px;overflow:hidden;margin:8px 0}.bar.big{height:18px;border-radius:9px}
+.bar>span{display:block;height:100%}.bar>.d{background:var(--done)}.bar>.a{background:var(--active)}.bar>.b{background:var(--blocked)}
+@keyframes flash{0%,100%{opacity:1}50%{opacity:.3}}@keyframes ping{0%{box-shadow:0 0 0 0 var(--glow)}70%{box-shadow:0 0 0 9px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.flash{animation:flash 1.2s ease-in-out infinite}.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--active);margin-right:6px;vertical-align:middle;animation:ping 1.4s ease-out infinite,flash 1.2s ease-in-out infinite}
+.act{border-left:5px solid var(--active)}.act h2{font-size:15px;margin:0 0 6px;color:var(--active)}.act li{background:rgba(25,118,210,.09);border-radius:6px;margin:4px 0;padding:6px 10px 6px 32px}.act li.a:before{left:12px;top:7px}
+.blk{border-left:5px solid var(--blocked)}.blk h2{font-size:15px;margin:0 0 6px;color:var(--blocked)}.blk li{background:rgba(211,47,47,.09);border-radius:6px;margin:4px 0;padding:6px 10px 6px 32px}.blk li.b:before{left:12px;top:7px}
+.phase{border-left:5px solid var(--line)}.phase.c{border-left-color:var(--done)}.phase.p{border-left-color:var(--active)}.phase.b{border-left-color:var(--blocked)}
+.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.pt{font-weight:600;font-size:15px}.pt small{color:var(--muted);font-weight:400;margin-left:6px}
+.badge{font-size:11px;font-weight:600;padding:2px 9px;border-radius:10px;color:#fff;background:var(--open);margin-right:8px}.badge.c{background:var(--done)}.badge.p{background:var(--active)}.badge.b{background:var(--blocked)}
+.cnt{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}details{margin-top:4px}summary{cursor:pointer;color:var(--muted);font-size:12px}
+ul{list-style:none;padding:0;margin:6px 0}li{padding:3px 0 3px 24px;position:relative}li:before{position:absolute;left:2px;top:3px}
+li.d:before{content:"\2714";color:var(--done)}li.o:before{content:"\25CB";color:var(--open)}li.a{font-weight:600}li.a:before{content:"\25CF";color:var(--active);animation:flash 1.2s ease-in-out infinite}li.d{color:var(--muted)}li.b{font-weight:600}li.b:before{content:"\25A0";color:var(--blocked)}
+code{font-family:Consolas,monospace;font-size:12px;background:var(--track);padding:0 4px;border-radius:3px}.foot{color:var(--muted);font-size:11px;margin-top:18px;text-align:center}
+.hc{position:absolute;opacity:0;pointer-events:none}.toolbar{margin:14px 0 0;display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.rf{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:4px 6px 4px 14px;box-shadow:var(--shadow);font-size:12px;color:var(--muted)}
+.rf select,.rf button{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:3px 10px;cursor:pointer}.rf button{background:var(--active);border-color:var(--active);color:#fff;font-weight:600}.rf button:hover{filter:brightness(1.1)}.rf b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
+.tog{display:inline-flex;align-items:center;gap:8px;cursor:pointer;user-select:none;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:6px 14px;box-shadow:var(--shadow);font-weight:600}
+.tog i{width:16px;height:16px;border:2px solid var(--open);border-radius:4px;display:inline-block;position:relative}
+.hc:checked~.toolbar .tog{border-color:var(--active)}.hc:checked~.toolbar .tog i{background:var(--active);border-color:var(--active)}.hc:checked~.toolbar .tog i:after{content:"\2714";color:#fff;font-size:11px;position:absolute;left:1px;top:-3px}
+.hc:focus-visible~.toolbar .tog{outline:2px solid var(--active)}.hc:checked~.phase.c,.hc:checked~.phase li.d{display:none}
+@media (prefers-reduced-motion:reduce){.flash,.dot,.sw.a,li.a:before{animation:none}}
+</style></head><body><div class="wrap"><input type="checkbox" id="hc" class="hc" checked>
+<div class="hero"><h1>VsCopilotChatVoice feature progress</h1>
+<div class="sub">Generated 2026-11-22 12:45 from docs\FEATURE_CHECKLIST.md. Regenerate with scripts\agent\New-FeatureDashboard.ps1.</div>
+<div class="legend"><span><i class="sw d"></i>Done</span><span><i class="sw a"></i>In progress (flashing)</span><span><i class="sw b"></i>Blocked</span><span><i class="sw o"></i>Open</span></div></div>
+<div class="toolbar"><label class="tog" for="hc"><i></i>Hide completed</label><span class="rf"><button type="button" id="rn" title="Reload this page from disk now">Refresh now</button><label for="ri">Auto refresh</label><select id="ri"><option value="0">Off</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="300">5 min</option></select><span id="rc"></span><span>loaded <b id="lt"></b></span></span></div>
+<div class="stats">
+<div class="tile ring"><div class="ring-c" style="--p1:55%;--p2:55%;--p3:63%"><b>55%</b></div><div><div class="n">53<small style="font-size:14px;color:var(--muted)"> / 95</small></div><div class="l">items complete</div></div></div>
+<div class="tile a"><div class="n">0</div><div class="l">in progress now</div></div>
+<div class="tile b"><div class="n">8</div><div class="l">blocked (Phase 5)</div></div>
+<div class="tile o"><div class="n">34</div><div class="l">open</div></div>
+<div class="tile d"><div class="n">2<small style="font-size:14px;color:var(--muted)"> / 8</small></div><div class="l">phases complete</div></div>
+</div>
+<div class="card"><div class="row"><span class="pt">Overall</span><span class="cnt">53 done &middot; 0 in progress &middot; 8 blocked (Phase 5) &middot; 34 open</span></div><div class="bar big"><span class="d" style="width:55%"></span><span class="a" style="width:0%"></span><span class="b" style="width:8%"></span></div></div>
+<div class="card blk"><h2>Blocked - needs attention</h2><ul>
+<li class="b"><b>Phase 5</b>: External capture driver and gesture coordinator final review and approved local commit (foundation Parts 1-2; currently uncommitted). Blocked: requires user manual review and local commit approval.</li>
+<li class="b"><b>Phase 5</b>: Guarded policy/mapper/session final audit closure and approved local commit (approved F1/F2 fixes; independent closure finds no scoped defects; all20 routes pass, including recovery324/self1868/integration320; no production backend). Blocked: requires user manual review and local commit approval.</li>
+<li class="b"><b>Phase 5</b>: Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Blocked: requires authorization for the external host/lifecycle increment and release of shared integration files after the Phase 4b commit.</li>
+<li class="b"><b>Phase 5</b>: Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.</li>
+<li class="b"><b>Phase 5</b>: Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Blocked: native atomic insertion is unsupported; external-helper contract Part 3 remains explicitly deferred pending user authorization.</li>
+<li class="b"><b>Phase 5</b>: Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.</li>
+<li class="b"><b>Phase 5</b>: Production unreachable-chat recovery: guarded clipboard adapter and reachable Copy action on the originating instance UI (continuation Parts 4-5 deferred). Blocked: requires user authorization to resume Parts 4-5 and release of shared integration files.</li>
+<li class="b"><b>Phase 5</b>: Manual live acceptance: dictate into a real chat, edit-while-transcribing, switch chats mid-request, cancel, and failure recovery. Blocked: requires wired production adapters/lifecycle and explicit live microphone/insertion/send approval.</li>
+</ul></div>
+<div class="card phase c">
+<div class="row"><span class="pt">Phase 1<small>Metadata foundation</small></span><span><span class="badge c">Complete</span><span class="cnt">4/4 &middot; 100%</span></span></div>
+<div class="bar"><span class="d" style="width:100%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details><summary>0 remaining (0 in progress), 4 done</summary><ul>
+<li class="d">Conservative native chat discovery and typed identity capture.</li>
+<li class="d">Current-user/session/peer/lifetime fencing and graceful shutdown.</li>
+<li class="d">Read-only metadata contract with explicit unsupported capability reporting.</li>
+<li class="d">Actual-DLL regression coverage and official isolated Exp verification.</li>
+</ul></details></div>
+<div class="card phase p">
+<div class="row"><span class="pt">Phase 2<small>Native reader and external speech</small></span><span><span class="badge p">In progress</span><span class="cnt">6/7 &middot; 85%</span></span></div>
+<div class="bar"><span class="d" style="width:85%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details open><summary>1 remaining (0 in progress), 6 done</summary><ul>
+<li class="o">Full native/live-reply acceptance; real reply reopen and live Concise/Detailed acceptance are deferred to Phase 6.</li>
+<li class="d">Shared speech-free reader model/navigation/preference extraction.</li>
+<li class="d">External speech worker with pause/resume/seek/cancel lifecycle.</li>
+<li class="d">Native VS Tool Window presentation with float-first VS-managed layout.</li>
+<li class="d">Prepared paired Detailed/Concise fixture and paused version switching.</li>
+<li class="d">Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.</li>
+<li class="d">Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.</li>
+</ul></details></div>
+<div class="card phase p">
+<div class="row"><span class="pt">Phase 3<small>Settings</small></span><span><span class="badge p">In progress</span><span class="cnt">16/21 &middot; 76%</span></span></div>
+<div class="bar"><span class="d" style="width:76%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details open><summary>5 remaining (0 in progress), 16 done</summary><ul>
+<li class="o">Official isolated Exp installation and package-load verification for 0.5.7.</li>
+<li class="o">Manual audible Preview and selected voice/rate/volume acceptance.</li>
+<li class="o">Manual duck/suppress and prior-volume restoration acceptance.</li>
+<li class="o">Manual theme, DPI, High Contrast, focus and accessibility acceptance.</li>
+<li class="o">Final local commit review and Phase 3 commit.</li>
+<li class="d">Scoped storage model: global, solution and temporary VS-window scopes.</li>
+<li class="d">Precedence and inheritance: window &gt; solution &gt; global &gt; built-in.</li>
+<li class="d">Clear inherited/overridden state and global restore defaults.</li>
+<li class="d">Validation, explicit persistence errors and isolated preference-path tests.</li>
+<li class="d">Cross-instance store invalidation/update behavior.</li>
+<li class="d">Concise/Detailed remembered preference preservation and scoped override consumption.</li>
+<li class="d">Available voice discovery and exact selected-voice validation.</li>
+<li class="d">Rate and volume controls.</li>
+<li class="d">External Preview and Stop; no speech synthesis in devenv.exe.</li>
+<li class="d">No silent fallback when a selected voice is unavailable.</li>
+<li class="d">Audio policy: Off, configurable ducking and suppression.</li>
+<li class="d">Worker/VS audio-session exclusion and session restoration after completion, cancellation or failure.</li>
+<li class="d">Core Audio HRESULT validation and partial-mutation rollback.</li>
+<li class="d">Theme-aware reader presentation, theme/font overrides and High Contrast precedence.</li>
+<li class="d">Settings button wiring; Mic and Speaker remain disabled.</li>
+<li class="d">Actual-DLL regression routes and no-deploy MSBuild verification.</li>
+</ul></details></div>
+<div class="card phase c">
+<div class="row"><span class="pt">Phase 4a<small>External capture probe</small></span><span><span class="badge c">Complete</span><span class="cnt">9/9 &middot; 100%</span></span></div>
+<div class="bar"><span class="d" style="width:100%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details><summary>0 remaining (0 in progress), 9 done</summary><ul>
+<li class="d">External net48 capture project; no microphone capture in devenv.exe.</li>
+<li class="d">Synthetic capture lifecycle and bounded cleanup probe (218 assertions).</li>
+<li class="d">WAV writing plus PCM RMS/peak statistics.</li>
+<li class="d">Hardware probe gated by <code>VSCOPILOTCHATVOICE_CAPTURE_HW=1</code>.</li>
+<li class="d">Maximum three-second hardware capture; print only duration, bytes and levels.</li>
+<li class="d">Delete temporary recording after the probe.</li>
+<li class="d">No model downloads, bundled Whisper binaries or bundled models.</li>
+<li class="d">Defer transcription until a user-provided engine and model path are explicitly available.</li>
+<li class="d">Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.</li>
+</ul></details></div>
+<div class="card phase p">
+<div class="row"><span class="pt">Phase 4b<small>Transcription, pill and model discovery</small></span><span><span class="badge p">In progress</span><span class="cnt">10/22 &middot; 45%</span></span></div>
+<div class="bar"><span class="d" style="width:45%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details open><summary>12 remaining (0 in progress), 10 done</summary><ul>
+<li class="o">Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level.</li>
+<li class="o">Pill window known limitation resolved or accepted: it is a global topmost window, so the host must hide it when the owner is covered or minimized (owner-based z-order not done).</li>
+<li class="o">Pill host process (not built): STA dispatcher, per-monitor DPI aware, polls <code>CaptureSession.Level</code>, exits and hides the pill on any failure; never loaded into devenv.exe.</li>
+<li class="o">Pill placement input measured from the real originating chat: anchor rectangle = the chat prompt textbox bounds only (the pill is centred on the textbox, never on the whole chat panel; user request 2026-11-22), controls row, draft measurement, visible area and that monitor&#39;s DPI.</li>
+<li class="o">Show the pill in the centre of the chat prompt textbox, not the centre of the whole chat tool window (user request after seeing the visible probe, 2026-11-22; the probe uses a fixed test anchor, and the real textbox anchor is measured by the item above). Decide whether &quot;centre&quot; also means vertically centred when the draft is empty.</li>
+<li class="o">Pill follows the chat in a real Visual Studio: scroll, move, resize, minimize/restore, covered by another window, DPI change and multiple monitors; hidden whenever misplaced.</li>
+<li class="o">Pill High Contrast and invalid-setting behaviour confirmed on screen: opaque system colours; an invalid colour/opacity setting is reported and the default shown.</li>
+<li class="o">Pill error and clipboard-fallback notices stay visible at least 10 seconds in the real UI; cancellation acknowledgement about 3 seconds; none dropped by a later request.</li>
+<li class="o">Mic button amplitude fill driven from <code>CaptureSession.Level</code> (polled timer, stops and resets when not recording).</li>
+<li class="o">Pill waveform bars driven from the same level in the host, advancing once per level sample.</li>
+<li class="o">Transcription runner driven from the host with a user-provided engine and model path; missing/invalid path shows a pill failure notice, never a silent fallback.</li>
+<li class="o">Manual live-microphone capture acceptance in an experimental VS instance (explicit approval; level and WAV deleted).</li>
+<li class="d">Source permission and required notices recorded for VoiceType code copied (<code>NOTICE.md</code>; owner confirmed VoiceType is their own repo, 2026-11-22).</li>
+<li class="d">External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback (synthetic <code>--transcription-probe</code> 96; audited; unwired).</li>
+<li class="d">Engine and model validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads (no discovery/search by design).</li>
+<li class="d">Capture exposes a smoothed live microphone level (<code>CaptureSession.Level</code>, <code>LevelMeter</code>; <code>--capture-probe</code> 250; no UI consumer yet).</li>
+<li class="d">Pure <code>PillLevelPoller</code>: samples a level source every 50 ms only while the request is Listening, reports sampled vs changed so a steady level still advances the waveform, ends on state change or source fault (<code>--pill-probe</code> 151; unwired).</li>
+<li class="d">Pure pill model: state machine, 10 s error/clipboard and 3 s cancel notice timing, anchored placement that hides when misplaced, explicit invalid-colour/opacity reporting, High Contrast flag (<code>--pill-probe</code> 132; audited; unwired, no UI).</li>
+<li class="d">Pill window adapter (external WPF library <code>VsCopilotChatVoice.Pill</code>): click-through, no-activate, hides when there is nothing to show or no safe placement, waveform from the live level, High Contrast system colours (<code>--pill-window-probe</code> 108; window never shown; unwired).</li>
+<li class="d">Pill window audit fixes: styles verified before the handle is cached, default/invalid placement hides, failures hide before rethrow, layout-only updates do not advance the waveform, text trimming bounded.</li>
+<li class="d">Gated <code>--pill-window-visible-probe</code> run with user approval: <code>PASS: visible pill, 6 assertions; focus unchanged</code> (2026-11-22).</li>
+<li class="d">Transcription acceptance with the user&#39;s engine and model (VoiceType <code>whisper-cli.exe</code> + <code>ggml-base.en.bin</code>, used in place): <code>--transcription-live-probe</code> 9 assertions - success, cancel mid-transcription, timeout, missing and invalid model, no leftover process (synthesized audio, 2026-11-22). Live-microphone acceptance stays under the Phase 4b manual gate.</li>
+</ul></details></div>
+<div class="card phase b">
+<div class="row"><span class="pt">Phase 5<small>Input gestures and safe insertion</small></span><span><span class="badge b">Blocked</span><span class="cnt">7/15 &middot; 46% &middot; 8 blocked</span></span></div>
+<div class="bar"><span class="d" style="width:46%"></span><span class="a" style="width:0%"></span><span class="b" style="width:53%"></span></div>
+<details open><summary>8 remaining (0 in progress, 8 blocked), 7 done</summary><ul>
+<li class="b">External capture driver and gesture coordinator final review and approved local commit (foundation Parts 1-2; currently uncommitted). Blocked: requires user manual review and local commit approval.</li>
+<li class="b">Guarded policy/mapper/session final audit closure and approved local commit (approved F1/F2 fixes; independent closure finds no scoped defects; all20 routes pass, including recovery324/self1868/integration320; no production backend). Blocked: requires user manual review and local commit approval.</li>
+<li class="b">Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Blocked: requires authorization for the external host/lifecycle increment and release of shared integration files after the Phase 4b commit.</li>
+<li class="b">Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.</li>
+<li class="b">Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Blocked: native atomic insertion is unsupported; external-helper contract Part 3 remains explicitly deferred pending user authorization.</li>
+<li class="b">Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.</li>
+<li class="b">Production unreachable-chat recovery: guarded clipboard adapter and reachable Copy action on the originating instance UI (continuation Parts 4-5 deferred). Blocked: requires user authorization to resume Parts 4-5 and release of shared integration files.</li>
+<li class="b">Manual live acceptance: dictate into a real chat, edit-while-transcribing, switch chats mid-request, cancel, and failure recovery. Blocked: requires wired production adapters/lifecycle and explicit live microphone/insertion/send approval.</li>
+<li class="d">Pure hold/toggle/Right-Ctrl gesture state model and cancellation rules.</li>
+<li class="d">Current-user recording ownership primitive and contention/abandonment checks.</li>
+<li class="d">Synthetic external capture-driver and gesture-coordinator foundation checks (<code>--input-capture-probe</code> 212, <code>--input-foundation-probe</code> 203; no microphone, production backend gated).</li>
+<li class="d">Pure guarded policy, bridge mapper and per-chat recovery-session probes (<code>--input-commit-probe</code> 198, <code>--input-target-probe</code> 55, <code>--input-recovery-probe</code> 324; test-exe only).</li>
+<li class="d">Recovery-session hardening verified with fakes: lazy dispatcher binding, bounded worker joins, exact 4,096-id cap/replay boundary, Copy/dismissal at capacity, explicit refusal notices, post-adapter shutdown fencing and B&#39;s exact text/view surviving Copy A (<code>--input-recovery-probe</code> 324).</li>
+<li class="d">Fake-adapter contract refuses changed drafts/wrong origins and gates a single never-retried send (<code>--input-commit-probe</code> 198; not live insertion proof).</li>
+<li class="d">Fake-adapter unreachable-chat recovery retains text on failed Copy, gives content-free notices and clears on explicit cancel/dismiss (<code>--input-recovery-probe</code> 324).</li>
+</ul></details></div>
+<div class="card phase p">
+<div class="row"><span class="pt">Phase 6<small>Reply delivery and playback policy</small></span><span><span class="badge p">In progress</span><span class="cnt">1/9 &middot; 11%</span></span></div>
+<div class="bar"><span class="d" style="width:11%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details open><summary>8 remaining (0 in progress), 1 done</summary><ul>
+<li class="o">Verified live reply delivery from a real chat into the catalog (identity, ordering, deduplication).</li>
+<li class="o">Automatic reader reopen behavior for a new reply, without stealing focus.</li>
+<li class="o">Speaker remembered-state integration (on/off remembered per scope).</li>
+<li class="o">Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating).</li>
+<li class="o">Queue policy: finish current then latest.</li>
+<li class="o">Queue policy: switch immediately to the newest reply.</li>
+<li class="o">Queue policy: read all in order.</li>
+<li class="o">Real-chat Concise/Detailed acceptance and reply-version correlation.</li>
+<li class="d">Speech-free captured reply catalog with stable identity, ordering, deduplication and capacity outcomes.</li>
+</ul></details></div>
+<div class="card phase ">
+<div class="row"><span class="pt">Phase 7<small>Hardening and release acceptance</small></span><span><span class="badge ">Not started</span><span class="cnt">0/8 &middot; 0%</span></span></div>
+<div class="bar"><span class="d" style="width:0%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details open><summary>8 remaining (0 in progress), 0 done</summary><ul>
+<li class="o">Full cross-phase regression sweep after all production behavior is wired (every probe route, with isolated preference paths).</li>
+<li class="o">Packaging check: the VSIX contains no Capture, NAudio, runner, pill window, model or engine binary, and the package size is reviewed.</li>
+<li class="o">Failure and cleanup review: killed worker, killed pill, engine crash, microphone unplugged and Visual Studio exit leave no stray process, recording or temp file.</li>
+<li class="o">Official Exp installation/runtime validation for the final candidate.</li>
+<li class="o">Accessibility, theme, DPI, focus, cancellation and multi-instance acceptance.</li>
+<li class="o">Error/logging review with no silent fallback or success-shaped failure.</li>
+<li class="o">Final documentation, manual review, local commit and release artifact review.</li>
+<li class="o">Main-instance installation and push only after explicit user approval.</li>
+</ul></details></div>
+<div class="foot">Derived from docs\FEATURE_CHECKLIST.md; do not edit by hand. Refresh only reloads this file from disk; regenerate it with scripts\agent\New-FeatureDashboard.ps1. No network.</div></div>
+<script>(function(){var KI="fd.refresh",KH="fd.hide",sel=document.getElementById("ri"),cnt=document.getElementById("rc"),hc=document.getElementById("hc"),left=0;
+function get(k){try{return localStorage.getItem(k)}catch(e){return null}}function set(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+var h=get(KH);if(h!==null){hc.checked=(h==="1")}hc.addEventListener("change",function(){set(KH,hc.checked?"1":"0")});
+var s=get(KI);if(s===null){s="30"}sel.value=s;if(sel.value!==s){sel.value="30"}
+function show(){cnt.textContent=left>0?"next in "+left+" s":"auto refresh off"}function reset(){left=parseInt(sel.value,10)||0;show()}
+sel.addEventListener("change",function(){set(KI,sel.value);reset()});document.getElementById("rn").addEventListener("click",function(){location.reload()});
+document.getElementById("lt").textContent=new Date().toLocaleTimeString();reset();
+setInterval(function(){if(left>0){left--;if(left<=0){location.reload();return}}show()},1000);})();</script></body></html>

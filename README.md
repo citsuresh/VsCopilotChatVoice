@@ -627,6 +627,12 @@ wait and Dispose a four-second driver wait. A failed microphone startup reports 
 two-second startup limit; the source acknowledges that stop itself so no second wait is added. Native Start/Stop/Dispose/file calls cannot be forcibly
 interrupted, so these are not unconditional whole-call deadlines.
 
+`CaptureSession.Level` is a smoothed 0..1 live microphone level for the Mic button fill and the pill
+waveform (`LevelMeter`: RMS mapped through dBFS with a -60 dB floor, 30 ms attack, 150 ms release,
+advanced only by the PCM duration received). It is zero unless the session is Recording and has received
+data within the last 500 ms, so a stalled device does not leave a frozen level. It is only exposed; the
+Mic button does not consume it yet.
+
 ```powershell
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --capture-probe
 # Only after explicit hardware approval; the probe caps captured PCM at three seconds and deletes its WAV.
@@ -673,8 +679,16 @@ spawned before the job assignment is not contained. `ProcessJob` is adapted from
 ```
 
 The probe passes 96 assertions (validation, outcomes, refusals, timeout/cancel/child containment, concurrency)
-and was repeated 12 times without failure. Not done yet: pill UI, amplitude feedback, source-permission notice,
-wiring into the gesture lifecycle, and live engine/model acceptance (needs a user-provided path and approval).
+and was repeated 12 times without failure.
+
+`--transcription-live-probe` runs the real runner against a user-supplied engine and model (opt-in, no microphone: it
+synthesizes a short WAV with System.Speech and deletes it). It needs `VSCOPILOTCHATVOICE_LIVE_ENGINE=1`,
+`VSCOPILOTCHATVOICE_ENGINE` and `VSCOPILOTCHATVOICE_MODEL` (absolute paths), checks success, cancel, timeout, missing and
+invalid model refusals and that no engine process is left, and never prints transcript text. It passed 9 assertions on
+2026-11-22 with the user's VoiceType `whisper-cli.exe` and `ggml-base.en.bin`, used in place (nothing copied or bundled).
+
+VoiceType provenance is recorded in `NOTICE.md`. Not done yet: amplitude feedback in the toolbar, wiring into the
+gesture lifecycle, and the manual real-UI/live-microphone acceptance (needs approval).
 
 ### Phase 4b pill model (pure logic; no UI, unwired, synthetic-verified only)
 
@@ -697,6 +711,50 @@ opacity below 0.2) are reported with an explicit default instead of being silent
 ```
 
 The probe passes 132 assertions after an independent audit's fixes. No microphone, engine or model is used.
+
+### Phase 4b pill window (external WPF adapter; not wired, not shown by default)
+
+`src\VsCopilotChatVoice.Pill` (net48 WPF library, in the solution, never referenced by or bundled into the VSIX) holds
+`PillWindow`, a thin adapter over the pure model: it draws a `PillPresentation` at the pixel bounds from
+`PillPlacement.Compute`, or hides when told there is nothing to show or no safe place. The window is click-through and
+never activated (`WS_EX_TRANSPARENT | NOACTIVATE | TOOLWINDOW | LAYERED`, no taskbar entry, `ShowActivated` off,
+`SetWindowPos` with `SWP_NOACTIVATE`), so Visual Studio keeps focus and recovery is never placed on the pill. It shows
+VoiceType's look: while Listening a compact 180x44 fully rounded pill showing only 28 white waveform bars from the live level (the "Listening" text stays in the accessible name); other states keep the 44 DIP height at 300 wide with their message from `PillMessages` (enumerations only, so
+no transcript, path or exception text can appear), text colour chosen by contrast, and opaque system colours with a
+border in High Contrast. `PillContent.cs` (messages, `PillWaveform`, `PillContrast`) is pure and shared. `PillLevelPoller.cs` is the pure, clock-free sampler the pill host will use: it takes a level source, samples at most every 50 ms while the request is Listening, reports "sampled" separately from "changed" (a steady level still advances the waveform once per sample), ends itself when the request leaves Listening, and ends with `Faulted` (no exception text) if the source throws. It is covered by `--pill-probe` (151) and is not wired yet.
+
+```powershell
+& "<isolated OutDir>\VsCopilotChatVoice.Reader.Tests.exe" --pill-window-probe
+# Only after explicit approval: briefly paints the pill on the primary monitor and checks that focus did not move.
+$env:VSCOPILOTCHATVOICE_PILL_UI = '1'
+try { & "<isolated OutDir>\VsCopilotChatVoice.Reader.Tests.exe" --pill-window-visible-probe }
+finally { Remove-Item Env:VSCOPILOTCHATVOICE_PILL_UI -ErrorAction SilentlyContinue }
+```
+
+`--pill-window-probe` passes 108 assertions and never shows a window: it creates the native handle only to read its
+styles. The visible probe was run once with approval on 2026-11-22: `PASS: visible pill, 6 assertions; focus unchanged`. Not done: nothing feeds the window from a live capture or
+anchors it to a real chat, and scrolling, DPI change, move/resize, minimize and multi-monitor behaviour are unverified
+in a real Visual Studio. The host process must be per-monitor DPI aware for exact scaling. The window is a global topmost
+window, so a host must hide it when the owner is covered or minimized (owner-based z-order is not done).
+
+### Feature progress dashboard
+
+`docs\FEATURE_CHECKLIST.md` stays the single source of truth. `scripts\agent\New-FeatureDashboard.ps1` reads it and writes
+two derived views: `docs\feature-dashboard.html` (summary tiles, progress ring, overall and per-phase bars, per-phase status
+badges, light/dark aware, no scripts or network) and `docs\FEATURE_DASHBOARD.md` (the same content for Visual Studio's Markdown
+preview: coloured emoji bars, a status icon per phase and every item listed, open first; plain Markdown cannot carry real
+colour). Items marked `- [~]` in the checklist are "in progress": the overall header lists them and they show in blue (blue
+bar segment and blue emoji) without counting as done. In the HTML, in-progress items, dots, bar segments and the "In progress"
+badge of phases that have a `[~]` item flash blue (phases that are only partly done keep a steady blue badge; flashing stops
+under the OS reduced-motion setting). Items marked `- [!]` are "blocked" (waiting on the user or an external input; add a short
+"Blocked: <reason>" to the item): they show in red (red bar segment, tile, phase badge and "Blocked - needs attention" card in
+the HTML; red emoji and a "Blocked" section in the Markdown), take priority over "in progress" for the phase status and do not
+count as done. A CSS-only "Hide completed" checkbox, ticked by default, hides finished items and phases;
+untick it to show everything. Regenerate after every checklist change; both files are generated and must not be edited by hand.
+
+```powershell
+& .\scripts\agent\New-FeatureDashboard.ps1
+```
 
 ### PoC 1 bridge research and fallback proof (historical native increments)
 

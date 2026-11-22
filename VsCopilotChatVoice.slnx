@@ -1,6 +1,22 @@
 <Solution>
+  <Folder Name="/docs/">
+    <File Path="docs/CODE_SUMMARY.md" />
+    <File Path="docs/DESIGN_DECISIONS.md" />
+    <File Path="docs/FEATURE_CHECKLIST.md" />
+    <File Path="docs/FEATURE_DASHBOARD.md" />
+    <File Path="docs/feature-dashboard.html" />
+    <File Path="docs/IMPLEMENTATION_PLAN.md" />
+    <File Path="docs/KEY_FLOWS.md" />
+    <File Path="docs/PROJECT_STATE.md" />
+    <File Path="docs/ROADMAP.md" />
+    <File Path="docs/SCRIPTS.md" />
+  </Folder>
+  <Folder Name="/Solution Items/">
+    <File Path="README.md" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/VsCopilotChatVoice.Capture/VsCopilotChatVoice.Capture.csproj" />
+    <Project Path="src/VsCopilotChatVoice.Pill/VsCopilotChatVoice.Pill.csproj" />
     <Project Path="src/VsCopilotChatVoice.Reader/VsCopilotChatVoice.Reader.csproj" />
     <Project Path="src/VsCopilotChatVoice.VisualStudio/VsCopilotChatVoice.VisualStudio.csproj" />
   </Folder>

@@ -435,6 +435,69 @@ internal static class CaptureRegressionTests
         existingSource.ReleaseTestHandles(); File.Delete(path);
     }
 
+    private static byte[] Constant(short value, int samples)
+    {
+        short[] values = new short[samples];
+        for (int i = 0; i < samples; i++) values[i] = value;
+        return Pcm(values);
+    }
+
+    private static void Levels(string root)
+    {
+        Check(LevelMeter.Measure(null, 0) == 0 && LevelMeter.Measure(new byte[4], 0) == 0 && LevelMeter.Measure(new byte[4], 1) == 0, "Empty or short PCM must measure zero.");
+        Check(LevelMeter.Measure(new byte[4], 6) == 0, "A count beyond the buffer must measure zero, not throw.");
+        Check(LevelMeter.Measure(Constant(0, 160), 320) == 0, "Digital silence must measure zero.");
+        Check(LevelMeter.Measure(Constant(short.MaxValue, 160), 320) > 0.999 && LevelMeter.Measure(Constant(short.MinValue, 160), 320) == 1, "Full scale must measure one.");
+        Check(Math.Abs(LevelMeter.Measure(Constant(1638, 160), 320) - (20 * Math.Log10(1638 / 32768.0) + 60) / 60) < 0.0001, "Level is not mapped through dBFS.");
+        Check(LevelMeter.Measure(Constant(16, 160), 320) == 0 && LevelMeter.Measure(Constant(33, 160), 320) > 0, "The -60 dBFS floor is incorrect.");
+        Check(LevelMeter.Measure(Constant(8000, 161), 320) == LevelMeter.Measure(Constant(8000, 160), 320), "Bytes beyond count influenced the level.");
+
+        var meter = new LevelMeter();
+        byte[] loud = Constant(16384, 160), quiet = Constant(0, 160);
+        double previous = 0;
+        for (int i = 0; i < 10; i++)
+        {
+            double next = meter.Update(loud, 320);
+            Check(next > previous && next <= 1, "Level did not rise monotonically toward the target.");
+            previous = next;
+        }
+        double peak = meter.Value;
+        Check(peak > 0.5, "Attack is too slow to follow speech.");
+        meter.Update(quiet, 320);
+        Check(meter.Value < peak && meter.Value > 0, "Release should fall gradually, not drop instantly.");
+        for (int i = 0; i < 400; i++) meter.Update(quiet, 320);
+        Check(meter.Value == 0, "Level did not settle to exactly zero.");
+        meter.Update(loud, 320); meter.Reset();
+        Check(meter.Value == 0, "Reset did not clear the level.");
+
+        string path = Path.Combine(root, "level.wav");
+        var source = new Source();
+        long now = 1000;
+        using (var session = new CaptureSession(source, path, TimeSpan.FromSeconds(3), 96000) { ClockMilliseconds = () => Interlocked.Read(ref now) })
+        {
+            Check(session.Level == 0, "Level before start must be zero.");
+            session.Start();
+            Wait(() => session.State == CaptureState.Recording, "Level capture never became ready.");
+            Check(session.Level == 0, "Level before any data must be zero.");
+            source.Emit(Constant(16384, 160));
+            double live = session.Level;
+            Check(live > 0 && live <= 1, "Level did not follow recording data.");
+            Interlocked.Exchange(ref now, 1500);
+            Check(session.Level == live, "Level at the staleness limit must still be reported.");
+            Interlocked.Exchange(ref now, 1501);
+            Check(session.Level == 0, "A stalled microphone must not leave a frozen level.");
+            source.Emit(Constant(16384, 160));
+            Check(session.Level > live, "Fresh data did not restore the level.");
+            byte[] odd = Constant(16384, 160);
+            source.Emit(odd, 3);
+            Check(session.State == CaptureState.Failed && session.Level == 0, "Invalid PCM must fail capture and report no level.");
+            Reject<InvalidDataException>(() => Finish(session), "Invalid PCM failure was hidden.");
+            Reject<InvalidDataException>(session.Dispose, "Invalid PCM failure was hidden on dispose.");
+        }
+        source.ReleaseTestHandles();
+        if (File.Exists(path)) File.Delete(path);
+    }
+
     internal static int Run()
     {
         string root = Path.Combine(Path.GetTempPath(), "VsVoiceCapture-Test-" + Guid.NewGuid().ToString("N"));
@@ -443,7 +506,7 @@ internal static class CaptureRegressionTests
         {
             Directory.CreateDirectory(root);
             Validation(root); Lifecycle(root); StartupRace(root, false); StartupRace(root, true);
-            DeferredLoop(root);
+            DeferredLoop(root); Levels(root);
             Cancellation(root); Limits(root); Failures(root);
             Check(Directory.GetFiles(root).Length == 0, "Synthetic capture leaked recording files.");
         }

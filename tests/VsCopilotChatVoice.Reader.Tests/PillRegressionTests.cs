@@ -283,6 +283,73 @@ internal static class PillRegressionTests
         Check(!PillAppearance.Resolve("#32112233", 1.0, false).SettingsValid, "A color alpha just below the floor is reported");
     }
 
+    private static void LevelPolling()
+    {
+        PillModel pill = new PillModel();
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        double level = 0.3;
+        int reads = 0;
+        PillLevelPoller poller = new PillLevelPoller(pill, () => { reads++; return level; });
+        bool changed;
+        Check(!poller.IsActive && !poller.Poll(0, out changed) && !changed && reads == 0, "An idle poller never samples");
+        bool refused = false;
+        try { poller.Begin(Guid.Empty); } catch (ArgumentException) { refused = true; }
+        Check(refused, "An empty request id is refused");
+        bool nullRefused = false;
+        try { new PillLevelPoller(pill, null!); } catch (ArgumentNullException) { nullRefused = true; }
+        Check(nullRefused, "A missing level source is refused");
+        bool intervalRefused = false;
+        try { new PillLevelPoller(pill, () => 0, 0); } catch (ArgumentOutOfRangeException) { intervalRefused = true; }
+        Check(intervalRefused, "A zero interval is refused");
+
+        pill.Start(a, PillHint.None, 0);
+        poller.Begin(a);
+        Check(!poller.Poll(0, out changed) && !changed && reads == 0 && !poller.IsActive, "A request that is only Starting ends the poller without sampling");
+
+        pill.Cancel(a, 0);
+        pill.Tick(PillModel.CancelNoticeMilliseconds);
+        pill.Start(b, PillHint.None, 10_000);
+        pill.Ready(b);
+        poller.Begin(b);
+        Check(poller.IsActive && poller.RequestId == b && !poller.Faulted, "Begin arms the poller for the request");
+        Check(poller.Poll(10_000, out changed) && changed && reads == 1 && pill.Current.Level == 0.3, "The first poll samples at once and changes the level");
+        Check(!poller.Poll(10_049, out changed) && !changed && reads == 1, "A poll inside the interval does not sample");
+        Check(poller.Poll(10_050, out changed) && !changed && reads == 2, "A steady level is still a sample, reported as unchanged");
+        level = 0.8;
+        Check(poller.Poll(10_100, out changed) && changed && pill.Current.Level == 0.8, "A new level is a sample and a change");
+        level = double.NaN;
+        Check(poller.Poll(10_150, out changed) && changed && pill.Current.Level == 0, "NaN is clamped to silence");
+        level = 9;
+        Check(poller.Poll(10_200, out changed) && changed && pill.Current.Level == 1, "A level above one is clamped");
+        Check(poller.Poll(5_000, out changed) && reads == 6, "A clock that moved backwards samples instead of stalling");
+
+        pill.Transcribing(b);
+        Check(!poller.Poll(20_000, out changed) && !changed && !poller.IsActive && reads == 6, "Leaving Listening ends the poller without another read");
+
+        PillModel other = new PillModel();
+        PillLevelPoller stale = new PillLevelPoller(other, () => 0.5);
+        other.Start(a, PillHint.None, 0);
+        other.Ready(a);
+        stale.Begin(b);
+        Check(!stale.Poll(0, out changed) && !stale.IsActive && other.Current.Level == 0, "A poller for another request never feeds the current one");
+
+        PillModel faultModel = new PillModel();
+        int faultReads = 0;
+        PillLevelPoller faulty = new PillLevelPoller(faultModel, () => { faultReads++; throw new InvalidOperationException("secret C:\\path"); });
+        faultModel.Start(a, PillHint.None, 0);
+        faultModel.Ready(a);
+        faulty.Begin(a);
+        Check(!faulty.Poll(0, out changed) && faulty.Faulted && !faulty.IsActive && faultReads == 1, "A failing source ends the poller and sets Faulted");
+        Check(!faulty.Poll(100, out changed) && faultReads == 1 && faultModel.Current.State == PillState.Listening, "A faulted poller does not retry or change the pill");
+        faulty.Begin(a);
+        Check(!faulty.Faulted && faulty.IsActive, "Begin clears a previous fault");
+
+        PillLevelPoller ended = new PillLevelPoller(faultModel, () => 0.5, 10);
+        ended.Begin(a);
+        ended.End();
+        Check(!ended.IsActive && !ended.Poll(0, out changed), "End stops sampling");
+    }
+
     internal static int Run()
     {
         try
@@ -291,6 +358,7 @@ internal static class PillRegressionTests
             Notices();
             Placement();
             Appearance();
+            LevelPolling();
         }
         catch (Exception error)
         {

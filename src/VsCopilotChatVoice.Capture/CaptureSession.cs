@@ -26,7 +26,10 @@ namespace VsCopilotChatVoice.Capture
     {
         public const int SampleRate = 16000;
         public const int BytesPerSecond = SampleRate * 2;
+        private const long LevelStaleMilliseconds = 500;
         private readonly object gate = new object();
+        private readonly LevelMeter meter = new LevelMeter();
+        private long lastDataMilliseconds = long.MinValue;
         private readonly IAudioSource source;
         private readonly string path;
         private readonly TimeSpan maximumDuration;
@@ -67,7 +70,23 @@ namespace VsCopilotChatVoice.Capture
             source.Stopped += OnStopped;
         }
 
+        internal Func<long> ClockMilliseconds { get; set; } = () => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
+
         public CaptureState State { get { lock (gate) return state; } }
+
+        // Smoothed 0..1 microphone level for UI feedback. Zero unless actually recording and
+        // receiving data, so a stalled device does not leave a frozen level on screen.
+        public double Level
+        {
+            get
+            {
+                lock (gate)
+                {
+                    if (state != CaptureState.Recording || lastDataMilliseconds == long.MinValue) return 0;
+                    return ClockMilliseconds() - lastDataMilliseconds > LevelStaleMilliseconds ? 0 : meter.Value;
+                }
+            }
+        }
         public Task<CaptureResult> Completion => completion.Task;
 
         public void Start()
@@ -135,6 +154,8 @@ namespace VsCopilotChatVoice.Capture
                 {
                     int count = Math.Min(args.Count, byteLimit - writer.Bytes);
                     writer.Append(args.Buffer, count);
+                    meter.Update(args.Buffer, count);
+                    lastDataMilliseconds = ClockMilliseconds();
                     if (writer.Bytes == byteLimit) RequestStop(byteLimitReason);
                 }
                 catch (Exception error) { RecordFailure(error); }

@@ -21,6 +21,10 @@
     <Compile Include="..\..\src\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
     <Compile Include="..\..\src\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
     <Compile Include="..\..\src\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
+    <Compile Include="..\..\src\Shared\PillContent.cs" Link="Shared\PillContent.cs" />
+    <Compile Include="..\..\src\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindowStyles.cs" Link="Pill\PillWindowStyles.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindow.cs" Link="Pill\PillWindow.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerHost.cs" Link="Shared\SpeechWorkerHost.cs" />
   </ItemGroup>

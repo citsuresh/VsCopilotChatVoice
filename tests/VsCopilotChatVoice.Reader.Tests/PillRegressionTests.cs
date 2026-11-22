@@ -154,7 +154,7 @@ internal static class PillRegressionTests
         PillPlacementInput dpi = Input();
         dpi.DpiScale = 2.0;
         PillPlacementResult scaled = PillPlacement.Compute(dpi);
-        Check(!scaled.Visible && scaled.Reason == PillHideReason.WouldCoverDraft, "At 200 percent the larger pill would cover the draft");
+        Check(scaled.Visible && scaled.Bounds.Bottom == 500 - 8 && scaled.Bounds.Height == 72, "At 200 percent the larger pill would cover the draft, so it sits just above the textbox");
         dpi.DraftBottom = 500;
         scaled = PillPlacement.Compute(dpi);
         Check(scaled.Visible && scaled.Bounds.Width == 320 && scaled.Bounds.Height == 72 && scaled.Bounds.Bottom == 590 - 8, "Size and gap scale with DPI");
@@ -209,7 +209,18 @@ internal static class PillRegressionTests
         shallow.Anchor = new PillRect(100, 565, 700, 620);
         shallow.ControlsTop = 600;
         shallow.DraftBottom = null;
-        Check(PillPlacement.Compute(shallow).Reason == PillHideReason.NoRoom, "An anchor too short for the pill hides it");
+        PillPlacementResult overhang = PillPlacement.Compute(shallow);
+        Check(overhang.Visible && overhang.Bounds.Top == 560 && overhang.Bounds.Bottom == 596, "An anchor too short for the pill keeps the gap above the controls row and overhangs the top");
+        shallow.ControlsTop = null;
+        shallow.Anchor = new PillRect(100, 565, 700, 600);
+        overhang = PillPlacement.Compute(shallow);
+        Check(overhang.Visible && overhang.Bounds.Top == 565 + (35 - 36) / 2 && overhang.Bounds.Height == 36, "Without a controls row a too-short anchor centres the pill vertically");
+        Check(overhang.Bounds.Left == 320, "Overhanging pills stay centred horizontally");
+        shallow.DraftBottom = 575;
+        overhang = PillPlacement.Compute(shallow);
+        Check(overhang.Visible && overhang.Bounds.Bottom == 565 - 4, "With a draft in a too-short anchor the pill sits just above the anchor");
+        shallow.VisibleArea = new PillRect(0, 540, 1920, 1080);
+        Check(PillPlacement.Compute(shallow).Reason == PillHideReason.OutsideVisibleArea, "An overhang outside the visible area is hidden, not clipped");
 
         PillPlacementInput clipped = Input();
         clipped.VisibleArea = new PillRect(0, 0, 400, 1080);
@@ -230,7 +241,7 @@ internal static class PillRegressionTests
         draft.DraftBottom = 550;
         Check(PillPlacement.Compute(draft).Visible, "A draft ending exactly at the pill top is not covered");
         draft.DraftBottom = 551;
-        Check(PillPlacement.Compute(draft).Reason == PillHideReason.WouldCoverDraft, "One pixel of overlap with the draft hides the pill");
+        Check(PillPlacement.Compute(draft).Visible && PillPlacement.Compute(draft).Bounds.Bottom == 500 - 4, "One pixel of overlap with the draft moves the pill just above the textbox");
         draft = Input();
         draft.DraftKnown = false;
         Check(PillPlacement.Compute(draft).Reason == PillHideReason.DraftUnknown, "An unmeasured draft hides the pill");

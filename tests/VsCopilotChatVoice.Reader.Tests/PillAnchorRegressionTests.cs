@@ -97,7 +97,7 @@ internal static class PillAnchorRegressionTests
 
         PillChatMeasurement draft = Chat();
         draft.DraftBottom = 900;
-        Check(Place(draft, 180).Reason == PillHideReason.WouldCoverDraft, "A draft in the way hides the pill");
+        Check(Place(draft, 180).Visible && Place(draft, 180).Bounds.Bottom == 800 - 4, "A draft in the way puts the pill just above the textbox");
 
         PillChatMeasurement badDpi = Chat();
         badDpi.DpiScale = 0;

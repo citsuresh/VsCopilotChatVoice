@@ -1158,7 +1158,20 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
 - **Alternatives rejected:** Calling UIA on the UI thread (a 150 ms tree search would freeze the pill); anchoring to the
   Edit (too narrow); anchoring to the whole tool window (user wants the textbox); in-process measurement in the VSIX.
 - **Finding:** On the real Exp chat at 150% the textbox host is 798x39 px (26 DIP), shorter than the 54 px a 32 DIP pill
-  plus 4 DIP gap needs, so a single-line draft box hides the pill as NoRoom. Placement was not changed; the options
-  (overlay the empty box, shrink further, use the strip above) await a user decision.
+  plus 4 DIP gap needs, so a single-line draft box hid the pill as NoRoom. Resolved by the overhang decision below.
 - **Verification:** Isolated no-deploy build; `--pill-measure-probe` 61, anchor 34, host 66, protocol 264 pass;
   `--measure-once` run on the real Exp window (no painting). Live follow-the-chat remains gated.
+
+## 2026-11-22 - Pill overhangs a textbox that is too short
+
+- **Decision (user):** "try to fit it as much inside the textbox as possible. its okay if it goes outside the textbox due to
+  available space or any other reason."
+- **Rule (`PillPlacement.Compute`):** Use the normal position (gap above the controls row or the textbox bottom) when it
+  fits inside the textbox and clears the draft. Otherwise, with an empty draft, centre the pill vertically on the textbox
+  (with a controls row, the smaller of that and the gap above the row, so the row is never covered); with a draft in the
+  way, put the pill just above the textbox. A textbox narrower than the pill still hides it (NoRoom), an unmeasured
+  draft still hides it, and an overhang outside the visible area hides it rather than being clipped.
+- **Alternatives rejected:** Shrinking the pill further (unreadable at 26 DIP); placing it on the usage-meter strip
+  (not tied to the textbox the user chose as the anchor).
+- **Consequence:** `WouldCoverDraft` is no longer produced (the enum value stays). Tests for the 200% DPI, shallow-anchor,
+  draft-boundary and real single-line cases now expect an overhang. Live painting still needs approval.

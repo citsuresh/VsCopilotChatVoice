@@ -69,12 +69,24 @@ internal static class PillMeasureRegressionTests
     private static void RealisticPlacement()
     {
         // Measured on the real Exp chat at 150%: the prompt textbox host is 39 px tall (26 DIP), shorter than a 32 DIP pill
-        // plus its 4 DIP gap (54 px), so the pill hides as NoRoom until the textbox is taller.
+        // plus its 4 DIP gap (54 px). By the user's decision the pill then overhangs: centred on the empty textbox, or just
+        // above it when a draft is in the way.
         PillChatMeasurement single = PillChatMeasure.Build(Reading())!;
         PillPlacementInput input = PillAnchorMapper.ToPlacementInput(single)!;
         input.PillWidthDip = 180;
         input.PillHeightDip = 32;
-        Check(PillPlacement.Compute(input).Reason == PillHideReason.NoRoom, "A single-line textbox is too short for the pill");
+        PillPlacementResult overhang = PillPlacement.Compute(input);
+        Check(overhang.Visible && overhang.Bounds.Top == 779 + (39 - 48) / 2 && overhang.Bounds.Bottom == overhang.Bounds.Top + 48, "A single-line textbox centres the overhanging pill");
+        Check(overhang.Bounds.Top >= 779 - 5 && overhang.Bounds.Bottom <= 818 + 5, "The overhang is only a few pixels on each side");
+
+        PillChatReading typed = Reading();
+        typed.Draft = PillDraftKind.HasText;
+        typed.DraftLines = new[] { new PillRect(1050, 786, 1300, 803) };
+        input = PillAnchorMapper.ToPlacementInput(PillChatMeasure.Build(typed))!;
+        input.PillWidthDip = 180;
+        input.PillHeightDip = 32;
+        PillPlacementResult above = PillPlacement.Compute(input);
+        Check(above.Visible && above.Bounds.Bottom == 779 - 6 && above.Bounds.Top == 779 - 6 - 48, "With a draft in a single-line textbox the pill sits just above it");
 
         PillChatReading tall = Reading();
         tall.Textbox = new PillRect(1046, 755, 1844, 818);

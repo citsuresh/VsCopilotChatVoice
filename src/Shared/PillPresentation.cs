@@ -246,8 +246,11 @@ internal static class PillPlacement
 
     private static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
-    // Lower-centre of the chat textbox, above its controls row and below any existing draft text. Never clipped,
-    // moved onto another window or pushed over the draft: anything that does not fit is hidden with a reason.
+    // Lower-centre of the chat textbox, above its controls row and below any existing draft text, as far inside the textbox
+    // as possible (user decision 2026-11-22: going outside is acceptable when the textbox is too small). When it does not fit
+    // inside, an empty draft centres the pill vertically on the textbox (it overhangs both edges; with a controls row it keeps
+    // its gap above that row and overhangs the top only), and a draft in the way puts the pill just above the textbox. It is
+    // never clipped, moved onto another window or pushed over the draft: anything outside the visible area is hidden.
     internal static PillPlacementResult Compute(PillPlacementInput input)
     {
         if (input == null) throw new ArgumentNullException(nameof(input));
@@ -272,9 +275,17 @@ internal static class PillPlacement
         long height = (long)Math.Ceiling(input.PillHeightDip * input.DpiScale);
         long gap = (long)Math.Round(GapDip * input.DpiScale);
         long top = bottomEdge - gap - height;
-        if (width > anchor.Width || top < anchor.Top) return Hide(PillHideReason.NoRoom);
+        if (width > anchor.Width) return Hide(PillHideReason.NoRoom);
         long left = anchor.Left + (anchor.Width - width) / 2;
-        if (input.DraftBottom.HasValue && top < input.DraftBottom.Value) return Hide(PillHideReason.WouldCoverDraft);
+        if (top < anchor.Top || (input.DraftBottom.HasValue && top < input.DraftBottom.Value))
+        {
+            if (input.DraftBottom.HasValue) top = (long)anchor.Top - gap - height;
+            else
+            {
+                long centred = anchor.Top + (anchor.Height - height) / 2;
+                top = input.ControlsTop.HasValue ? Math.Min(centred, top) : centred;
+            }
+        }
 
         PillRect bounds = new PillRect(checked((int)left), checked((int)top), checked((int)(left + width)), checked((int)(top + height)));
         if (!input.VisibleArea.Contains(bounds)) return Hide(PillHideReason.OutsideVisibleArea);

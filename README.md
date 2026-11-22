@@ -33,7 +33,8 @@ verified and committed locally as `bdb1328`, not pushed. The independently audit
 (0.4.3, checkpoint `556fdd9`) adds a single-reply playback controller and actual-DLL regression route.
 The parent verified frozen 0.4.3 and 0.4.5 packages in Exp. Native 0.4.8 selection/persistence verification
 is parked after two final-run failures; its package is preserved outside the repository, not installed.
-Current 0.5.7 source retains the independently reviewed external speech-option boundary and captured-history
+Installed Exp remains 0.5.7. Candidate 0.5.8 adds separately gated offline input IPC (below); it is not installed.
+Current source retains the independently reviewed external speech-option boundary and captured-history
 foundation, and now activates the Settings button through scoped speech/audio/appearance runtime settings.
 The external worker remains the speech boundary; Mic and Speaker remain disabled. Settings is a dockable tool window
 (`SettingsToolWindow` hosting `SettingsView`, floating by default, View > Other Windows > Copilot Voice Settings, also
@@ -126,14 +127,78 @@ the Exp IDE closes; the floating window is restored on the next launch. Not yet 
 pinning, keyboard focus, live theme change, two instances, high DPI. See IMPLEMENTATION_PLAN.md section 6.
 Installed only into Exp; no main-instance install.
 
+### Phase 5 wiring slice 1 (0.5.8 candidate; offline only)
+
+Debug + `/RootSuffix Exp` + exact launch value `VSCOPILOTCHATVOICE_INPUT_OFFLINE=1` connects the saved
+Hold key and mic press/release to a separately started `VsCopilotChatVoice.InputController` process.
+The mic is disabled unless that endpoint binds and one supported chat panel is attached. Its accessible
+name/tooltip explicitly say **offline, no microphone**. Speaker and all delivery controls stay unconnected.
+This gate takes precedence over the legacy gesture observer; the old gate alone cannot enable this wiring.
+
+The new external executable accepts only `--offline --owner-pid <Exp PID>`; it does not record or transcribe.
+It acknowledges Start/Stop/Cancel over current-user-only, kernel-peer-checked pipes with fresh connection
+sessions, generations, 128-byte status-only frames, bounded pending commands and five-second acknowledgement
+deadlines. No transcript, draft, audio or engine/model path is representable. It exits on owner exit or disconnect.
+It is built separately by the solution, never referenced or bundled by the VSIX. VoiceRunner, Capture and pill
+projects are unchanged. Real capture/transcription, acknowledged read-aloud stop, guarded insertion/send and
+clipboard/Copy UI remain later slices; the four live-production gates are still blocked.
+
+Offline route after the documented isolated no-deploy solution build:
+`VsCopilotChatVoice.Reader.Tests.exe --input-wiring-probe <fresh VSIX DLL> <fresh InputController EXE>`.
+Keep OutDir under this repository for the existing source-isolation probes, and both OutDir and TEMP/TMP short
+(well under 200 characters). This route uses real status-only child processes and the actual extension adapter;
+it does not use Exp, audio, a real draft or clipboard. Initial timeout testing exposed a non-preemptible Framework
+pipe read; cancellation now closes the owned pipe, and a stalled completion is explicitly refused after five seconds.
+Independent audit found no high-confidence scoped defects. Its isolated no-deploy build and one serial 14-route
+sweep pass 2,897 assertions: wiring213, foundation203, capture-adapter213, commit198, target55, recovery324,
+helper66, clipboard43, surface33, settings432, gesture209, toolbar62, native626 and playback220. VSIX0.5.8
+excludes all external controller/capture/runner/pill/launcher/model payloads. This completes the offline slice only,
+not native Exp event acceptance. Repository OutDirs and auditor outputs were removed; the parent TEMP retains
+a compiler-held analyzer cache (no shared compiler or VS process was terminated).
+
+Live check (2026-11-22, approved Exp-only, no microphone): 0.5.8 was installed into the Exp hive only (identity check
+0.5.8, zero package errors, main instance untouched) and Exp launched with the gate set for that process only. With
+saved Left Ctrl and the external EXE started with `--offline --owner-pid <Exp PID>`, the mic became enabled with the
+label "Offline hold-to-talk lifecycle (no microphone)", and the observer attached to the chat panel. Holding Left
+Ctrl for about 1.5 s with the empty chat input focused and a mic press/release each logged the content-free
+lifecycle SolitaryDown/RequestCapture (Starting), CaptureReady (Listening), SolitaryRelease (Stopping),
+CaptureStopped (Transcribing) and ResultAccepted (Idle); the chat draft stayed empty, the controller stayed alive,
+no audio file or helper process remained and the log had no package errors. Observations: while the controller
+is not running, the extension retries about once a second and logs two entries per attempt (a connection
+timeout error once, then LateFailureIgnored/LateStopIgnored pairs), which stops once the controller connects; and
+a first Left Ctrl hold made straight after bringing the window forward and clicking the input was not observed
+(FocusLost/CaptureLost entries while the observer re-attached about two seconds later), a repeat with a 4 s settle
+was observed. The user-run Left Ctrl and mic checks by hand, Esc/focus-loss on this build, real capture,
+transcription and delivery remain unverified. **Do not speak or press Ctrl+Esc.**
+
 ### Ctrl gesture PoC 3 (0.3.2 preview; accepted with adaptation)
 
 The gesture proof is preserved in 0.4.0; its optional gate remains independent of metadata IPC.
 
 Only Debug + `/RootSuffix Exp` + launch-process `VSCOPILOTCHATVOICE_GESTURE_POC=1`
-enables this log-only observer. Right Ctrl/Hold defaults; launch-only
-`VSCOPILOTCHATVOICE_GESTURE_LEFT=1` selects Left Ctrl and
-`VSCOPILOTCHATVOICE_GESTURE_TOGGLE=1` selects toggle for the proof. No setting is persisted.
+enables this log-only observer. Hold mode remains the default. Settings > Input gestures > Hold key
+saves Left Ctrl or Right Ctrl with the usual global/solution/window precedence and explicit inheritance;
+unconfigured profiles default to Left Ctrl. Edit the key in Global or Solution scope. The selector is read-only
+in temporary Window scope because a window override would not survive the required restart.
+The key is applied when the observer starts (restart Visual Studio after changing it), so it is never
+swapped mid-gesture. Launch-only `VSCOPILOTCHATVOICE_GESTURE_LEFT=1` still forces Left Ctrl over the saved
+choice; other/unset values use the saved choice. `VSCOPILOTCHATVOICE_GESTURE_TOGGLE=1` still selects toggle
+for the proof, using the same Ctrl side. This does not enable production dictation or microphone capture.
+Offline verification: independent restored no-deploy solution build and six serial routes pass 1,557 assertions:
+settings432 (including 35 actual-editor checks), gesture209, input-foundation203, toolbar62, external
+settings-consumer25 and native-reader626. The approved selector fix saves only HoldKey, merges
+that field into the loaded overrides, and does not reload controls or stop/flush pending slider saves.
+Independent source review found no scoped defects. OutDir/TEMP/TMP paths were each 49 characters and owned
+outputs were removed. The earlier native-event gesture failure did not reproduce; its cause remains unestablished.
+The saved-key checklist item is complete offline; the four separate Phase 5 live-production gates remain blocked.
+No live gesture/microphone, installation, stage, commit or push.
+Latest bounded Exp check (2026-11-22): the user manually confirmed Hold key persistence in installed 0.5.7.
+Only Exp was gracefully restarted with the gesture gate enabled, Hold mode, no Ctrl-side environment override,
+and the hardware capture gate unset. Content-free logs verify attachment, fake readiness, Left-Ctrl hold/release,
+repeat suppression, focus-loss cancellation and no subsequent finalization/result for that cancelled generation;
+zero package errors. The user confirmed the draft stayed empty and unchanged. Ctrl+Esc opened Windows Start,
+so direct Esc cancellation is unverified and remains offline-test-only. This is not production capture acceptance.
+No microphone, draft edit/send, DPI change or main installation.
 The nearest supported chat panel contains the picker, native input and transcript. Preview
 handlers use `handledEventsToo: true`, accept only active-window/inside-Chat keyboard focus,
 and never change `Handled`. Logs contain counters and decisions/state/generation, no individual
@@ -817,10 +882,14 @@ Independent Part1 audit fixes F1
 
 #### Phase 5 continuation: insertion/recovery contract foundation (pure; fakes only)
 
-Phase 5 stays open: native atomic insertion, an identity-correlated external insertion helper, a production clipboard
-adapter, a recovery UI surface and wiring capture/transcription into the gesture lifecycle are not implemented.
-The approved continuation is pure, synthetic and unwired. Parts deferred by the user: the external-helper contract,
-the production clipboard adapter and the recovery UI host.
+Phase 5 stays open: native atomic insertion is unsupported, and the production external helper, clipboard adapter,
+recovery UI and capture/transcription gesture lifecycle are not wired. The offline contracts below are implemented
+and audited; they are not production or live acceptance.
+On 2026-11-22 the user authorized offline external capture/transcription lifecycle wiring (no live microphone)
+and chose UI Automation text insertion with a revision guard as the fallback. Both implementation items are open,
+not blocked on that decision and not complete. Capture and transcription remain external to devenv.exe; the VSIX
+must not reference Capture or NAudio. The legacy non-atomic helper is not validated by this choice; real clipboard,
+insertion/send and microphone validation still require separate explicit approval.
 
 - **Target mapping.** `BridgeCommitMapper` (`src\Shared`, linked only into Reader.Tests) maps the passive bridge's `BridgeTarget` to
   `CommitOrigin`/`CommitTargetState` and finds exactly one snapshot entry for an origin. It fails closed: invalid, invalidated,
@@ -894,9 +963,12 @@ the production clipboard adapter and the recovery UI host.
 One isolated no-deploy solution build and 23-route serial sweep pass 7,019 assertions; no scoped findings.
 Helper66/clipboard43/surface33; all 13 continuation types excluded from Reader/VSIX and packaged binaries.
 Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated; this is offline contract proof only.
+- **Local commit closure:** The reviewed offline Phase 5 work is committed locally in `cded787`; no push or live actions.
+  The two review/commit checklist rows are complete. The later offline lifecycle/fallback authorization above does not
+  complete production wiring or grant another commit or any live validation.
 - **Phase 5 dashboard.** `docs\FEATURE_CHECKLIST.md` separates passing synthetic foundations from unchecked production,
-	live acceptance, final audit and commit gates. `[~]` means active work; `[!]` marks user/external-input blockers with a
-  `Blocked:` reason, including local commit approval. Other open items stay `[ ]`; completed evidence uses `[x]`.
+	live acceptance and any future review/commit gates. `[~]` means active work; `[!]` marks user/external-input blockers
+  with a `Blocked:` reason. Authorized but not started items stay `[ ]`; completed evidence uses `[x]`.
   Regenerate its derived `docs\feature-dashboard.html` and
   `docs\FEATURE_DASHBOARD.md` with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts\agent\New-FeatureDashboard.ps1`;
   the generator updates the Progress line. Passing fake-adapter checks do not complete production Phase 5.
@@ -1297,6 +1369,16 @@ file: always supply a dedicated log path, never the solution path. Installer log
 under `%TEMP%`. Subsequent updates must replace only this extension in the Exp hive, not change
 the deployment target. Normal-instance installation remains deferred until Exp testing passes
 and the user explicitly approves it.
+
+On 2026-11-22 the user approved an Exp-only update: the 0.5.7 VSIX built from the working tree (8 entries; no
+Capture, NAudio, runner, pill host or model files) was installed with `VSIXInstaller /rootSuffix:Exp` (exit 0), the
+configuration refresh exited 0, and a fresh Exp launch logged "Toolbar preview loaded". `Test-VsixInstallation.ps1`
+matched the installed identity and version, and no copy exists in the main instance. This proves package loading only;
+the microphone, gestures and insertion are still not wired in the extension.
+
+Manual check in that Exp build (2026-11-22, user-reported): the Settings Hold key choice (Use inherited value / Left Ctrl /
+Right Ctrl) persists after closing and reopening Settings. The temporary Window-scope disabled state was not
+separately confirmed by the user. This verifies settings persistence only; holding the key does nothing yet.
 
 After graceful Exp shutdown, `scripts\agent\Test-VsPackageActivity.ps1 -LogPath '<dedicated log>'`
 verifies at least one exact package-source entry and zero errors without printing log contents.

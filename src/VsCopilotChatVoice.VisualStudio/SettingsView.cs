@@ -30,6 +30,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly Action<Exception> reportError;
     private readonly ComboBox scope = new ComboBox();
     private readonly ComboBox voice = new ComboBox();
+    private readonly ComboBox holdKey = new ComboBox();
     private readonly Slider rate = new Slider { Minimum = -10, Maximum = 10, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly Slider volume = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true };
     private readonly TextBlock rateValue = NumericValue("Rate value");
@@ -46,7 +47,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly TextBox pillColor = new TextBox { MaxLength = 7 };
     private readonly Slider pillTransparency = new Slider { Minimum = VoiceOverrides.MinimumPillTransparency, Maximum = VoiceOverrides.MaximumPillTransparency, TickFrequency = 5, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultPillTransparency };
     private readonly TextBlock pillTransparencyValue = NumericValue("Pill transparency value");
-    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency };
+    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button preview = new Button { Content = "Preview", IsEnabled = false };
     private readonly Button stop = new Button { Content = "Stop", IsEnabled = false };
@@ -95,6 +96,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             box.Indeterminate += (sender, args) => SaveNow();
         }
         voice.SelectionChanged += (sender, args) => SaveNow();
+        holdKey.SelectionChanged += (sender, args) => SaveHoldKey();
         audioPolicy.SelectionChanged += (sender, args) => SaveNow();
         theme.SelectionChanged += (sender, args) => SaveNow();
         foreach (Slider slider in new[] { rate, volume, duckPercent, fontSize, pillTransparency })
@@ -179,6 +181,14 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddRow(section, "Rate", SliderRow(rate, rateValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)), rate);
         AddRow(section, "Volume", SliderRow(volume, volumeValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), volume);
         AddSpanning(section, speaker); AddSpanning(section, concise);
+
+        section = Section(panel, "Input gestures", false);
+        holdKey.Items.Add("Use inherited value");
+        holdKey.Items.Add("Left Ctrl");
+        holdKey.Items.Add("Right Ctrl");
+        AddRow(section, "Hold key", holdKey);
+        holdKey.ToolTip = "Choose Global or Solution scope. Saved immediately; takes effect after Visual Studio restarts, so temporary Window scope cannot change this key. VSCOPILOTCHATVOICE_GESTURE_LEFT=1 forces Left Ctrl. Microphone wiring remains unavailable.";
+        ToolTipService.SetShowOnDisabled(holdKey, true);
 
         section = Section(panel, "Other application audio", false);
         audioPolicy.Items.Add("Off"); audioPolicy.Items.Add("Duck to percentage"); audioPolicy.Items.Add("Suppress while speaking"); audioPolicy.SelectedIndex = 0;
@@ -287,8 +297,17 @@ internal sealed class SettingsView : UserControl, IDisposable
             Preserve(loadedOverrides.Theme, theme.SelectedIndex, inheritedValues.Theme.Value),
             Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value),
             CurrentPillColor(),
-            Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value));
+            Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value),
+            CurrentHoldKey());
     }
+
+    private HoldGestureKey? CurrentHoldKey() => holdKey.SelectedIndex switch
+    {
+        0 => null,
+        1 => HoldGestureKey.LeftCtrl,
+        2 => HoldGestureKey.RightCtrl,
+        _ => throw new InvalidOperationException("Select a hold key or use the inherited value.")
+    };
 
     // Blank means inherit; an invalid entry keeps the last saved colour and tells the user instead of saving it.
     private string? CurrentPillColor()
@@ -346,6 +365,9 @@ internal sealed class SettingsView : UserControl, IDisposable
         speaker.Tag = inheritedValues.SpeakerEnabled.Value ? "On" : "Off";
         concise.Tag = inheritedValues.Concise.Value ? "On" : "Off";
         speaker.ToolTip = concise.ToolTip = "Dimmed means the value is inherited. Click to override it.";
+        holdKey.Items[0] = "Use inherited value (" + (inheritedValues.HoldKey.Value == HoldGestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") + ")";
+        holdKey.IsEnabled = SelectedScope != SettingsEditScope.Window;
+        holdKey.SelectedIndex = selected.HoldKey.HasValue ? (int)selected.HoldKey.Value + 1 : 0;
         rate.Value = selected.Rate ?? 0; volume.Value = selected.Volume ?? 100;
         audioPolicy.SelectedIndex = selected.AudioPolicy ?? 0; duckPercent.Value = selected.DuckPercent ?? 25;
         theme.SelectedIndex = selected.Theme ?? 0; fontSize.Value = selected.FontSize ?? 13;
@@ -382,6 +404,26 @@ internal sealed class SettingsView : UserControl, IDisposable
     {
         if (loading) return;
         Observe(SaveAsync());
+    }
+
+    private void SaveHoldKey()
+    {
+        if (loading || SelectedScope == SettingsEditScope.Window) return;
+        try
+        {
+            var patch = new VoiceSettingsPatch(new VoiceOverrides(holdKey: CurrentHoldKey()), new[] { VoiceSetting.HoldKey });
+            if (SelectedScope == SettingsEditScope.Global) store.UpdateGlobal(patch);
+            else
+            {
+                if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be saved.");
+                store.UpdateSolution(solutionPath, patch);
+            }
+            loadedOverrides = patch.Apply(loadedOverrides);
+            settingsChanged();
+            status.Text = "Hold key saved to " + scope.Text + ". Restart Visual Studio to apply it.";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
+        { status.Text = "Hold key was not saved: " + ex.Message; reportError(ex); }
     }
 
     private async Task SaveAsync()

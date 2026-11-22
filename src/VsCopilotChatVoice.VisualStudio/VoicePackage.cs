@@ -33,6 +33,7 @@ public sealed class VoicePackage : AsyncPackage
     private ChatToolbarIntegration? toolbar;
     private ChatBridgePoc? bridgePoc;
     private ChatGesturePoc? gesturePoc;
+    private ChatInputWiring? inputWiring;
     private ChatMetadataBridge? metadataBridge;
     private ScopedSettingsStore? settingsStore;
     private VoiceOverrides windowSettings = new VoiceOverrides();
@@ -70,14 +71,27 @@ public sealed class VoicePackage : AsyncPackage
             ShowSettings);
         ActivityLog.LogInformation(nameof(VsCopilotChatVoice),
             "Toolbar preview loaded. Reader bundled; voice backends and delivery bridge are not connected yet.");
-        if (ChatGesturePoc.IsEnabled())
+        if (ChatInputWiring.IsEnabled())
         {
+            HoldGestureKey holdKey = EnsureSettingsStore().Load(GetSolutionPath(), windowSettings)
+                .GetHoldKey(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_GESTURE_LEFT"));
+            inputWiring = new ChatInputWiring(toolbar,
+                holdKey == HoldGestureKey.LeftCtrl ? GestureKey.LeftCtrl : GestureKey.RightCtrl,
+                message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
+                error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+                    "Offline input connection failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
+            ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only offline input lifecycle enabled; external endpoint required, no microphone or delivery.");
+        }
+        else if (ChatGesturePoc.IsEnabled())
+        {
+            HoldGestureKey holdKey = EnsureSettingsStore().Load(GetSolutionPath(), windowSettings)
+                .GetHoldKey(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_GESTURE_LEFT"));
             gesturePoc = new ChatGesturePoc(() => toolbar?.ChatPicker,
                 message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     "Gesture PoC failed: " + error.GetType().FullName + " (" + error.HResult + ")."),
                 Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_GESTURE_TOGGLE") == "1" ? GestureMode.Toggle : GestureMode.Hold,
-                Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_GESTURE_LEFT") == "1" ? GestureKey.LeftCtrl : GestureKey.RightCtrl);
+                holdKey == HoldGestureKey.LeftCtrl ? GestureKey.LeftCtrl : GestureKey.RightCtrl);
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only log-only Ctrl gesture PoC enabled; no microphone or delivery.");
         }
         if (ChatMetadataBridge.IsEnabled())
@@ -181,6 +195,7 @@ public sealed class VoicePackage : AsyncPackage
         ThreadHelper.ThrowIfNotOnUIThread();
         if (disposing)
         {
+            inputWiring?.Dispose();
             metadataBridge?.Dispose();
             gesturePoc?.Dispose();
             bridgePoc?.Dispose();

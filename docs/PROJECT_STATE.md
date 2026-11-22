@@ -1,7 +1,131 @@
 # Project state
 
-Updated: 2026-11-22 Bootstrap. Current HEAD is 8915abb (Phase 3 Settings tool window, apply-on-change, reader Settings gear and theme-switch fixes); the working tree was clean before Bootstrap. Settings is a floating-by-default dockable tool window, not a modal dialog. Earlier recorded targeted routes pass, but manual acceptance is not established by the commit. Phase 4a external capture was subsequently implemented uncommitted (see the Phase 4a continuation section); Phase 3 working-tree edits belong to a parallel conversation.
+Updated: 2026-11-22; HEAD e7f8aba. Mixed uncommitted Phase 5 and other-agent changes remain; nothing staged or committed here.
 This file is overwritten at the end of each working session.
+
+## Current readiness (authoritative; earlier sections are historical)
+
+- Completed offline Phase5 slice1: candidate0.5.8, separately gated mic/saved Hold-key lifecycle to a standalone
+  status-only InputController. Real capture/transcription/read-aloud-stop and guarded delivery/recovery remain
+  unwired; four live-production gates stay blocked. New protocol/client/server and actual-DLL/process probe213
+	pass after correcting a non-preemptible native pipe read; independent isolated no-deploy build/14 serial routes
+  pass2,897 assertions with no scoped findings, external payloads excluded. Native Exp event acceptance is unverified. Exp still has
+  0.5.7; its user-run observer verified empty unchanged draft, hold/release/repeats and focus-loss cancellation.
+  Direct Esc remains offline-only because Ctrl+Esc opened Start. No live audio/delivery, install, stage/commit/push.
+  Changed: new Shared InputControllerProtocol/Client, standalone InputController project, ChatInputWiring,
+  additive package/toolbar/observer/coordinator seams, test route/links/InputWiringRegressionTests, manifest0.5.8,
+  solution project registration and Phase5 README/design/plan/flow/checklist/dashboard notes. VoiceRunner, Capture,
+  pill and pill-cover code untouched. Existing isolation probes require OutDir beneath the repository; TEMP/TMP
+  and OutDir stay short. A Temp-external run could not locate its source root; no isolation assertion was changed.
+  Parent repository OutDir and both auditor roots removed; parent TEMP contains compiler-held analyzer-cache DLLs,
+  left rather than terminating a shared compiler/VS process. No input-controller fixture processes remain.
+
+- Latest saved hold-key closure: the approved field-only selector save preserves inheritance and pending sliders;
+  settings432 includes 35 actual-editor checks. Independent source review found no scoped defects, and a restored
+  no-deploy solution build (including the parallel VoiceRunner project) plus one serial sweep pass 1,557 assertions:
+  settings432/gesture209/foundation203/toolbar62/external-settings-consumer25/native626. The earlier native-event
+  gesture failure did not reproduce; its cause remains unestablished. OutDir/TEMP/TMP were each 49 characters;
+  both owned validation roots were removed. Saved-key checklist is complete offline; four live-production gates
+  remain blocked. Current increment is uncommitted; no live actions, microphone, deployment, staging, commit or push.
+  Changed: ScopedVoiceSettings.cs, SettingsView.cs, VoicePackage.cs, SettingsRegressionTests.cs, the reused native
+  test SDK resolver visibility, and additive Phase 5 docs/checklist/dashboard updates. Other agents' work is untouched.
+- Phase5 foundation parts1-4 approved2026-11-22. Part1 implements the unconsumed speech-free
+	mouse/keyboard coordinator and synthetic route; isolated no-deploy build and serial
+  foundation203/actual-DLL gesture209/toolbar62 pass. Part1 audit fixes F1/F2 applied and re-verified.
+  Part2 (external synthetic capture adapter, `ExternalCaptureDriver` + `--input-capture-probe` 208) is implemented;
+  audit fixes F1-F6 applied and re-verified serially with foundation203/gesture209/capture218/toolbar62.
+  Part2 files: src\Shared\ExternalCaptureDriver.cs (new), CtrlGestureDetector.cs and InputGestureCoordinator.cs (CaptureLimitReached),
+  tests InputCaptureRegressionTests.cs (new), GestureRegressionTests.cs (helpers internal), test csproj link, ReaderRegressionTests.Main dispatch.
+  Part3 (guarded commit/recovery policy, `GuardedCommitPolicy` + `--input-commit-probe` 198, fake adapters only) is implemented; all six
+  routes pass serially; Part3 audit fixes F1-F6/F8 applied and re-verified. Part3 files: src\Shared\GuardedCommitPolicy.cs (new), tests
+  InputCommitRegressionTests.cs (new), test csproj link, ReaderRegressionTests.Main dispatch. Part4 covers integration and final audit.
+  Phase4b first increment (mine, uncommitted): external transcription runner/validation in src\VsCopilotChatVoice.Capture\Transcription
+  with `--transcription-probe` 96 synthetic assertions passing 12x; no real engine/model/mic used; pure pill model (`src\Shared\PillPresentation.cs`,
+    `--pill-probe` 132 after audit fixes, unwired, no UI) added; pill window, amplitude, source-permission notice and live acceptance remain.
+  Part4: isolated no-deploy build (Phase5-Part4 OutDir) and full serial sweep passed (16 probe routes + Reader self-test 1868 + integration 320); final audit F1-F5 applied (shutdown mid-insert keeps TextMayBeInDraft; Isolation also covers Reader and GuardedCommitPolicy/ICommitTarget; doc fixes); commit route now 198, capture route 208, foundation 203, capture 218 re-run clean.
+  Phase5 continuation (user approved parts 1, 2, 6; helper contract, production clipboard adapter and recovery UI host deferred; pure, fakes only):
+  Part1 done: src\Shared\BridgeCommitMapper.cs (new), `--input-target-probe` 55; capture route now 210 (isolation forbids the mapper in VSIX/Reader);
+  independent audit no findings. Files: tests InputTargetMappingRegressionTests.cs (new), test csproj link, ReaderRegressionTests.Main dispatch.
+  Part2 done: src\Shared\ChatCommitSession.cs (new), tests InputRecoveryRegressionTests.cs (new), `--input-recovery-probe` 259; capture route now 212;
+	audit F1-F4 applied. Part6 hardening and approved F1/F2/F4 fixes implemented; F3 keeps documented lazy dispatcher binding.
+  Recovery now290, target55, commit198, capture-adapter212, foundation203 pass serially from isolated Phase5-P6 with deployment off.
+  First corrected run exposed the old shutdown-cancel expectation; updated for the approved F4 message, then all five routes passed.
+  Policy/session bind on first use, cap distinct ids at4096 without dropping recovery, and report cancellation limit/shutdown explicitly.
+  Changed: GuardedCommitPolicy.cs, ChatCommitSession.cs, InputRecoveryRegressionTests.cs and small continuation notes in README/plan/
+  CODE_SUMMARY/DESIGN_DECISIONS/KEY_FLOWS/this file. Initial final sweep stopped at actual-DLL gesture probe:
+  "Handled native event was not observed or was changed" (GestureRegressionTests.Observer line426). No cause established or fix applied.
+  Eight prior routes pass: options422/history651/capabilities152/settings271/native626/playback220/toolbar62/bridge209.
+	Approved fresh isolated no-deploy build and single actual-DLL gesture rerun pass209; no gesture change or failure cause established.
+  Remaining serial routes pass contracts136/model379/speech110/foundation203/capture-adapter212/commit198/target55/recovery290/
+	capture250/Reader self1868/integration320. Earlier independent final audit passed all18 probes/self1868/integration320 and isolation/docs/dashboard parity.
+  F1/F2 now approved and applied: shutdown fences after initial Inspect/unsuccessful unreachable copying; Copy clears only its
+  own retained request. Fake callbacks cover shutdown (ready/unreachable inspection, false/throwing copy) and B's exact text plus
+  busy/uncertain recovery view surviving Copy A. Affected commit198/target55/recovery324/foundation203 pass once, then one full
+	serial sweep passes all18 probes/self1868/integration320. Independent callback closure finds no scoped defects; F1/F2 and
+  34 new assertions checked, all20 routes pass (6,877 assertions), binary/VSIX isolation and dashboard parity checked.
+  CallbackFixes/CallbackAudit plus older P1/P2/P6/FinalRetry/FinalAudit outputs removed. Packaged/isolated Reader mismatch stays report-only.
+  No production gesture changes/wiring, live actions, staging/commit/push. Final commit approval remains separate.
+  New dashboard authorization: Phase5-only checklist details split verified synthetic checks from pending production/live/audit/commit
+  gates; run New-FeatureDashboard.ps1 after checklist edits and at task end, never hand-edit Progress or the generated dashboards.
+  Parts3/4/5 remain deferred; no production adapter/UI or capture/transcription lifecycle wiring.
+  Latest supervisor authorization supersedes that deferral for offline Parts3/4/5 only. Active Part3 adds test-only
+  ExternalDraftContract.cs and InputHelperRegressionTests.cs, plus additive test csproj/Main links. Identity/HWND/prompt,
+  revision and correlated append-only/readback acknowledgements are fake-tested; native/legacy helper remains unsupported.
+  Isolated no-deploy helper66/commit198/target55/recovery324/foundation203/capture-adapter212 pass serially; Part3 audit pending.
+  Offline clipboard Part4 and originating-instance Copy surface Part5 are next. No production wiring/live validation or
+  stage/commit/push authorization; the supervisor is separately reviewing the two existing local-commit gates.
+  Part3 independent closure: no scoped findings, isolated build/six serial routes pass 1,058 assertions, all six helper types
+  excluded from Reader/VSIX. Active Part4: GuardedClipboardAdapter.cs + InputClipboardRegressionTests.cs and additive route/link;
+  owning STA, fake revision-guarded clipboard backend and exact confirmation, no real clipboard/production consumer.
+  Part4 isolated no-deploy build/seven serial routes pass clipboard43/helper66/commit198/target55/recovery324/foundation203/
+  capture-adapter212; failed/throwing fake Copy retains text and explicit confirmed retry releases. Part4 audit pending.
+  Part4 audit closure: no scoped findings, isolated build/seven probes 1,101 assertions, all four clipboard types test-only.
+  Active Part5: pure OriginRecoveryPresenter.cs + InputSurfaceRegressionTests.cs with fake originating UI actions/native
+  unsupported declaration; no real UI host or production wiring. Actions bind to displayed recovery id, not arbitrary latest text.
+  Part5 isolated no-deploy build/eight serial input routes pass 1,134 assertions (surface33). Fake actions/failures/changed
+  surface, stale request ids, callback B text/view, thread/reentrant/detach fences checked. Part5 independent audit pending.
+  Actual UI accessibility/notice timing, native authority and live clipboard/insertion remain unimplemented/gated.
+  Current Phase5 stop: Part5 audit F1 awaits approval (test-only RecoveryPresentation binary exclusion condition, under15
+  minutes/Low Risk). Independent build/eight serial probes pass 1,134 assertions; no presenter runtime defect, all three
+  surface types absent from Reader/VSIX/package. Parts3/4 audited complete offline; final sweep/audit pending F1 decision.
+  Task-owned HelperContract/HelperAudit/ClipboardContract/ClipboardAudit/SurfaceContract/SurfaceAudit outputs cleaned at pause;
+  earlier P1/P2 are absent. No staging/commit/push or production/live actions. Supervisor-owned commit-gate rows left unchanged.
+  F1 now explicitly approved and applied, test-only additional RecoveryPresentation exclusion condition. Current Phase5
+  focus is affected-route rerun followed by the final serial sweep/independent final audit. No production code changes.
+  F1 recheck now passes isolated no-deploy build/eight serial input probes, 1,134 assertions (surface33 unchanged).
+  Standard MSBuild /restore resolved missing assets for the new parallel PillHost project, without source edits or
+  stale probe execution. Current Phase5 focus: final serial sweep and independent final audit of offline Parts3/4/5.
+  Latest Phase5 closure supersedes the provisional statuses above: offline Parts3/4/5 and approved F1 are verified;
+  independent no-deploy solution build/one 23-route serial sweep pass 7,019 assertions, no scoped findings.
+  Helper66/clipboard43/surface33; all baseline counts unchanged. All 13 new types excluded from Reader/VSIX/package,
+  Capture/NAudio isolation and newest docs/checklist/dashboard parity checked. Eight task-owned OutDirs removed.
+  Current Phase5 remaining work is production helper/clipboard/originating UI/lifecycle wiring and explicit live acceptance;
+  native atomic insertion unsupported. Supervisor commit-gate rows untouched; no staging/commit/push. Packaged/fresh Reader
+  byte mismatch remains report-only. New files: ExternalDraftContract.cs, GuardedClipboardAdapter.cs, OriginRecoveryPresenter.cs,
+  InputHelperRegressionTests.cs, InputClipboardRegressionTests.cs, InputSurfaceRegressionTests.cs; additive test links/routes/docs.
+	No hardware/live insertion/send or staging/commit/push authorized. Other checklist sections remain untouched.
+  Phase6 may edit docs and ReaderRegressionTests.Main concurrently; reread before editing those surfaces.
+- Phase 4a external capture and its recorded audit corrections are committed locally as 9b4fd73;
+  the preceding Reader/Settings accent update is c17487a. Commit messages are not runtime acceptance.
+- Capture remains an external-use net48/NAudio library referenced only by the regression executable;
+  no VSIX/Reader capture bundling, production microphone, transcription, models, pill or delivery is enabled.
+- Recorded capture synthetic218 and earlier fourteen-route results remain evidence from prior work,
+  not tests rerun by this Bootstrap. The hardware probe was re-run after R1/F1 with approval: 1.60 seconds/51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
+- Settings is the enabled toolbar action; Mic/Speaker remain disabled. Remaining Phase3 manual Exp
+  gates and Phase6 real-reply reopen/Concise/Detailed acceptance remain unconfirmed.
+- Full root-solution graph refreshed: four projects, 2,860 nodes, 13,902 edges, 10.18 seconds,
+  commit stamp9b4fd73. Dependencies were renamed to the registered slug name; Capture symbols are included.
+- Core memory, Key Flows, feature checklist, graph pair and ten-script index are present.
+  Optional domain patterns/open findings are absent. Memory skillv28/GraphTools are current;
+  viewer matches the installed template. No priorities or architectural decisions changed.
+- Visual Studio solution build passed; generated-pointer checks and diff whitespace validation passed.
+  Regression execution was skipped for this documentation/graph-only refresh.
+- Bootstrap changes graph/dependencies, instructions, this readiness section and README only.
+  No runtime/installation/hardware probe, commit or push was performed or authorized by Bootstrap.
+- Next: confirm remaining manual gates and the next bounded Phase4 increment before implementation.
+  Historical authorizations, branch/worktree statements and TTS state below do not apply to this new chat.
+
+## Historical session evidence
 
 ## Phase 4a continuation (current; Phase 3 work remains separate)
 

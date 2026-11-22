@@ -1092,10 +1092,45 @@ commit not cancellable). The window itself (non-focus-stealing WPF, external onl
 
 ### Phase 5 continuation: insertion/recovery contract foundation (pure, fakes only)
 
-User approved continuation Parts 1, 2 and 6; Parts 3 (external-helper contract), 4 (production clipboard adapter)
-and 5 (originating-instance recovery UI) remain deferred. Native atomic insertion is unsupported. No production
-capture/transcription lifecycle wiring, microphone, live insertion/send or real-data clipboard use is included.
+**2026-11-22 production wiring slice 1 (code-only authorization):** connect the saved Hold key and gated mic
+press/release to the existing coordinator and a separately started offline external endpoint. Debug/Exp plus exact
+`VSCOPILOTCHATVOICE_INPUT_OFFLINE=1` is required; disabled-by-default mic becomes explicitly offline only after
+endpoint binding and supported chat attachment. Share pure bounded protocol/client source, never a controller,
+Capture, NAudio, runner, pill, launcher or model reference/content in the VSIX. Current-user ACL/kernel PID checks,
+fresh connection sessions/generations, bounded writes/acknowledgements, native-handle cancellation and explicit
+timeouts/disconnects are part of this first slice. The standalone InputController owns status-only fake acknowledgements;
+it is not the real capture/transcription backend. VoiceRunner and committed pill-cover files remain untouched.
 
+Acceptance: strict gate/defaults and wire bounds; saved Ctrl side, startup release, repeats, mouse release outside,
+offline Esc/focus/capture-loss cancellation, late/duplicate fencing, real external status-only IPC, actual-DLL adapter,
+deadline/disconnect cleanup and package exclusion. Independent regression audit follows the isolated build and
+serial routes. No Exp installation/restart, microphone, real draft insertion/send, clipboard, staging/commit/push.
+Next slices add acknowledged read-aloud stop and real external capture/transcription, then guarded insertion and
+originating-instance recovery adapters. All four live-production gates remain blocked pending those and fresh approval.
+
+Observer-only evidence: the user confirmed empty/unchanged draft in Exp 0.5.7; content-free logs prove Left-Ctrl
+hold/release/repeats and focus-loss cancellation. Ctrl+Esc opened Start; direct Esc stays offline-test-only, with no
+global hook or shortcut suppression added. This partial observer check does not satisfy production/live acceptance.
+
+Slice1 offline closure: independent isolated no-deploy solution build and one serial 14-route sweep pass2,897
+assertions (new wiring213); no high-confidence scoped findings. Actual status-only child IPC, compiled extension
+adapter, native-handle timeout disposal and all external payload exclusions verified. Candidate0.5.8 remains
+uninstalled; native event acceptance and four live-production gates are not completed. No staging/commit/push.
+
+Continuation Parts 1, 2 and 6 and offline Parts 3-5 are implemented and audited; production helper, clipboard and
+originating-instance recovery UI wiring remain open. Native atomic insertion is unsupported. The reviewed offline
+work is committed locally in `cded787` (no push).
+On 2026-11-22 the user authorized offline capture/transcription gesture-lifecycle wiring through an external host
+and chose UI Automation text insertion with a revision guard as the fallback. These implementation items are open,
+not yet implemented; preserve exact-origin/no-overwrite/no-retry recovery constraints. Capture and transcription
+stay outside devenv.exe, with no VSIX reference to Capture/NAudio. No live microphone, real-data clipboard,
+insertion/send, deployment or new commit/push is authorized by this offline decision.
+
+- **Saved hold key:** `HoldKey` uses the existing scoped settings store, defaults to Left Ctrl and keeps
+  `VSCOPILOTCHATVOICE_GESTURE_LEFT=1` as a launch override. Global/Solution edits save immediately but apply on
+	VS restart; Window scope is read-only for this choice. The selector saves only HoldKey without changing inherited
+  fields or pending slider edits. Independent short-path no-deploy build/six serial routes pass 1,557 assertions,
+  including settings432 with 35 actual-editor checks; source review found no scoped defects. No microphone use.
 - **Part 1 target mapping:** `BridgeCommitMapper` maps passive `BridgeTarget` metadata to exact session/client/epoch
   origin and target state. Missing/ambiguous/replaced/read-only/transcript targets fail closed; unknown trust is
   untrusted, unknown responding is busy, and unknown draft emptiness means existing draft (no auto-send).

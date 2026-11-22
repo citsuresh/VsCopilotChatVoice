@@ -1127,6 +1127,50 @@ One isolated no-deploy solution build and 23-route serial sweep pass 7,019 asser
 Helper66/clipboard43/surface33; all 13 continuation types excluded from Reader/VSIX and packaged binaries.
 Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated; this is offline contract proof only.
 
+## 2026-11-22 - Phase 5 offline lifecycle authorization and guarded UIA fallback choice
+
+- **Decision:** The user authorized offline external capture/transcription wiring into the gesture lifecycle and chose
+  UI Automation text insertion with a revision guard as the fallback. These items are authorized but not implemented;
+  native atomic insertion stays unsupported. The reviewed offline foundation/contracts are locally committed in `cded787`.
+- **Rationale:** Continue the selected external-process direction without putting Capture/NAudio, microphone capture or
+  transcription in devenv.exe. The fallback must preserve exact originating-chat identity, changed-draft refusal,
+  uncertainty retention and no automatic retry; choosing UIA does not prove atomic compare-and-append or validate the
+  existing non-atomic helper. Fake/offline checks do not establish live no-overwrite acceptance.
+- **Alternatives and gates:** Do not treat the prior native-unsupported result as a reason to block the approved offline
+  fallback design, or treat offline approval as permission for live microphone, real clipboard, insertion/send or
+  deployment. Those actions and any new commit/push require separate explicit approval.
+
+## 2026-11-22 - Saved Ctrl-side setting, Left Ctrl default and startup-only application
+
+- **Decision:** Store validated `HoldKey` (`LeftCtrl` or `RightCtrl`) in the existing schema-1 scoped settings.
+  Unconfigured profiles use Left Ctrl; Global/Solution persist and reset restores inheritance. The selector is read-only
+  in Window scope because a temporary override cannot survive the required restart; the pure scoped model still resolves it.
+  The gated observer consumes the effective key at package startup; `VSCOPILOTCHATVOICE_GESTURE_LEFT=1` overrides
+  it with Left Ctrl without changing saved values. Other environment values follow the saved setting.
+- **Rationale:** Make the hold key configurable without a launch variable. Keep the settings enum independent of
+  gesture types because the settings source is also linked externally. No personal settings file is modified.
+- **Alternative rejected:** Recreating or rebinding the detector on each settings change could cancel or reinterpret
+  an in-flight gesture. The setting saves immediately but requires restarting VS to change an existing observer;
+  the UI and README state this. Pure detector defaults, gesture gates and disabled microphone controls are unchanged.
+- **Verification:** Isolated no-deploy solution build and six serial routes pass: settings397 (43 new checks on each
+  linked-source/actual-DLL implementation), gesture209, foundation203, toolbar62, external settings-consumer25 and
+  native-reader626. No microphone, live chat input, deployment, commit or push.
+- **Independent audit blocker:** Selector saving uses the existing all-fields path; inherited controls displaying
+  built-in values can overwrite unrelated inherited settings. Proposed localized HoldKey-only save plus editor
+  regression checks await user approval; no fix applied. Independent no-deploy build passed, but settings stopped
+  on a 273-character fixture lock-file path after the audit redirected TEMP/TMP into its long OutDir; remaining
+  audit routes were not run. The original six-route results are separate from this incomplete independent sweep.
+
+## 2026-11-22 - Approved hold-key-only editor save
+
+- **Decision:** Save only `VoiceSetting.HoldKey` from the selector; merge that patch into `loadedOverrides`, notify
+  settings changes, and keep the existing all-fields Reset path. The loading and Window-scope gates remain in place.
+- **Rationale:** Unrelated inherited values must not become overrides just because the hold key changes. Do not
+  reload controls, apply unrelated runtime presentation values, or stop/flush the debounce timer: pending slider edits
+  remain in the controls and save through their original path later.
+- **Verification:** User-approved isolated editor checks and independent sweep are in progress. Use short, separately
+  owned OutDir/TEMP/TMP paths to avoid the first audit's long-path fixture failure. No live actions or commit/push.
+
 ## 2026-11-22 - Pill look is sent to the external host over stdin; compact 32 DIP geometry; Phase 5 offline wiring authorised
 
 - **Decision:** The pill host accepts a `style #RRGGBB 0.NN` stdin command (also `#AARRGGBB`). The look (colour, opacity)
@@ -1203,6 +1247,19 @@ Decision: the external launcher is `scripts\agent\Start-PillHost.ps1`, run by ha
 
 Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Capture) starts the pill host, owns its stdin and runs `TranscriptionRunner` for a user-provided engine, model and wav, driving the pill through `PillRunnerBridge`. The user chose manual start; the VSIX does not launch or reference it. The bridge and option parser live in the controller project and are linked into the test exe, not in `src\Shared`, because Shared is linked into the host, which does not reference Capture. Rules: engine, model and language are only what the user passes (no search, download, bundling or silent fallback); engine problems other than the model map to `WorkerFailure` because no new `PillFailure` was added; transcript text never reaches the pill or the console (status and character count only); a lost host turns writes into no-ops instead of failing the run. Not included: gestures, capture-driven level feed and insertion (Phase 5), the mic-button amplitude fill. Why not a script: the bridge is tested offline against the host's own protocol parser and `PillModel`. A pipe between supervising agents was discussed and not pursued (monitoring is nearly free, UI Automation is still needed for cards and prompts).
 
+## 2026-11-22 - Saved hold-key field-only save: independent offline closure
+
+- **Decision:** Retain the approved HoldKey-only save and existing inheritance, Reset and pending-slider paths;
+  no broader gesture or settings behavior change. This closes the earlier saved-key audit blocker and pending
+  verification entries above; their original failure evidence is preserved.
+- **Verification:** Independent source review found no scoped defects. Restored no-deploy solution build and one
+  six-route serial sweep pass 1,557 assertions: settings432 (35 actual-editor checks), gesture209, foundation203,
+  toolbar62, external settings-consumer25 and native-reader626. OutDir/TEMP/TMP were each 49 characters; both
+  owned validation roots were removed. The earlier handled-native-event gesture failure did not reproduce in this
+  fresh independent sweep; its cause remains unestablished and no gesture behavior or assertion was changed.
+- **Limits:** Saved-key checklist complete offline only. Native Exp/live gates remain unverified; no microphone,
+  insertion/send, clipboard, deployment, staging, commit or push. Parallel project/source changes are untouched.
+
 ## 2026-11-22 - Live microphone acceptance runs through a gated record mode of the external controller
 - **Decision:** `VoiceRunner --record-seconds 1..30` records the default microphone through `CaptureSession`, feeds the live
   level to the pill, transcribes a temporary WAV and always deletes it. It is refused (exit 2) unless
@@ -1229,3 +1286,23 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   in the pill's process); sampling a fixed band around the textbox (guesses the pill size and mis-hides near window edges).
 - **Live result (2026-11-22, Exp, 150%):** a topmost non-activating window over only the strip above the textbox left the old
   host's pill visible and hid the new host's. The check is sample-based: a cover that misses every sample point is not seen.
+
+## 2026-11-22 - First input wiring slice is explicitly status-only and external
+
+- **Decision:** A separate Debug/Exp offline gate routes the saved Hold key and mic lifecycle through the existing
+  coordinator to a separately started InputController. Its pure protocol carries bounded statuses only; the VSIX
+  references no external controller, Capture/NAudio, runner, pill, launcher or model assembly/content.
+- **Why:** Prove actual IPC and native presentation ownership without unauthorized audio/delivery or changes to
+  the independently owned one-shot VoiceRunner. Offline acknowledgements cannot be mistaken for recorded audio.
+  Read-aloud-stop acknowledgement and real capture/transcription are explicitly deferred; `readAloudStopped=true`
+  is valid only for this endpoint, which cannot record. Every result is review-only and has no delivery consumer.
+- **Reliability:** Fresh sessions/generations, kernel peer checks, bounded pending commands and monotonic five-second
+  acknowledgement deadlines fence late/replayed work. A stalled-child probe exposed non-preemptible Framework pipe
+  reads; timeout/cancellation now closes the owned pipe, rather than merely cancelling its token.
+- **Alternatives rejected:** Change the owned runner entrypoint or load it by reflection; bundle a controller in the
+  VSIX; activate real microphone under a fake gate. All broaden ownership or permission scope unnecessarily.
+- **Limits:** Candidate 0.5.8 is not installed. Live microphone/insertion/send/clipboard and main-instance install,
+  staging/commit/push remain unapproved. Ctrl+Esc's Windows Start behavior is not overridden; Esc is checked offline.
+- **Verification:** Independent isolated no-deploy build and 14 serial routes pass2,897 assertions (wiring213);
+  no high-confidence scoped defects, all external payloads excluded. This closes the offline wiring slice, not
+  native Exp event acceptance. New graph symbols are not yet registered; exact-source audit used instead.

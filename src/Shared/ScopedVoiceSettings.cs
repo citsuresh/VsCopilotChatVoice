@@ -13,7 +13,8 @@ using ReadAlongTrial;
 namespace VsCopilotChatVoice.Settings;
 
 internal enum SettingOrigin { BuiltIn, Global, Solution, Window }
-internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency }
+internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey }
+internal enum HoldGestureKey { LeftCtrl, RightCtrl }
 
 internal readonly struct EffectiveSetting<T>
 {
@@ -36,10 +37,12 @@ internal sealed class VoiceOverrides
     // Pill look: "#RRGGBB" (null = the pill's default colour) and how see-through the pill is, 0 (solid) to 80 percent.
     internal string? PillColor { get; }
     internal int? PillTransparency { get; }
+    internal HoldGestureKey? HoldKey { get; }
 
     internal VoiceOverrides(bool? speakerEnabled = null, bool? concise = null,
         string? voiceName = null, int? rate = null, int? volume = null, int? audioPolicy = null,
-        int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null)
+        int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null,
+        HoldGestureKey? holdKey = null)
     {
         if (voiceName != null && (voiceName.Length > 256 || voiceName.Any(char.IsControl) ||
             !string.Equals(voiceName, voiceName.Trim(), StringComparison.Ordinal)))
@@ -60,6 +63,8 @@ internal sealed class VoiceOverrides
             throw new ArgumentException("The pill colour must be #RRGGBB.", nameof(pillColor));
         if (pillTransparency.HasValue && (pillTransparency.Value < MinimumPillTransparency || pillTransparency.Value > MaximumPillTransparency))
             throw new ArgumentOutOfRangeException(nameof(pillTransparency));
+        if (holdKey.HasValue && !Enum.IsDefined(typeof(HoldGestureKey), holdKey.Value))
+            throw new ArgumentOutOfRangeException(nameof(holdKey));
         SpeakerEnabled = speakerEnabled;
         Concise = concise;
         VoiceName = voiceName;
@@ -71,6 +76,7 @@ internal sealed class VoiceOverrides
         FontSize = fontSize;
         PillColor = pillColor;
         PillTransparency = pillTransparency;
+        HoldKey = holdKey;
     }
 
     internal const int MinimumPillTransparency = 0;
@@ -100,6 +106,7 @@ internal sealed class EffectiveVoiceSettings
     internal EffectiveSetting<int> FontSize { get; }
     internal EffectiveSetting<string> PillColor { get; }
     internal EffectiveSetting<int> PillTransparency { get; }
+    internal EffectiveSetting<HoldGestureKey> HoldKey { get; }
 
     internal EffectiveVoiceSettings(VoiceOverrides global, VoiceOverrides solution, VoiceOverrides window)
     {
@@ -114,6 +121,7 @@ internal sealed class EffectiveVoiceSettings
         DuckPercent = Resolve(25, global.DuckPercent, solution.DuckPercent, window.DuckPercent);
         Theme = Resolve(0, global.Theme, solution.Theme, window.Theme);
         FontSize = Resolve(13, global.FontSize, solution.FontSize, window.FontSize);
+        HoldKey = Resolve(HoldGestureKey.LeftCtrl, global.HoldKey, solution.HoldKey, window.HoldKey);
         PillTransparency = Resolve(VoiceOverrides.DefaultPillTransparency, global.PillTransparency, solution.PillTransparency, window.PillTransparency);
         PillColor = window.PillColor != null ? new EffectiveSetting<string>(window.PillColor, SettingOrigin.Window) :
             solution.PillColor != null ? new EffectiveSetting<string>(solution.PillColor, SettingOrigin.Solution) :
@@ -124,6 +132,9 @@ internal sealed class EffectiveVoiceSettings
             global.VoiceName != null ? new EffectiveSetting<string>(global.VoiceName, SettingOrigin.Global) :
             new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
     }
+
+    internal HoldGestureKey GetHoldKey(string? leftOverride) =>
+        leftOverride == "1" ? HoldGestureKey.LeftCtrl : HoldKey.Value;
 
     private static EffectiveSetting<T> Resolve<T>(T baseline, T? global, T? solution, T? window) where T : struct =>
         window.HasValue ? new EffectiveSetting<T>(window.Value, SettingOrigin.Window) :
@@ -161,7 +172,8 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.Theme) ? values.Theme : current.Theme,
             fields.Contains(VoiceSetting.FontSize) ? values.FontSize : current.FontSize,
             fields.Contains(VoiceSetting.PillColor) ? values.PillColor : current.PillColor,
-            fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency);
+            fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency,
+            fields.Contains(VoiceSetting.HoldKey) ? values.HoldKey : current.HoldKey);
     }
 }
 
@@ -181,7 +193,7 @@ internal sealed class ScopedSettingsStore
 {
     private readonly string root;
     private readonly string legacyPath;
-    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency" };
+    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
@@ -292,7 +304,8 @@ internal sealed class ScopedSettingsStore
                     rate == null ? null : XmlConvert.ToInt32(rate), volume == null ? null : XmlConvert.ToInt32(volume),
                     audioPolicy == null ? null : XmlConvert.ToInt32(audioPolicy), duckPercent == null ? null : XmlConvert.ToInt32(duckPercent),
                     theme == null ? null : XmlConvert.ToInt32(theme), fontSize == null ? null : XmlConvert.ToInt32(fontSize),
-                                        reader.GetAttribute("pillColor"), pillTransparency == null ? null : XmlConvert.ToInt32(pillTransparency));
+                                        reader.GetAttribute("pillColor"), pillTransparency == null ? null : XmlConvert.ToInt32(pillTransparency),
+                    ParseHoldKey(reader.GetAttribute("holdKey")));
                 bool empty = reader.IsEmptyElement;
                 reader.ReadStartElement();
                 if (!empty) reader.ReadEndElement();
@@ -305,6 +318,14 @@ internal sealed class ScopedSettingsStore
             }
         }
     }
+
+    private static HoldGestureKey? ParseHoldKey(string? value) => value switch
+    {
+        null => null,
+        "LeftCtrl" => HoldGestureKey.LeftCtrl,
+        "RightCtrl" => HoldGestureKey.RightCtrl,
+        _ => throw new InvalidDataException("Invalid stored hold key.")
+    };
 
     private static void Save(string path, VoiceScopeSnapshot snapshot)
     {
@@ -334,6 +355,7 @@ internal sealed class ScopedSettingsStore
                     if (values.FontSize.HasValue) writer.WriteAttributeString("fontSize", XmlConvert.ToString(values.FontSize.Value));
                     if (values.PillColor != null) writer.WriteAttributeString("pillColor", values.PillColor);
                     if (values.PillTransparency.HasValue) writer.WriteAttributeString("pillTransparency", XmlConvert.ToString(values.PillTransparency.Value));
+                    if (values.HoldKey.HasValue) writer.WriteAttributeString("holdKey", values.HoldKey.Value.ToString());
                     writer.WriteEndElement();
                     writer.Flush();
                     stream.Flush(true);

@@ -27,6 +27,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private bool disposed;
 
     internal FrameworkElement? ChatPicker => picker;
+    internal Button? MicrophoneButton { get; private set; }
+    internal Dispatcher Dispatcher => timer.Dispatcher;
 
     internal ChatToolbarIntegration(Action<FrameworkElement> configureTheme, Action<string> reportStatus,
         Action<Exception> reportError)
@@ -173,7 +175,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
         AutomationProperties.SetAutomationId(group, ToolbarId);
         AutomationProperties.SetName(group, "Copilot Chat Voice preview");
         configureTheme(group);
-        AddButton(view, new Button(), "VsCopilotChatVoiceMic", "Microphone unavailable", "\uE720",
+        MicrophoneButton = new Button();
+        AddButton(view, MicrophoneButton, "VsCopilotChatVoiceMic", "Microphone unavailable", "\uE720",
             "Voice dictation is not connected in this preview. VoiceType integration is planned.");
         AddButton(view, new ToggleButton { IsChecked = false }, "VsCopilotChatVoiceSpeaker", "Automatic read-aloud unavailable", "\uE767",
             "The reader bridge and saved Speaker state are not connected in this preview.");
@@ -245,6 +248,7 @@ internal sealed class ChatToolbarIntegration : IDisposable
         picker = null;
         anchor = null;
         toolbar = null;
+        MicrophoneButton = null;
     }
 
     public void Dispose()

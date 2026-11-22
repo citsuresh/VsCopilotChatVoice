@@ -130,6 +130,12 @@ reply, Deny outcome, second chat, very long transcript.
   52,800bytes and deleted its WAV; the post-R1/F1 re-probe returned 1.60 seconds/51,200 bytes (RMS 0.0246, peak 0.268). Audit findings R1/R2 and re-audit findings F1-F5 fixed. Full Phase4 remains unchecked:
   transcription/model discovery/pill and production ownership integration are not implemented.
 - [ ] Phase 5: mouse/optional Ctrl modes, cancellation and safe originating-chat insert/send.
+  Newly authorized offline continuation Parts3/4/5 resume one at a time: helper contract66 and clipboard contract43
+  are independently audited; fake originating-instance surface33 and its approved F1 exclusion test pass eight input
+  routes (1,134 assertions). Final sweep/audit active. No production UI/helper/clipboard/lifecycle or live approval;
+  native atomic insertion unsupported, local commit approval handled separately by the supervisor.
+  Offline closure: independent no-deploy build/23-route serial sweep pass7,019 assertions; approved F1 closed, no scoped
+  findings, all13 continuation types excluded from Reader/VSIX/package. Production/native/UI/lifecycle/live work stays open.
 - [ ] Phase 6: verified reply delivery, remembered Speaker, queue policies and captured history.
   Independent0.5.3 speech-free immutable in-memory captured-history catalog passes651 and bounded
   independent review, with legacy parity preserved. It enables no feed/Speaker/UI/audio, fabricates no Concise and

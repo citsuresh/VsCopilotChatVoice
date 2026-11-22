@@ -141,6 +141,8 @@ internal sealed class InputGestureCoordinator
         return Snapshot(detector.Cancel(reason));
     }
 
+    internal InputGestureDecision OtherMouseDown() => Snapshot(detector.MouseDown());
+
     internal InputGestureDecision CaptureLost()
     {
         mouseHeld = false;

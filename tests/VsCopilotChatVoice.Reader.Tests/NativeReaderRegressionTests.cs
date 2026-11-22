@@ -85,7 +85,7 @@ internal static class NativeReaderRegressionTests
     }
 
     // SDK packages are build prerequisites, not new test dependencies. Resolve only already-provisioned assemblies.
-    private static Assembly ResolveSdk(object sender, ResolveEventArgs args)
+    internal static Assembly ResolveSdk(object sender, ResolveEventArgs args)
     {
         string name = new AssemblyName(args.Name).Name;
         if (!name.StartsWith("Microsoft.VisualStudio", StringComparison.Ordinal) && !name.StartsWith("Microsoft.ServiceHub", StringComparison.Ordinal)) return null;

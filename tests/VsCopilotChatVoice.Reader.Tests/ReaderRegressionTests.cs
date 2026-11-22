@@ -481,6 +481,8 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--input-wiring-stall") return InputWiringRegressionTests.Stall(int.Parse(args[1]));
+        if (args.Length == 3 && args[0] == "--input-wiring-probe") return InputWiringRegressionTests.Run(args[1], args[2]);
         if (args.Length == 1 && args[0] == "--input-capture-probe") return InputCaptureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--input-commit-probe") return InputCommitRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--input-foundation-probe") return InputFoundationRegressionTests.Run();

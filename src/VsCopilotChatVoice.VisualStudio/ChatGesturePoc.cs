@@ -27,6 +27,23 @@ internal sealed class ChatGesturePoc : IDisposable
     private long downCount, upCount, repeatCount, mouseCount, focusCount;
     private string? lastDiscovery;
     private bool disposed;
+    private InputGestureCoordinator? input;
+    private Func<bool>? inputAvailable;
+    private Action<InputGestureDecision>? inputDecision;
+
+    internal void ConnectInput(InputGestureCoordinator coordinator, Func<bool> available, Action<InputGestureDecision> decided)
+    {
+        timer.Dispatcher.VerifyAccess();
+        if (input != null) throw new InvalidOperationException("Input coordinator already connected.");
+        input = coordinator ?? throw new ArgumentNullException(nameof(coordinator));
+        inputAvailable = available ?? throw new ArgumentNullException(nameof(available));
+        inputDecision = decided ?? throw new ArgumentNullException(nameof(decided));
+    }
+
+    internal void InputMouseDown() => inputDecision!(input!.MouseDown(inputAvailable!(), true));
+    internal void InputMouseUp(bool overMic) => inputDecision!(input!.MouseUp(overMic));
+    internal void InputCaptureLost() => inputDecision!(input!.CaptureLost());
+    internal bool InputAttached => root != null && root.IsVisible && root.IsLoaded;
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null)
     {
@@ -81,7 +98,8 @@ internal sealed class ChatGesturePoc : IDisposable
         Window? owner = candidate == null ? null : Window.GetWindow(candidate);
         if (candidate == null || owner == null || !candidate.IsLoaded)
         {
-            Discovery("Gesture PoC waiting for a supported chat panel; no input observed.");
+            Discovery(input == null ? "Gesture PoC waiting for a supported chat panel; no input observed." :
+                "Offline input observer waiting for a supported chat panel; no input observed.");
             return;
         }
         root = candidate;
@@ -94,7 +112,8 @@ internal sealed class ChatGesturePoc : IDisposable
         root.Unloaded += Unloaded;
         root.DataContextChanged += ContextChanged;
         window.Deactivated += Deactivated;
-        Discovery("Gesture PoC attached to chat panel; fake capture only, input never handled.");
+        Discovery(input == null ? "Gesture PoC attached to chat panel; fake capture only, input never handled." :
+            "Offline input observer attached to chat panel; external status-only lifecycle, input never handled.");
     }
 
     private void Discovery(string message)
@@ -158,6 +177,12 @@ internal sealed class ChatGesturePoc : IDisposable
         downCount++;
         if (args.IsRepeat) repeatCount++;
         Key key = args.Key == Key.System ? args.SystemKey : args.Key;
+        if (input != null)
+        {
+            inputDecision!(input.KeyDown(Classify(key), inputAvailable!(), true, args.IsRepeat,
+                (key == Key.RightCtrl || key == Key.LeftCtrl) && OtherInputsHeld(key)));
+            return;
+        }
         Apply(detector.KeyDown(Classify(key), args.IsRepeat,
             (key == Key.RightCtrl || key == Key.LeftCtrl) && OtherInputsHeld(key)));
     }
@@ -167,6 +192,11 @@ internal sealed class ChatGesturePoc : IDisposable
         if (!AcceptInput) return;
         upCount++;
         Key key = args.Key == Key.System ? args.SystemKey : args.Key;
+        if (input != null)
+        {
+            inputDecision!(input.KeyUp(Classify(key), (key == Key.RightCtrl || key == Key.LeftCtrl) && OtherInputsHeld(key)));
+            return;
+        }
         Apply(detector.KeyUp(Classify(key),
             (key == Key.RightCtrl || key == Key.LeftCtrl) && OtherInputsHeld(key)));
     }
@@ -175,6 +205,11 @@ internal sealed class ChatGesturePoc : IDisposable
     {
         if (!AcceptInput) return;
         mouseCount++;
+        if (input != null)
+        {
+            inputDecision!(input.OtherMouseDown());
+            return;
+        }
         Apply(detector.MouseDown());
     }
 
@@ -194,6 +229,11 @@ internal sealed class ChatGesturePoc : IDisposable
     private void LoseFocus()
     {
         focusCount++;
+        if (input != null)
+        {
+            inputDecision!(input.FocusLost());
+            return;
+        }
         Apply(detector.FocusLost());
     }
 

@@ -5,11 +5,15 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using Expression = System.Linq.Expressions.Expression;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Threading;
 using VsCopilotChatVoice.Settings;
 
 internal static class SettingsRegressionTests
@@ -69,8 +73,9 @@ internal static class SettingsRegressionTests
             Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, bool? concise = null, string? voice = null, int? rate = null, int? volume = null,
-            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null) =>
-            Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency);
+            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null) =>
+            Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
+                holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -159,6 +164,155 @@ internal static class SettingsRegressionTests
         object cleared = c.Call(c.Patch(empty, "VoiceName"), "Apply", updated);
         Check(Property<string?>(cleared, "VoiceName") == null && Property<int?>(cleared, "Volume") == 30, "Use inherited value clears other fields.");
         c.Dependencies();
+    }
+
+    private static void VerifyHoldKey(Context c)
+    {
+        object empty = c.Values(), left = c.Values(holdKey: 0), right = c.Values(holdKey: 1);
+        object baseline = c.Effective(empty, empty, empty);
+        Check(Context.EffectiveValue<object>(baseline, "HoldKey").ToString() == "LeftCtrl" && Context.Origin(baseline, "HoldKey") == "BuiltIn", "Unconfigured hold key must default to Left Ctrl.");
+        object global = c.Effective(right, empty, empty), solution = c.Effective(right, left, empty), window = c.Effective(right, left, right);
+        Check(Context.EffectiveValue<object>(global, "HoldKey").ToString() == "RightCtrl" && Context.Origin(global, "HoldKey") == "Global", "Global hold key did not inherit.");
+        Check(Context.EffectiveValue<object>(solution, "HoldKey").ToString() == "LeftCtrl" && Context.Origin(solution, "HoldKey") == "Solution", "Explicit Left Ctrl was treated as inheritance.");
+        Check(Context.EffectiveValue<object>(window, "HoldKey").ToString() == "RightCtrl" && Context.Origin(window, "HoldKey") == "Window", "Window hold key did not override.");
+        foreach (string? value in new string?[] { null, "", "0", "true", " 1" })
+            Check(c.Call(global, "GetHoldKey", value).ToString() == "RightCtrl", "A non-opt-in environment value ignored the saved key.");
+        Check(c.Call(window, "GetHoldKey", "1").ToString() == "LeftCtrl", "Environment override did not force Left Ctrl.");
+        Check(Context.EffectiveValue<object>(window, "HoldKey").ToString() == "RightCtrl", "Environment override mutated saved settings.");
+        foreach (int invalid in new[] { -1, 2, int.MaxValue })
+            Refused<ArgumentException>(() => c.Values(holdKey: invalid), "Invalid hold key accepted.");
+        object patched = c.Call(c.Patch(right, "HoldKey"), "Apply", c.Values(rate: 5, pillColor: "#006064"));
+        Check(Property<object>(patched, "HoldKey").ToString() == "RightCtrl" && Property<int?>(patched, "Rate") == 5 && Property<string>(patched, "PillColor") == "#006064", "Hold key patch discarded unrelated settings.");
+        object preserved = c.Call(c.Patch(c.Values(volume: 40), "Volume"), "Apply", patched);
+        Check(Property<object>(preserved, "HoldKey").ToString() == "RightCtrl", "An unrelated patch discarded the hold key.");
+        Check(Property<object?>(c.Call(c.Patch(empty, "HoldKey"), "Apply", preserved), "HoldKey") == null, "Clearing hold key did not restore inheritance.");
+
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        c.Call(store, "ReadGlobal");
+        Check(!File.ReadAllText(f.Global).Contains("holdKey=") && c.Call(c.Call(store, "Load", null, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Existing schema-1 profiles without holdKey did not load with the new default.");
+        c.Call(store, "UpdateGlobal", c.Patch(right, "HoldKey"));
+        string solutionPath = @"C:\Examples\HoldKey\Workspace.slnx";
+        c.Call(store, "UpdateSolution", solutionPath, c.Patch(left, "HoldKey"));
+        object reopened = c.Store(f.Root, f.Legacy);
+        Check(c.Call(c.Call(reopened, "Load", null, empty), "GetHoldKey", (object?)null).ToString() == "RightCtrl", "Global hold key did not persist across reopening.");
+        Check(c.Call(c.Call(reopened, "Load", solutionPath, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Solution hold key did not persist across reopening.");
+        Check(c.Call(c.Call(reopened, "Load", solutionPath, right), "GetHoldKey", (object?)null).ToString() == "RightCtrl", "Temporary window override did not apply.");
+        Check(c.Call(c.Call(c.Store(f.Root, f.Legacy), "Load", solutionPath, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Temporary window hold key was persisted.");
+        string good = File.ReadAllText(f.Global);
+        Check(good.Contains("holdKey=\"RightCtrl\"") && File.ReadAllText(f.Legacy) == "Concise", "Saved hold key schema or isolated legacy preference changed.");
+        foreach (string invalid in new[] { "", "0", "1", "leftctrl", "Escape", "RightCtrl " })
+        {
+            string bad = good.Replace("holdKey=\"RightCtrl\"", "holdKey=\"" + invalid + "\"");
+            File.WriteAllText(f.Global, bad);
+            Refused<InvalidDataException>(() => c.Call(reopened, "ReadGlobal"), "Invalid stored hold key silently defaulted.");
+            Refused<InvalidDataException>(() => c.Call(reopened, "UpdateGlobal", c.Patch(empty, "HoldKey")), "Update overwrote an invalid stored hold key.");
+            Check(File.ReadAllText(f.Global) == bad, "Rejected hold-key profile was changed.");
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(reopened, "UpdateSolution", solutionPath, c.Patch(empty, "HoldKey"));
+        Check(c.Call(c.Call(reopened, "Load", solutionPath, empty), "GetHoldKey", (object?)null).ToString() == "RightCtrl", "Solution reset did not inherit the global hold key.");
+        c.Call(reopened, "UpdateGlobal", c.Patch(empty, "HoldKey"));
+        Check(!File.ReadAllText(f.Global).Contains("holdKey=") && c.Call(c.Call(reopened, "Load", null, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Global reset did not restore the Left Ctrl default.");
+    }
+
+    private static T EditorField<T>(object editor, string name) =>
+        (T)(editor.GetType().GetField(name, Members) ?? throw new MissingFieldException(name)).GetValue(editor)!;
+
+    private static void VerifyHoldKeyEditor(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        object? editor = null;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            object store = c.Store(f.Root, f.Legacy), window = c.Values();
+            string solution = @"C:\Examples\Editor\Workspace.slnx";
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false, concise: true, voice: "Voice-A", rate: 5,
+                volume: 70, audioPolicy: 1, duckPercent: 40, theme: 2, fontSize: 20, pillColor: "#006064",
+                pillTransparency: 50, holdKey: 1), Enum.GetNames(typeof(VoiceSetting))));
+            string globalBefore = File.ReadAllText(f.Global);
+            int notifications = 0, windowWrites = 0;
+            var errors = new List<Exception>();
+            Type valuesType = window.GetType();
+            Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType), Expression.Constant(window, valuesType)).Compile();
+            Action<object> setWindow = value => windowWrites++;
+            Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+            Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+            editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
+                store, solution, Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
+                new Action(() => notifications++), new Action<Exception>(errors.Add))!;
+            var scope = EditorField<ComboBox>(editor, "scope");
+            var key = EditorField<ComboBox>(editor, "holdKey");
+            var rate = EditorField<Slider>(editor, "rate");
+            var volume = EditorField<Slider>(editor, "volume");
+            var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+            Check(scope.SelectedIndex == 1 && key.SelectedIndex == 0 && key.IsEnabled && !timer.IsEnabled, "Editor initialization changed hold-key scope or queued a save.");
+            Check(notifications == 0 && errors.Count == 0, "Loading the editor saved settings or reported an error.");
+            key.SelectedIndex = 1;
+            object saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "HoldKey").ToString() == "LeftCtrl", "The actual selector did not save explicit Left Ctrl.");
+            foreach (string name in Enum.GetNames(typeof(VoiceSetting)).Where(name => name != "HoldKey"))
+                Check(Context.Value<object?>(saved, name) == null, "Hold-key selection wrote an unrelated inherited field: " + name);
+            object effective = c.Call(store, "Load", solution, c.Values());
+            Check(Context.EffectiveValue<int>(effective, "Rate") == 5 && Context.EffectiveValue<int>(effective, "Volume") == 70, "Hold-key selection changed inherited speech settings.");
+            Check(Context.EffectiveValue<int>(effective, "AudioPolicy") == 1 && Context.EffectiveValue<int>(effective, "DuckPercent") == 40 && Context.EffectiveValue<int>(effective, "Theme") == 2 && Context.EffectiveValue<int>(effective, "FontSize") == 20, "Hold-key selection changed inherited audio/appearance settings.");
+            Check(File.ReadAllText(f.Global) == globalBefore && notifications == 1 && errors.Count == 0, "Solution hold-key save changed global settings or did not notify once.");
+            Check(Property<object?>(EditorField<object>(editor, "loadedOverrides"), "Rate") == null && !timer.IsEnabled, "Hold-key save replaced loaded inheritance or queued an all-fields save.");
+
+            rate.Value = 7; volume.Value = 45;
+            Check(timer.IsEnabled, "Slider edits did not queue their existing delayed save.");
+            key.SelectedIndex = 2;
+            Check(timer.IsEnabled && rate.Value == 7 && volume.Value == 45, "Hold-key save flushed, cancelled or reloaded pending slider edits.");
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<int?>(saved, "Rate") == null && Context.Value<int?>(saved, "Volume") == null && Context.Value<object>(saved, "HoldKey").ToString() == "RightCtrl", "Hold-key save prematurely persisted pending sliders.");
+            Check(Property<object?>(EditorField<object>(editor, "loadedOverrides"), "Rate") == null, "Hold-key merge consumed a pending slider override.");
+            key.SelectedIndex = 0;
+            Check(Context.Value<object?>(c.Call(store, "ReadSolution", solution), "HoldKey") == null && timer.IsEnabled && rate.Value == 7 && volume.Value == 45, "Use inherited value lost pending edits or failed to clear HoldKey.");
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(!timer.IsEnabled && Context.Value<int?>(saved, "Rate") == 7 && Context.Value<int?>(saved, "Volume") == 45, "Pending sliders did not save through their original flush path.");
+            Check(Context.Value<object?>(saved, "HoldKey") == null && File.ReadAllText(f.Global) == globalBefore, "Delayed slider save restored a cleared key or changed global values.");
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<int?>(saved, "Rate") == null && Context.Value<object?>(saved, "HoldKey") == null && key.SelectedIndex == 0, "Solution Reset did not preserve its all-fields inheritance behavior.");
+
+            scope.SelectedIndex = 2;
+            Check(!key.IsEnabled, "Window-scope selector is not read-only.");
+            long revision = Property<long>(c.Call(store, "ReadSolution", solution), "Revision");
+            int before = notifications;
+            key.SelectedIndex = 1;
+            Check(windowWrites == 0 && notifications == before && Property<long>(c.Call(store, "ReadSolution", solution), "Revision") == revision, "A synthetic Window-scope selection bypassed the save guard.");
+            scope.SelectedIndex = 0;
+            Check(key.IsEnabled && key.SelectedIndex == 2 && File.ReadAllText(f.Global) == globalBefore, "Loading Global scope caused a hold-key write.");
+            key.SelectedIndex = 1;
+            Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "LeftCtrl" && Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 5, "Global selector changed unrelated saved values.");
+            key.SelectedIndex = 0;
+            Check(Context.Value<object?>(c.Call(store, "ReadGlobal"), "HoldKey") == null && Context.Value<string>(c.Call(store, "ReadGlobal"), "VoiceName") == "Voice-A", "Global inheritance reset discarded another saved field.");
+            string beforeFailure = File.ReadAllText(f.Global);
+            before = notifications;
+            using (var held = new FileStream(f.Global + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                key.SelectedIndex = 2;
+            Check(errors.Count == 1 && errors[0] is TimeoutException && notifications == before && File.ReadAllText(f.Global) == beforeFailure, "Failed selector save was not reported or modified settings.");
+            Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Hold key was not saved:", StringComparison.Ordinal) && Property<object?>(EditorField<object>(editor, "loadedOverrides"), "HoldKey") == null, "Failed selector save changed the loaded snapshot or hid the error.");
+            key.SelectedIndex = 1;
+            Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "LeftCtrl" && notifications == before + 1, "Explicit selection did not recover after the settings lock was released.");
+            Check(File.ReadAllText(f.Legacy) == "Concise" && windowWrites == 0 && !timer.IsEnabled, "Editor changed the isolated legacy preference, Window scope or pending-save state.");
+        }
+        finally
+        {
+            try { if (editor is IDisposable disposable) disposable.Dispose(); }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                SynchronizationContext.SetSynchronizationContext(originalContext);
+            }
+        }
     }
 
     private static void VerifyStore(Context c)
@@ -386,7 +540,7 @@ internal static class SettingsRegressionTests
             foreach (string? dll in args.Length == 2 ? new string?[] { null, args[1] } : new string?[] { null })
             {
                 var c = new Context(dll);
-                VerifyIdentity(c); VerifyValues(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
+                VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyHoldKeyEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
             }
             Console.WriteLine("PASS: " + assertions + " scoped-settings assertions; isolated files/processes, no VS/audio or production preferences.");
             return 0;

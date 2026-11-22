@@ -10,8 +10,23 @@ namespace VsCopilotChatVoice.InputController;
 
 internal static class Program
 {
+    [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--clipboard-recovery-smoke")
+        {
+            if (Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_CLIPBOARD_SMOKE") != "1")
+            { Console.Error.WriteLine("Clipboard smoke refused: SmokeGateRequired."); return 2; }
+            try
+            {
+                using var backend = new RecoveryClipboardBackend(new NativeRecoveryClipboard());
+                bool passed = backend.Smoke("1");
+                Console.WriteLine(passed ? "PASS: real clipboard smoke; original supported formats restored." :
+                    "FAIL: clipboard smoke refused: " + backend.LastReason + ".");
+                return passed ? 0 : 3;
+            }
+            catch (ClipboardRefusalException ex) { Console.Error.WriteLine("Clipboard smoke refused: " + ex.Reason + "."); return 3; }
+        }
         if (!InputControllerOptions.TryParse(args, out InputControllerOptions? options) || options == null ||
             !options.HardwareAllowed(Environment.GetEnvironmentVariable(InputControllerOptions.HardwareGate)))
         {

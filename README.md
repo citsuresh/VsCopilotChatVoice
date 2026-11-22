@@ -839,6 +839,79 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
+### Phase 5 slice 8 (external recovery clipboard adapter; live acceptance pending)
+
+The external InputController now compiles the existing pure clipboard/recovery/presentation
+contracts unchanged and supplies `RecoveryClipboardBackend` plus a Win32 `NativeRecoveryClipboard`
+port. No recovery/Capture/NAudio/controller/pill/runner/model code is added to the VSIX or Reader;
+VSIX0.5.16 and default capture/offline behavior remain unchanged.
+
+**User-confirmed semantics:** recovery Copy is persistent. Original-content restoration is for
+smoke tests and failed writes, not a timed recovery lease. Successful Copy deliberately replaces
+the previous text, allowing the unchanged policy to release retained recovery text. Its10-second
+notice is not a clipboard expiry. This supersedes the initial slice8 request's restoration/lifetime
+ambiguity; the user selected "Persistent Copy; restore only smoke tests" before implementation.
+
+The native transaction opens the clipboard on its owning STA/message-only window; compares the
+inspected sequence and owner before opening, after opening and after snapshot; copies supported
+format bytes in private memory; allocates publication handles before clearing; publishes the new
+Unicode text with the old non-text formats; then verifies full supported-format read-back. Lock
+contention retries at most20 attempts/19 ten-ms waits, with a200-ms elapsed retry budget. No retry
+of an uncertain mutation. Failed write/read-back restores the old snapshot only while the same
+native owner/sequence still belongs to this transaction; a competitor's clipboard is never rolled
+back. Refusals expose content-free Busy/SequenceChanged/OwnerChanged/UnsupportedFormat/read/write/
+restore/close/uncertain reasons. Unsupported snapshots refuse before mutation, retaining recovery.
+
+Limits:64 formats/16MiB total, supported movable global-memory formats only. Bitmap/palette/metafile/
+owner-display/private-handle formats and HTML/RTF are refused rather than destroyed or left as stale
+formatted text. File-list/DIB/custom byte formats can be preserved only when the entire enumerated
+snapshot is supported. Unicode read-back excludes allocator padding; Windows-generated ANSI/OEM/
+locale representations are ignored only when both snapshots contain Unicode. This is not universal
+clipboard-format support. Native delayed rendering and OS calls are not hard-preemptible by the
+retry deadline; rollback/close/process-crash failure can still leave changed data and is explicitly
+uncertain. Clipboard history/sync and other applications consuming data are not controlled here.
+
+`RecoveryActionController` composes the unchanged per-origin session and presenter with the new
+adapter and a supplied reachable `IOriginRecoverySurface`. Debug + exact capture/input opt-ins +
+an externally verified experimental-owner flag are required; default-off composition has no effects.
+Immutable registered origin/request/window identity is rechecked before Copy callbacks; it must not
+be rebound to the currently active chat. The external registry must retain that original binding
+while its instance recovery surface lives, even if the conversation is unavailable. Fake tests
+exercise reachable Copy/dismiss, refused stale prompt/window identity, visible backend reasons and
+retention after failed Copy/detach. This is an external composition seam, not a newly installed
+native VS action or an already-visible recovery window. Actual originating-instance UI, authoritative
+origin registration and completed-transcript callback integration remain unconnected: existing
+status IPC carries neither transcript nor full chat identity, and this task leaves the shared
+CaptureControllerServer/CapturePill/PillHost files untouched. No production-ready live UI claim.
+
+Offline route: `VsCopilotChatVoice.Reader.Tests.exe --recovery-clipboard-probe` passes53 assertions
+(fake clipboard/surface only; no preferences or real UI). The unchanged pure routes remain recovery324,
+clipboard43 and surface33; all four pass453 assertions. Independent audit found lossy conversion of
+unpaired UTF16 surrogates could falsely acknowledge Copy. Strict encoding now refuses InvalidText
+before clipboard Open; malformed high/low and valid-pair fakes pass. Source-inspected audit closure
+confirmed the fix. Final fresh isolated no-deploy Rebuild has zero new warnings; only existing toolbar
+VSTHRD010:55 remains. Ungated smoke returns2/SmokeGateRequired before native access. The final full
+serial sweep passes41 routes/10,263 assertions from the fresh isolated no-deploy OutDir via
+`scripts\agent\Invoke-OfflineRegressionSweep.ps1`; the new route is included, real smoke is not.
+VSIX0.5.16 payload/reference exclusions pass; protected audio/capture/pill sources and pure contracts
+remain unchanged. Real clipboard and originating-instance UI validation remain pending.
+
+**Opt-in real smoke, for supervisor-approved Exp-machine-session validation only:**
+
+```powershell
+$env:VSCOPILOTCHATVOICE_CLIPBOARD_SMOKE = '1'
+try { & '<isolated OutDir>\VsCopilotChatVoice.InputController.exe' --clipboard-recovery-smoke }
+finally { Remove-Item Env:VSCOPILOTCHATVOICE_CLIPBOARD_SMOKE -ErrorAction SilentlyContinue }
+```
+
+The gate is checked before any native object/access. Smoke uses a fixed synthetic marker, no chat,
+draft, microphone or engine; verifies the marker and restores the original supported formats before
+releasing the same clipboard lock. It refuses unsupported snapshots instead of clearing them.
+Clipboard is global to the interactive session, not isolated to Exp; this does not interact with
+main VS or establish live Copy UI acceptance. Smoke has not been run by this task. The checklist
+item stays not-done until the supervisor verifies both clipboard behavior and reachable origin UI.
+No install, send, DPI, live microphone, stage/commit/push. Pending Phase6 work is preserved unchanged.
+
 ### Phase 6 slice A (pure policy models implemented offline; production unwired)
 
 `src\Shared\ReplyPlaybackPolicy.cs` owns an existing bounded captured-reply catalog and returns
@@ -973,6 +1046,7 @@ model counts; the original slice5 closure above remains37 routes/9,411 assertion
 
 | Route | Assertions |
 | --- | ---: |
+| `--recovery-clipboard-probe` | 53 |
 | `--reply-queue-probe` | 533 |
 | `--automatic-playback-probe` | 177 |
 | `--speaker-state-probe` | 89 |

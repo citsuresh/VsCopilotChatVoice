@@ -1706,3 +1706,54 @@ Checklist116 is design-drafted/in-progress, not implemented; production/live acc
 ## 2026-11-22 - Supervisor verification: Phase 6 slice A (offline queue, playback and Speaker models)
 
 Independent fresh isolated rebuild of VisualStudio, InputController, VoiceRunner, PillHost and Reader.Tests (no new warnings) plus the saved offline sweep runner: 40 serial routes, 10,210 assertions, matching the agent's report. The VSIX project does not compile the new Shared files and the VSIX binaries are unchanged (0.5.16). Models are test-only; production wiring stays pending. Per the user's priority direction, Phase 4/5 blockers now come before further Phase 6 work; this slice was chosen only because no unblocked Phase 5 work existed at the time.
+
+## 2026-11-22 - Phase 5 slice 8 external guarded clipboard recovery
+
+- **Decision clarified before coding:** the unchanged Copy contract acknowledges text present and then
+  clears retention. It has no clipboard lease/paste-consumption receipt. Automatic restoration could
+  delete the only copy;10seconds describes notice duration, not expiry. User selected **Persistent Copy;
+  restore only smoke tests**. Production successful recovery Copy therefore remains persistent; failed
+  writes also attempt conditional rollback, never restoring another app's changed clipboard.
+- **Implementation:** existing pure contracts unchanged, source-linked only into external controller and
+  Tests. New guarded backend/native port uses owning STA/message-only window, bounded20-attempt/200-ms
+  retry budget before effects, original owner/sequence comparison, copied supported-format bytes, all
+  publication memory allocated before clearing, exact post-write receipt and close/refusal reporting.
+  Persistent text replacement carries forward non-text formats. Smoke writes/verifies/restores a fixed
+  synthetic marker under the same open lock. No real clipboard work outside the explicit smoke gate or
+  a future gated, authorized origin-action composition.
+- **Fail closed:**64formats/16MiB; refuse bitmap/palette/metafile/owner-display/private handles, unreadable
+  or oversized snapshots and HTML/RTF, avoiding stale alternate text or silent non-text loss. Unicode
+  comparison ignores allocator padding and auto-generated ANSI/OEM/locale only when Unicode exists on
+  both sides; non-text bytes remain exact. Failed/uncertain publication is never automatically recopied.
+  Snapshot/read/write/restore/close/owner/sequence reasons contain no text or paths. Native OS/delayed
+  rendering calls remain non-preemptible, and failed rollback/process exit cannot promise restoration.
+  Global clipboard history/cloud retention are not controlled or represented as excluded here.
+- **Action scope:** gated external RecoveryActionController requires a supplied verified Exp owner,
+  immutable origin registry and accessible IOriginRecoverySurface. Reuse same request/chat policy and
+  displayed-request fences; report concrete backend refusal alongside the existing notice. No send.
+  Registry must retain original binding for recovery, not treat active-chat identity as the Copy target.
+  Fake callbacks test reachability/stale-origin refusal; no actual instance UI or authoritative completed
+  transcript feed is registered. Existing status-only pipe cannot carry that data, and protected shared
+  capture/pill server files are intentionally untouched. This is not live reachable-UI acceptance.
+- **Validation plan:** fake-only new recovery-clipboard route plus unchanged recovery324/clipboard43/
+  surface33; fresh isolated no-deploy build/full serial sweep, existing Phase6 routes preserved without
+  new Phase6 work. Real smoke not run here; supervisor live Exp-machine-session clipboard/UI acceptance
+  remains pending. No installs/main VS/send/DPI/microphone/stage/commit/push or manifest bump.
+- **Targeted verification:** new route53 plus unchanged324/43/33 pass453 fake assertions. Independent
+  audit found unpaired surrogate replacement could return false exact success; strict UTF16 validation
+  now refuses InvalidText before opening, and strict publication encoding plus malformed/valid-pair
+  tests are source-verified closed. Final fresh isolated Rebuild has zero new warnings, known toolbar
+  VSTHRD010:55 only. Actual controller ungated smoke exits2 before native access. Real smoke unrun.
+- **Final verification:** all41 serial offline routes pass10,263 assertions after the last code edit.
+  VSIX0.5.16 payload/reference exclusions pass; protected sources and pure contracts are unchanged.
+  Live clipboard and registered originating-instance Copy UI remain pending, not accepted as done.
+- **Alternatives rejected:** timed restoration after successful Copy without retaining a second copy;
+  copying text into logs/status IPC; text-only snapshot that destroys other formats; blind rollback on
+  competitor sequence change; trying uncertain mutation again; claiming the supplied fake surface is a
+  live registered VS action; editing other workers' CapturePill/CaptureControllerServer/PillHost files.
+
+## 2026-11-23 Supervisor verification: slice 8 clipboard recovery adapter
+
+- Independently verified from a synced isolated copy: five projects build with only the known VSTHRD010 warning, the full serial sweep passes (41 routes, 10,263 assertions), and the VSIX 0.5.16 payload has no Capture/NAudio/runner/pill/model files and a BOM-free manifest.
+- Persistent Copy is a supervisor assumption chosen while the user was away (Copy keeps the dictated text on the clipboard so recovered text is not lost; only smoke tests and failed-write rollback restore the previous clipboard). To be confirmed by the user.
+- Item 121 stays partial: no live clipboard run and no registered originating-instance Copy UI yet.

@@ -1,9 +1,27 @@
 # Project state
 
-Updated: 2026-11-22; HEAD86c6ab3 includes committed slice6 design. Phase6 slice A models/tests/docs are uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
+Updated: 2026-11-22; HEAD875607b includes supervisor-committed Phase6 slice A. Phase5 slice8 external recovery adapter/tests/docs are uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and other worker changes are preserved.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Phase5 slice8 external recovery clipboard backend/native Win32 port and gated action composition
+  implemented offline; pure contracts reused unchanged. User chose persistent Copy, restoration only
+  smoke tests (failed writes rollback while still owned). Supported non-text bytes retained,20attempt/
+  200-ms pre-write retry budget, owner/sequence/read-back fences and explicit refusal/uncertainty. Native
+  unsupported handles/HTML/RTF/oversize refuse; no universal snapshot claim or hard OS-call deadline.
+	New route53 plus unchanged recovery324/clipboard43/surface33 pass453. Independent lossy-surrogate
+  audit finding fixed by strict pre-open UTF16 refusal; actual-source closure verified. Final fresh
+  isolated build has zero new warnings (known toolbar only); ungated smoke exit2 verified, no clipboard.
+  Composition needs supplied original-instance registry/surface; fake Copy/dismiss tested, actual UI/
+  transcript callback not registered because status IPC lacks content/identity and shared capture/pill
+  server files are protected. Real gated smoke exists but not run; supervisor Exp-only live acceptance
+	pending, recovery checklist remains not-done. Final full serial sweep passes41 routes/10,263 assertions;
+  VSIX0.5.16 payload/reference exclusions pass, protected sources and pure contracts remain unchanged.
+  Changes: controller RecoveryClipboard/NativeRecoveryClipboard/RecoveryActionController, Program smoke
+  entrypoint/source links, new RecoveryClipboardRegressionTests, Main/test links, sweep route and docs.
+  No real clipboard/mic/chat/UI actions, installs, send, DPI, stage/commit/push or VSIX0.5.16 bump.
+  Phase6 work preserved without changes; graph lookup returned symbol-not-found and source fallback used.
 
 - Phase6 slice A pure queue/playback/Speaker models implemented in Tests only; no VSIX/Reader behavior
   or manifest change (0.5.16). Existing catalog/history bounds and identity/dedup reused; latest selection

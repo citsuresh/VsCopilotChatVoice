@@ -7,6 +7,11 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
+    <Compile Include="..\Shared\ChatCommitSession.cs" Link="Shared\ChatCommitSession.cs" />
+    <Compile Include="..\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />
+    <Compile Include="..\Shared\GuardedClipboardAdapter.cs" Link="Shared\GuardedClipboardAdapter.cs" />
+    <Compile Include="..\Shared\OriginRecoveryPresenter.cs" Link="Shared\OriginRecoveryPresenter.cs" />
     <ProjectReference Include="..\VsCopilotChatVoice.Capture\VsCopilotChatVoice.Capture.csproj" />
     <Compile Include="..\VsCopilotChatVoice.VoiceRunner\RunnerOptions.cs" Link="Configuration\RunnerOptions.cs" />
     <Compile Include="..\VsCopilotChatVoice.VoiceRunner\PillRunnerBridge.cs" Link="Shared\PillRunnerBridge.cs" />

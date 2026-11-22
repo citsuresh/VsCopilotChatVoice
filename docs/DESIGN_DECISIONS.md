@@ -1319,3 +1319,9 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   delete another controller's live recording); catching all exceptions in Record (hides programming errors).
 - **Verification:** voice-runner probe 193 and wiring probe 215 assertions; other input probes unchanged; VSIX payload
   unchanged apart from the version (0.5.9, Exp only).
+
+## 2026-11-22 - AudioPolicy reports a failed restore instead of swallowing it
+
+- **Decision:** when applying a duck/mute fails part-way, the already-captured session is restored and untracked only if the restore succeeds. If the restore itself fails (COM, invalid cast or Win32 error) the session stays tracked so `Dispose` retries it, and an `IOException` carrying both errors (`AggregateException`) is thrown. Any other restore error rethrows the original apply error.
+- **Why:** the old `catch { }` removed the session from tracking first and ignored the restore failure, so other applications could stay ducked or muted with no report and no retry. `IOException` is used because the callers already map COM, invalid cast and Win32 errors to it; an `AggregateException` would have escaped them.
+- **Verification:** extension project builds with no errors in the isolated copy; there is no offline test for `AudioPolicy` (needs real audio sessions), so manual duck/suppress acceptance (checklist, Phase 3) stays open. Ships with the next VSIX version (0.5.10, Exp only).

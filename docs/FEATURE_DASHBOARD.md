@@ -1,13 +1,15 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-22 20:23 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-22 20:51 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 70% (78 of 110 complete, 3 in progress (Phase 4b, Phase 5, Phase 7), 4 blocked (Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟦🟥⬜
+**Overall: 71% (79 of 110 complete, 3 in progress (Phase 3, Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟦🟥⬜
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
 ## 🔴 Blocked - needs attention
 
+- 🟥 **Phase 4b**: Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. Pill side done (level, poller, controller `Controller.Level`, host waveform); the mic-button side is blocked on the Phase 5 capture lifecycle (see the mic button fill item below).
+- 🟥 **Phase 4b**: Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording). Blocked on Phase 5; parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.
 - 🟥 **Phase 5**: Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.
 - 🟥 **Phase 5**: Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.
 - 🟥 **Phase 5**: Production unreachable-chat recovery: guarded clipboard adapter and reachable Copy action on the originating instance UI. Blocked: offline Parts 4-5 are authorized, but production wiring and real clipboard/UI validation require separate approval.
@@ -15,7 +17,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 
 ## 🔵 In progress
 
-- 🟦 **Phase 4b**: Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. In progress: level, poller and controller (`Controller.Level`) done and probed; host process and mic-button wiring pending.
+- 🟦 **Phase 3**: Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
 - 🟦 **Phase 5**: Live Left-Ctrl observer-only check in Exp 0.5.7 (fake capture, no microphone or delivery): gated relaunch verified with zero package errors; chat attachment, fake readiness, hold/release finalization, repeated key-down suppression, focus-loss cancellation and no late finalization verified (2026-11-22, user-run, zero package errors); the user confirmed the chat draft stayed empty and unchanged. Direct Esc cancellation is unverified: Ctrl+Esc opens the Windows Start menu, so the gesture reached focus-loss cancellation instead (Esc handling stays covered by offline tests only).
 - 🟦 **Phase 7**: Failure and cleanup review: killed worker, killed pill, engine crash, microphone unplugged and Visual Studio exit leave no stray process, recording or temp file. Code review plus a live no-microphone check (fake engine, real runner and pill host on Exp) PASSED for: runner killed with and without the pill (engine and host both exit), pill host killed mid-request (runner finishes, no engine left), engine killed externally, engine failure; no stray runner, host, engine or temp file afterwards. Open: microphone unplug needs hardware (code path deletes the partial WAV); Visual Studio exit is covered by the host exiting when the chat window is gone, not yet tested live. Fixed offline (voice-runner probe 193 assertions): F1, each record run sweeps `vcv-record-<32 hex>.wav` temp files older than one hour (younger or differently named files are never touched), and F2, a `TimeoutException` from capture cleanup or the stop acknowledgement is now a failed recording with the wave deleted.
 
@@ -23,9 +25,9 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | --- | --- | --- | --- |
 | ✅ | Phase 1 - Metadata foundation | 4/4 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔵 | Phase 2 - Native reader and external speech | 6/7 | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ 85% |
-| 🔵 | Phase 3 - Settings | 16/21 | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ 76% |
+| 🔵 | Phase 3 - Settings | 17/21 (+1 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬜ 80% |
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
-| 🔵 | Phase 4b - Transcription, pill and model discovery (in progress) | 28/31 (+1 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦 90% |
+| 🔴 | Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items) | 28/31 (2 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥 90% |
 | 🔴 | Phase 5 - Input gestures and safe insertion | 14/21 (+1 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟦🟥🟥 66% |
 | 🔵 | Phase 6 - Reply delivery and playback policy | 1/9 | 🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜ 11% |
 | 🔵 | Phase 7 - Hardening and release acceptance | 0/8 (+1 in progress) | 🟦🟦⬜⬜⬜⬜⬜⬜⬜⬜ 0% |
@@ -47,11 +49,10 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.
 - ✅ Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.
 
-## 🔵 Phase 3 - Settings - 16/21
+## 🔵 Phase 3 - Settings - 17/21
 
-- ⬜ Official isolated Exp installation and package-load verification for 0.5.7.
+- 🟦 Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
 - ⬜ Manual audible Preview and selected voice/rate/volume acceptance.
-- ⬜ Manual duck/suppress and prior-volume restoration acceptance.
 - ⬜ Manual theme, DPI, High Contrast, focus and accessibility acceptance.
 - ⬜ Final local commit review and Phase 3 commit.
 - ✅ Scoped storage model: global, solution and temporary VS-window scopes.
@@ -70,6 +71,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Theme-aware reader presentation, theme/font overrides and High Contrast precedence.
 - ✅ Settings button wiring; Mic and Speaker remain disabled.
 - ✅ Actual-DLL regression routes and no-deploy MSBuild verification.
+- ✅ Official isolated Exp installation and package-load verification for 0.5.7. Evidence: installed in Exp 063a2394 with the installed DLL hash matching the build (2026-11-22); the gated Exp relaunch and the later 0.5.8/0.5.9 relaunches logged zero package errors, and the user confirmed Settings persistence (Hold key) in the installed 0.5.7.
 
 ## ✅ Phase 4a - External capture probe - 9/9
 
@@ -83,11 +85,11 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Defer transcription until a user-provided engine and model path are explicitly available.
 - ✅ Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
 
-## 🔵 Phase 4b - Transcription, pill and model discovery (in progress) - 28/31
+## 🔴 Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items) - 28/31
 
-- 🟦 Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. In progress: level, poller and controller (`Controller.Level`) done and probed; host process and mic-button wiring pending.
+- 🟥 Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. Pill side done (level, poller, controller `Controller.Level`, host waveform); the mic-button side is blocked on the Phase 5 capture lifecycle (see the mic button fill item below).
+- 🟥 Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording). Blocked on Phase 5; parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.
 - ⬜ Automatic launch: one host per open Visual Studio window, started and stopped without running the script by hand (watcher form deferred by the user; the VSIX still must not reference the host).
-- ⬜ Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording). Parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.
 - ✅ Source permission and required notices recorded for VoiceType code copied (`NOTICE.md`; owner confirmed VoiceType is their own repo, 2026-11-22).
 - ✅ External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback (synthetic `--transcription-probe` 96; audited; unwired).
 - ✅ Engine and model validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads (no discovery/search by design).

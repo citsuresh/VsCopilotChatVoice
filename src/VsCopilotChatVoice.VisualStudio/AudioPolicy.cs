@@ -86,10 +86,18 @@ internal sealed class AudioPolicyScope : IDisposable
                     Check(volume.SetMasterVolume(applied, ref context), "SetMasterVolume");
                     if (settings.Policy == OtherAudioPolicy.Suppress) Check(volume.SetMute(true, ref context), "SetMute");
                 }
-                catch
+                catch (Exception applyError)
                 {
-                    sessions.Remove(captured);
-                    try { Restore(captured); } catch { }
+                    try
+                    {
+                        Restore(captured);
+                        sessions.Remove(captured);
+                    }
+                    catch (Exception restoreError) when (restoreError is COMException || restoreError is InvalidCastException || restoreError is Win32Exception)
+                    {
+                        // The session stays tracked so Dispose retries it, and the failed restore is reported with the original error.
+                        throw new IOException("Other-application audio could not be restored after a failed volume change.", new AggregateException(applyError, restoreError));
+                    }
                     throw;
                 }
             }

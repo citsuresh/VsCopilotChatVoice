@@ -171,7 +171,7 @@ This file is overwritten at the end of each working session.
 
 ## Remaining blockers (for the user)
 
-1. Phase 3 manual gates: package-load verification for the isolated 0.5.7 Exp installation, audible Preview,
+1. Phase 3 manual gates (0.5.7 Exp installation and package load now verified): audible Preview,
    live duck/suppress restoration and theme/DPI/High Contrast/accessibility checks. Automated Settings/runtime work is committed as 8915abb; remaining manual acceptance is unconfirmed.
 2. Real-chat integration: automatic reader reopen for a new live reply and live Concise/Detailed acceptance;
    these are deferred to Phase 6 and do not block Phase 3.

@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[##############------] 70%` — 78 of 110 checklist items complete.
+**Progress:** `[##############------] 71%` — 79 of 110 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Mark an item `[~]` while work on it has started but is not complete (shown in blue on the dashboard;
@@ -43,9 +43,9 @@ bar and fraction whenever an item changes state.
 - [x] Theme-aware reader presentation, theme/font overrides and High Contrast precedence.
 - [x] Settings button wiring; Mic and Speaker remain disabled.
 - [x] Actual-DLL regression routes and no-deploy MSBuild verification.
-- [ ] Official isolated Exp installation and package-load verification for 0.5.7.
+- [x] Official isolated Exp installation and package-load verification for 0.5.7. Evidence: installed in Exp 063a2394 with the installed DLL hash matching the build (2026-11-22); the gated Exp relaunch and the later 0.5.8/0.5.9 relaunches logged zero package errors, and the user confirmed Settings persistence (Hold key) in the installed 0.5.7.
 - [ ] Manual audible Preview and selected voice/rate/volume acceptance.
-- [ ] Manual duck/suppress and prior-volume restoration acceptance.
+- [~] Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
 - [ ] Manual theme, DPI, High Contrast, focus and accessibility acceptance.
 - [ ] Final local commit review and Phase 3 commit.
 
@@ -61,14 +61,14 @@ bar and fraction whenever an item changes state.
 - [x] Defer transcription until a user-provided engine and model path are explicitly available.
 - [x] Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
 
-## Phase 4b - Transcription, pill and model discovery (in progress)
+## Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items)
 
 - [x] Source permission and required notices recorded for VoiceType code copied (`NOTICE.md`; owner confirmed VoiceType is their own repo, 2026-11-22).
 - [x] External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback (synthetic `--transcription-probe` 96; audited; unwired).
 - [x] Engine and model validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads (no discovery/search by design).
 - [x] Capture exposes a smoothed live microphone level (`CaptureSession.Level`, `LevelMeter`; `--capture-probe` 250; no UI consumer yet).
 - [x] Pure `PillLevelPoller`: samples a level source every 50 ms only while the request is Listening, reports sampled vs changed so a steady level still advances the waveform, ends on state change or source fault (`--pill-probe` 151; unwired).
-- [~] Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. In progress: level, poller and controller (`Controller.Level`) done and probed; host process and mic-button wiring pending.
+- [!] Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. Pill side done (level, poller, controller `Controller.Level`, host waveform); the mic-button side is blocked on the Phase 5 capture lifecycle (see the mic button fill item below).
 - [x] Pure pill model: state machine, 10 s error/clipboard and 3 s cancel notice timing, anchored placement that hides when misplaced, explicit invalid-colour/opacity reporting, High Contrast flag (`--pill-probe` 132; audited; unwired, no UI).
 - [x] Pill window adapter (external WPF library `VsCopilotChatVoice.Pill`): click-through, no-activate, hides when there is nothing to show or no safe placement, waveform from the live level, High Contrast system colours (`--pill-window-probe` 108; window never shown; unwired).
 - [x] Pill window audit fixes: styles verified before the handle is cached, default/invalid placement hides, failures hide before rethrow, layout-only updates do not advance the waveform, text trimming bounded.
@@ -89,7 +89,7 @@ bar and fraction whenever an item changes state.
 - [x] Pill follows the chat in the real Exp VS (live, approved, 2026-11-22, host window rectangle compared with the read-only measurement after each step): the pill moved 200 px left with the window and narrowed with a 250 px resize, returned on restoring the geometry, hid while minimized and came back on restore, hid as Occluded under a borderless window of another process and returned when it was removed; the host exited 0 and the window was put back where it was. Not exercised: scroll (the bottom-pinned prompt box does not move with the chat list) and a DPI change (needs the Windows display scale changed). Multiple monitors: skipped by the user, who has a single monitor (covered by the offline probes only).
 - [x] Pill High Contrast confirmed on screen (2026-11-22, Windows High Contrast switched on temporarily and restored): the first run found a defect (the host kept the blue 70% look), fixed by polling the system state in the host (`--pill-host-probe` 78); then opaque system colours (fill 202020, white border) with High Contrast on and the saved look restored with it off. The pill is hidden for a few seconds while Windows repaints for the switch, then returns. An invalid colour/opacity setting never reaches the host (the protocol refuses it and the watcher keeps the current look); its reporting is covered by the pure `--pill-probe` check, so there is no live host check for it.
 - [x] Pill error and clipboard-fallback notices stay visible at least 10 seconds in the real UI; cancellation acknowledgement about 3 seconds; none dropped by a later request (live on the Exp chat, 2026-11-22, host window visibility sampled every 0.5 s: error from Listening 10 s, clipboard fallback from Transcribing 10 s, cancel 3 s; a user Start after an error replaced it, as designed, and the later request showed and expired normally).
-- [ ] Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording). Parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.
+- [!] Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording). Blocked on Phase 5; parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.
 - [x] Pill waveform bars driven from the same level in the host, advancing once per level sample (controller `--pill-host-probe` 66; host shell accepts `level <0..1>`; the real level feed from `CaptureSession.Level` is not wired).
 - [x] Transcription runner driven by the external voice controller (`VsCopilotChatVoice.VoiceRunner`, started by hand) with a user-provided engine and model path; missing/invalid path shows a pill failure notice, never a silent fallback. Offline `--voice-runner-probe` (181) plus approved painted Exp-chat runs (no microphone); the capture/gesture-driven path stays Phase 5.
 - [x] Manual live-microphone capture acceptance with an experimental VS instance open. Approved by the user 2026-11-22 and run once through the gated `VoiceRunner --record-seconds 8` (needs `VSCOPILOTCHATVOICE_CAPTURE_HW=1`): the default microphone recorded 6.80 s (217,600 bytes, RMS 0.053, peak 0.31, stopped by the duration limit), the user's real whisper engine and `ggml-base.en.bin` returned a 63-character result with exit 0, the temporary WAV was deleted and no host or engine process was left. The slow wait came from the older engine build used (about 28 s for a 4.8 s clip); the newer build took 1.3 s alone and 1.96 s through the controller. The transcript was never printed or kept. Not covered: the pill appearance during the recording was not sampled in that run (it was checked earlier with the fake engine), and the extension itself does not use the microphone, so the gesture-driven path stays Phase 5.

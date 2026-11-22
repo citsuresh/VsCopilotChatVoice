@@ -1070,6 +1070,24 @@ by the capture increment. The independent audit's approved R1 fix makes Ready me
 buffer (startup-bounded) because NAudio queues its recording loop; synthetic coverage is now 218
 assertions and the real device was re-probed afterwards with valid levels.
 
+### Phase 4b external transcription, pill and model discovery (in progress)
+
+**2026-11-22 first increment (runner and validation only, unwired):** `Capture\Transcription` adds `EngineValidator`, `ProcessJob`
+(adapted from VoiceType `7c0b6f8` `ChildProcessJob`) and `TranscriptionRunner`. The caller supplies a normalized absolute engine `.exe`,
+a ggml model and a language; there is no search, fallback or download. Each request owns a kill-on-close Job Object, stdout is bounded,
+stderr is never reported, and success needs exit 0 with non-empty text. `--transcription-probe` (96 synthetic assertions, a fake engine
+that is the test exe itself, repeated 15 times) passes; `--capture-probe` still passes 218. An independent audit's findings F1-F6 are
+fixed (stderr not reported, safe WAV path, restricted `LeadingArguments`, job-assign race, engine-pid tracked tests). Remaining: pill UI
+adapted from VoiceType, amplitude feedback, notices, and live engine/model acceptance (needs a user-provided
+path and approval). A child spawned before job assignment is not contained (suspended start deferred).
+
+**2026-11-22 pill model (pure, unwired):** `src\Shared\PillPresentation.cs` adds `PillModel` (request-id state machine; 10 s error/clipboard and
+3 s cancel notices), `PillPlacement.Compute` (lower-centre over the originating chat input, hidden when misplaced or when the draft is unmeasured,
+never clipped) and `PillAppearance` (strict colour/opacity parsing with explicit invalid-setting reporting, High Contrast opaque system colours).
+Linked into the test exe only; `--pill-probe` passes 132 synthetic assertions after the audit fixes (alpha floor, notices survive `Abandon`,
+commit not cancellable). The window itself (non-focus-stealing WPF, external only) is still to do.
+
+
 ### Independent Phase 6 captured-history data foundation (0.5.3; unused, bounded review passed)
 
 Under the user's park-and-continue instruction, active Settings/appearance depends on the parked

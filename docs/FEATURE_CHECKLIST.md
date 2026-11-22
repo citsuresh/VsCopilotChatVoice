@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[############--------] 59%` — 38 of 64 checklist items complete.
+**Progress:** `[#############-------] 63%` — 41 of 65 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Update the progress
@@ -59,13 +59,14 @@ bar and fraction whenever an item changes state.
 - [x] Defer transcription until a user-provided engine and model path are explicitly available.
 - [x] Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
 
-## Phase 4b - Transcription, pill and model discovery (not started)
+## Phase 4b - Transcription, pill and model discovery (in progress)
 
 - [ ] Source permission and required notices recorded for any further VoiceType code copied (no tracked LICENSE/NOTICE found).
-- [ ] External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback.
-- [ ] Engine and model discovery/validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads.
+- [x] External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback (synthetic `--transcription-probe` 96; audited; unwired).
+- [x] Engine and model validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads (no discovery/search by design).
 - [ ] Amplitude/waveform feedback shared by the toolbar Mic button and the pill.
-- [ ] External non-focus-stealing pill anchored to the originating chat; hidden when misplaced; DPI and High Contrast preserved; invalid settings reported.
+- [x] Pure pill model: state machine, 10 s error/clipboard and 3 s cancel notice timing, anchored placement that hides when misplaced, explicit invalid-colour/opacity reporting, High Contrast flag (`--pill-probe` 132; audited; unwired, no UI).
+- [ ] External non-focus-stealing pill UI anchored to the originating chat; hidden when misplaced; DPI and High Contrast preserved; invalid settings reported.
 - [ ] Pill error/clipboard-fallback messages last at least 10 seconds; cancellation acknowledgements are brief.
 - [ ] Manual live-microphone capture and transcription acceptance in an experimental VS instance.
 

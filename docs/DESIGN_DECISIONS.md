@@ -934,3 +934,26 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   Stop then only reaches a running loop. A synthetic NAudio-loop model covers early Stop/Cancel and a
   loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real device was re-probed afterwards (1.60 seconds/51,200 bytes, valid levels, WAV deleted). The earlier
   statement that Ready proves native start success only is superseded.
+## 2026-11-22 - Phase 4b transcription runner: explicit paths, no fallback, no stderr
+
+- **Decision:** The external runner takes only a user-provided engine `.exe` and ggml model path; it never searches, falls back or downloads.
+  Paths must be normalized absolute local paths (no quotes, NUL, UNC or `..`). Each request owns a kill-on-close Job Object. Success needs
+  exit 0 and non-empty trimmed stdout; stdout is bounded (64 KiB default) and stderr is drained but never reported.
+- **Rationale:** VoiceType's silent engine fallbacks could run an unintended binary or model. Engines can echo recognized text or paths on
+  stderr, so `Detail` is a fixed message. A Job Object ends the engine's children on timeout/cancel, which killing only the engine would not.
+- **Alternative/boundary:** Reusing VoiceType's runner wholesale was rejected; only the job wrapper and argument shape were adapted. A child
+  spawned before job assignment is not contained (a suspended-start fix is deferred). `LeadingArguments` is a restricted test/wrapper hook,
+  never a user setting. Pill, amplitude feedback, notices and live acceptance remain later 4b work.
+
+  ## 2026-11-22 - Phase 4b pill model: pure logic first, hide when misplaced, report invalid settings
+
+  - **Decision:** Pill state, placement and appearance live in `src\Shared\PillPresentation.cs` as pure, caller-clocked logic with no UI. Placement
+    anchors to the originating chat input and hides the pill when it cannot be placed correctly (invalid DPI/size/anchor, minimized or covered owner,
+    no room, off-screen, unmeasured or covered draft); it never clips or falls back to primary-screen bottom-centre. Invalid colour/opacity (including
+    an alpha that makes the pill nearly invisible) is reported with an explicit default; High Contrast returns an opaque pill using system colours.
+    Only a user-initiated start/rejection supersedes an unexpired error or clipboard notice; `Abandon` does not. A commit in flight is not cancellable.
+  - **Rationale:** The plan requires a misplaced pill to be hidden and recovery to be reachable through the originating instance, not a click-through
+    pill. Pure logic can be verified without a window, microphone or engine. VoiceType's `PillAppearance` silently falls back on invalid input,
+    which hides user mistakes, so only its default values were reused. The clipboard notice may be the only confirmation that a transcript was copied.
+  - **Alternative/boundary:** Copying VoiceType's overlay windows directly was rejected for now (primary-screen geometry, focus behaviour). The WPF
+    window will be a thin external adapter over this model.

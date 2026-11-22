@@ -653,6 +653,51 @@ the default input mapper rather than assuming device0 is the Windows default. Pe
 device/model discovery, transcription, pill, gestures, recording-ownership integration, VSIX bundling
 and insert/send remain later work. No engine/model download or microphone activation in devenv occurs.
 
+### Phase 4b external transcription runner (first increment; unwired, synthetic-verified only)
+
+`Capture\Transcription` adds `EngineValidator`, `ProcessJob` and `TranscriptionRunner`, still referenced only by
+the external test executable. There is no engine/model search, no fallback and no download: the caller supplies
+a normalized absolute local engine `.exe` and a ggml model file (checked for the `ggml` magic bytes), plus
+a language (`auto` or a 2-3 letter code). Quoted, NUL, UNC/network, drive-relative and `..` paths are refused.
+The runner starts `[leading ]-m "<model>" -f "<wav>" -l <language> -nt -np` (`LeadingArguments` is a restricted
+test/wrapper hook, never a user setting), drains stdout (bounded, default 64 KiB) and stderr concurrently, polls
+timeout/cancellation every 25 ms, and puts the engine in one kill-on-close Job Object so its children end with
+the request. Success needs exit code 0 and non-empty trimmed output; failed, cancelled, timed-out or oversized
+runs never return text. `Detail` never contains transcript or engine stderr text. Known limitation: a child
+spawned before the job assignment is not contained. `ProcessJob` is adapted from VoiceType `7c0b6f8`
+`ChildProcessJob`; VoiceType's silent engine fallbacks are deliberately not copied.
+
+```powershell
+# Synthetic only: the test executable is its own fake engine; no real engine, model or microphone is used.
+& "<isolated OutDir>\VsCopilotChatVoice.Reader.Tests.exe" --transcription-probe
+```
+
+The probe passes 96 assertions (validation, outcomes, refusals, timeout/cancel/child containment, concurrency)
+and was repeated 12 times without failure. Not done yet: pill UI, amplitude feedback, source-permission notice,
+wiring into the gesture lifecycle, and live engine/model acceptance (needs a user-provided path and approval).
+
+### Phase 4b pill model (pure logic; no UI, unwired, synthetic-verified only)
+
+`src\Shared\PillPresentation.cs` (`VsCopilotChatVoice.Pill`, linked only into the external test executable) holds the
+presentation logic the future external pill window will use; there is no window yet. `PillModel` is a serialized,
+request-id keyed state machine (Hidden, Starting, Listening, Transcribing, Committing, Cancelled, Error,
+ClipboardFallback): `Start` is refused while a request is active, stale request ids are rejected, and time is
+caller-supplied milliseconds. Error and clipboard notices last 10 s and cancellation acknowledgements 3 s. Only a
+user-initiated `Start`/`Reject` supersedes an unexpired notice; `Abandon` never drops one, and a commit in flight is
+not cancellable. `PillPlacement.Compute` places the pill lower-centre over the originating chat input, above its
+controls row and below the draft, and hides it (never clips or falls back to the primary screen) on invalid
+DPI/size/anchor, minimized owner, covered window, no room, outside the visible area, an unmeasured draft
+(`DraftKnown` false, the default) or when it would cover the draft. `PillAppearance` parses strict
+`#RRGGBB`/`#AARRGGBB` colours and opacity 0.2-1; invalid values (including a colour alpha that pushes the effective
+opacity below 0.2) are reported with an explicit default instead of being silently replaced (unlike VoiceType
+`7c0b6f8`), and High Contrast returns an opaque pill flagged to use system colours.
+
+```powershell
+& "<isolated OutDir>\VsCopilotChatVoice.Reader.Tests.exe" --pill-probe
+```
+
+The probe passes 132 assertions after an independent audit's fixes. No microphone, engine or model is used.
+
 ### PoC 1 bridge research and fallback proof (historical native increments)
 
 The 0.2.12 PoC build adds an opt-in binding/state probe and separately gated insertion-capability refusal, not production

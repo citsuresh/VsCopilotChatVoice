@@ -31,6 +31,9 @@
     <Compile Include="..\..\src\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
     <Compile Include="..\..\src\Shared\PillContent.cs" Link="Shared\PillContent.cs" />
     <Compile Include="..\..\src\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />
+    <Compile Include="..\..\src\Shared\PillHostController.cs" Link="Shared\PillHostController.cs" />
+    <Compile Include="..\..\src\Shared\PillHostProtocol.cs" Link="Shared\PillHostProtocol.cs" />
+    <Compile Include="..\..\src\Shared\PillAnchorMapper.cs" Link="Shared\PillAnchorMapper.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindowStyles.cs" Link="Pill\PillWindowStyles.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindow.cs" Link="Pill\PillWindow.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />

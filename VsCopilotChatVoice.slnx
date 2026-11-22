@@ -17,6 +17,7 @@
   <Folder Name="/src/">
     <Project Path="src/VsCopilotChatVoice.Capture/VsCopilotChatVoice.Capture.csproj" />
     <Project Path="src/VsCopilotChatVoice.Pill/VsCopilotChatVoice.Pill.csproj" />
+    <Project Path="src/VsCopilotChatVoice.PillHost/VsCopilotChatVoice.PillHost.csproj" />
     <Project Path="src/VsCopilotChatVoice.Reader/VsCopilotChatVoice.Reader.csproj" />
     <Project Path="src/VsCopilotChatVoice.VisualStudio/VsCopilotChatVoice.VisualStudio.csproj" />
   </Folder>

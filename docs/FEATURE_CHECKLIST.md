@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[###########---------] 55%` — 53 of 95 checklist items complete.
+**Progress:** `[############--------] 60%` — 59 of 98 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Mark an item `[~]` while work on it has started but is not complete (shown in blue on the dashboard;
@@ -68,22 +68,22 @@ bar and fraction whenever an item changes state.
 - [x] Engine and model validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads (no discovery/search by design).
 - [x] Capture exposes a smoothed live microphone level (`CaptureSession.Level`, `LevelMeter`; `--capture-probe` 250; no UI consumer yet).
 - [x] Pure `PillLevelPoller`: samples a level source every 50 ms only while the request is Listening, reports sampled vs changed so a steady level still advances the waveform, ends on state change or source fault (`--pill-probe` 151; unwired).
-- [ ] Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level.
+- [~] Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. In progress: level, poller and controller (`Controller.Level`) done and probed; host process and mic-button wiring pending.
 - [x] Pure pill model: state machine, 10 s error/clipboard and 3 s cancel notice timing, anchored placement that hides when misplaced, explicit invalid-colour/opacity reporting, High Contrast flag (`--pill-probe` 132; audited; unwired, no UI).
 - [x] Pill window adapter (external WPF library `VsCopilotChatVoice.Pill`): click-through, no-activate, hides when there is nothing to show or no safe placement, waveform from the live level, High Contrast system colours (`--pill-window-probe` 108; window never shown; unwired).
 - [x] Pill window audit fixes: styles verified before the handle is cached, default/invalid placement hides, failures hide before rethrow, layout-only updates do not advance the waveform, text trimming bounded.
 - [ ] Pill window known limitation resolved or accepted: it is a global topmost window, so the host must hide it when the owner is covered or minimized (owner-based z-order not done).
-- [ ] Pill host process (not built): STA dispatcher, per-monitor DPI aware, polls `CaptureSession.Level`, exits and hides the pill on any failure; never loaded into devenv.exe.
-- [ ] Pill placement input measured from the real originating chat: anchor rectangle = the chat prompt textbox bounds only (the pill is centred on the textbox, never on the whole chat panel; user request 2026-11-22), controls row, draft measurement, visible area and that monitor's DPI.
+- [x] Pill host process shell (`VsCopilotChatVoice.PillHost`, external WinExe, never in the VSIX): STA dispatcher, per-monitor-V2 DPI aware, 50 ms tick through `PillHostController`, strict stdin protocol (`PillHostProtocol`, `--pill-host-protocol-probe` 141), exit codes 0/2/3/4, hides on any failure or stdin EOF. Built and smoke-tested without painting (no anchor: quit/EOF exit 0, bad argument and ungated `--test-anchor` exit 4). Not wired to the chat.
+- [x] Pure `PillAnchorMapper`: textbox-only anchor, controls row, draft measurement, owner/work-area visible area and DPI to `PillPlacementInput`; a missing or clipped textbox hides the pill (`--pill-anchor-probe` 34). anchor rectangle = the chat prompt textbox bounds only (the pill is centred on the textbox, never on the whole chat panel; user request 2026-11-22), controls row, draft measurement, visible area and that monitor's DPI.
 - [x] Gated `--pill-window-visible-probe` run with user approval: `PASS: visible pill, 6 assertions; focus unchanged` (2026-11-22).
 - [ ] Show the pill in the centre of the chat prompt textbox, not the centre of the whole chat tool window (user request after seeing the visible probe, 2026-11-22; the probe uses a fixed test anchor, and the real textbox anchor is measured by the item above). Decide whether "centre" also means vertically centred when the draft is empty.
-- [ ] Pill follows the chat in a real Visual Studio: scroll, move, resize, minimize/restore, covered by another window, DPI change and multiple monitors; hidden whenever misplaced.
-- [ ] Pill High Contrast and invalid-setting behaviour confirmed on screen: opaque system colours; an invalid colour/opacity setting is reported and the default shown.
-- [ ] Pill error and clipboard-fallback notices stay visible at least 10 seconds in the real UI; cancellation acknowledgement about 3 seconds; none dropped by a later request.
+- [!] Pill follows the chat in a real Visual Studio (blocked: needs approval and a live chat): scroll, move, resize, minimize/restore, covered by another window, DPI change and multiple monitors; hidden whenever misplaced.
+- [!] Pill High Contrast and invalid-setting behaviour confirmed on screen (blocked: needs user approval to paint): opaque system colours; an invalid colour/opacity setting is reported and the default shown.
+- [!] Pill error and clipboard-fallback notices stay visible (blocked: real-UI check needs user approval) at least 10 seconds in the real UI; cancellation acknowledgement about 3 seconds; none dropped by a later request.
 - [ ] Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording).
-- [ ] Pill waveform bars driven from the same level in the host, advancing once per level sample.
+- [x] Pill waveform bars driven from the same level in the host, advancing once per level sample (controller `--pill-host-probe` 66; host shell accepts `level <0..1>`; the real level feed from `CaptureSession.Level` is not wired).
 - [ ] Transcription runner driven from the host with a user-provided engine and model path; missing/invalid path shows a pill failure notice, never a silent fallback.
-- [ ] Manual live-microphone capture acceptance in an experimental VS instance (explicit approval; level and WAV deleted).
+- [!] Manual live-microphone capture acceptance in an experimental VS instance (blocked: explicit user approval required; level and WAV deleted).
 - [x] Transcription acceptance with the user's engine and model (VoiceType `whisper-cli.exe` + `ggml-base.en.bin`, used in place): `--transcription-live-probe` 9 assertions - success, cancel mid-transcription, timeout, missing and invalid model, no leftover process (synthesized audio, 2026-11-22). Live-microphone acceptance stays under the Phase 4b manual gate.
 
 ## Phase 5 - Input gestures and safe insertion

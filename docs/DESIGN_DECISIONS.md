@@ -1012,6 +1012,12 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   VoiceType's overlay was rejected (primary-screen geometry). A host process (not built) must be per-monitor DPI aware. The visible probe is gated by
   `VSCOPILOTCHATVOICE_PILL_UI=1` and needs user approval; real-VS anchoring, DPI change, move/resize and multi-monitor behaviour are unverified.
 
+## 2026-11-23 - Phase 4b pill host: pure controller, strict line protocol, textbox-only anchor
+
+- **Decision:** The host process is a thin shell (`src\VsCopilotChatVoice.PillHost`) over three pure, probed pieces: `PillHostController` (model, placement, level poller, surface), `PillHostProtocol` (stdin commands) and `PillAnchorMapper` (measurement to placement). Commands carry enumerations and a Guid only, never text; lines are ASCII, at most 128 characters, and numbers are refused for enums. Any controller fault hides the pill and exits 2; stdin EOF hides and exits 0. `--test-anchor` is refused (exit 4) unless `VSCOPILOTCHATVOICE_PILL_UI=1`, and with no anchor the pill stays hidden.
+- **Rationale:** Keeps devenv.exe free of capture, WPF and model code, makes the host unit-testable without a window, and means a malformed or hostile line cannot show transcript text or move the pill.
+- **Alternative/boundary:** Anchoring to the whole chat tool window was rejected (the user wants the pill centred on the prompt textbox; a partly clipped textbox hides it). The real UIA textbox measurer, mic-button amplitude and runner wiring are not built; real-VS follow, DPI and multi-monitor behaviour are unverified.
+
 ## 2026-11-22 - Phase 5 insertion/recovery continuation: bounded pure session, lazy dispatcher handoff
 
 - **Decision:** Unknown draft emptiness maps to an existing draft (no auto-send). `ChatCommitSession` owns one policy for one

@@ -8,8 +8,12 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="VsCopilotChatVoice.PillHost" />
     <Compile Include="..\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
     <Compile Include="..\Shared\PillContent.cs" Link="Shared\PillContent.cs" />
     <Compile Include="..\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />
+    <Compile Include="..\Shared\PillHostController.cs" Link="Shared\PillHostController.cs" />
+    <Compile Include="..\Shared\PillHostProtocol.cs" Link="Shared\PillHostProtocol.cs" />
+    <Compile Include="..\Shared\PillAnchorMapper.cs" Link="Shared\PillAnchorMapper.cs" />
   </ItemGroup>
 </Project>

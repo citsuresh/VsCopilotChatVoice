@@ -15,7 +15,7 @@ namespace VsCopilotChatVoice.Pill;
 // Its primary-screen bottom-centre placement, drop shadow (clipped by a window sized to the placement bounds) and silent color
 // fallback are not used. States with a message use the same height and a wider pill with text.
 // Construct and use on one STA dispatcher thread. The host process must be per-monitor DPI aware for exact scaling.
-internal sealed class PillWindow : Window
+internal sealed class PillWindow : Window, IPillSurface
 {
     internal const double CompactWidthDip = 180;
     internal const double MessageWidthDip = 300;
@@ -127,6 +127,12 @@ internal sealed class PillWindow : Window
             throw;
         }
     }
+
+    // Window.Hide alone would keep the waveform history, so the controller's Hide always goes through HidePill.
+    void IPillSurface.Apply(PillPresentation presentation, PillPlacementResult placement, PillAppearanceResult appearance, bool advanceWaveform) =>
+        Apply(presentation, placement, appearance, advanceWaveform);
+
+    void IPillSurface.Hide() => HidePill();
 
     internal void HidePill()
     {

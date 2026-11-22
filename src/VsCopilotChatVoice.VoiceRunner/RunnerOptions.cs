@@ -6,7 +6,7 @@ using System.IO;
 
 namespace VsCopilotChatVoice.VoiceRunner
 {
-    internal enum RunnerMode { None, Check, Transcribe }
+    internal enum RunnerMode { None, Check, Transcribe, Record }
 
     // The controller's command line. Nothing is guessed: the engine, model and audio paths must be given, absolute and
     // without quotes, and an unknown argument refuses the whole command line.
@@ -14,6 +14,7 @@ namespace VsCopilotChatVoice.VoiceRunner
     {
         internal const int DefaultTimeoutSeconds = 60;
         internal const int MaxTimeoutSeconds = 600;
+        internal const int MaxRecordSeconds = 30;
 
         internal RunnerMode Mode { get; private set; }
         internal string EnginePath { get; private set; } = string.Empty;
@@ -22,17 +23,19 @@ namespace VsCopilotChatVoice.VoiceRunner
         internal string LeadingArguments { get; private set; } = string.Empty;
         internal int TimeoutSeconds { get; private set; } = DefaultTimeoutSeconds;
         internal string WavePath { get; private set; } = string.Empty;
+        internal int RecordSeconds { get; private set; }
         internal string ChatWindow { get; private set; } = string.Empty;
         internal string Solution { get; private set; } = string.Empty;
         internal string HostPath { get; private set; } = string.Empty;
         internal bool NoPill { get; private set; }
 
         internal const string Usage =
-            "VsCopilotChatVoice.VoiceRunner (--check | --transcribe <wav>) --engine <whisper .exe> --model <ggml .bin>\r\n" +
+            "VsCopilotChatVoice.VoiceRunner (--check | --transcribe <wav> | --record-seconds 1..30) --engine <whisper .exe> --model <ggml .bin>\r\n" +
             "    [--language auto|xx] [--leading-args \"<letters, digits, space . _ ->\"] [--timeout-seconds 1..600]\r\n" +
             "    (--chat-hwnd <hex hwnd of a devenv window> [--solution <.sln/.slnx>] [--host <PillHost .exe>] | --no-pill)\r\n" +
             "The engine and model are never searched for or downloaded. The pill shows only if VSCOPILOTCHATVOICE_PILL_UI is\r\n" +
-            "set for the host, which this program does for the host it starts.";
+            "set for the host, which this program does for the host it starts. --record-seconds uses the default microphone, so it\r\n" +
+            "needs VSCOPILOTCHATVOICE_CAPTURE_HW=1; it records to a temporary file that is always deleted.";
 
         internal static bool TryParse(IReadOnlyList<string> args, out RunnerOptions options, out string error)
         {
@@ -45,13 +48,14 @@ namespace VsCopilotChatVoice.VoiceRunner
                 switch (name)
                 {
                     case "--check":
-                        if (options.Mode != RunnerMode.None) return Fail(out error, "Give only one of --check and --transcribe.");
+                        if (options.Mode != RunnerMode.None) return Fail(out error, "Give only one of --check, --transcribe and --record-seconds.");
                         options.Mode = RunnerMode.Check;
                         break;
                     case "--no-pill":
                         options.NoPill = true;
                         break;
                     case "--transcribe":
+                    case "--record-seconds":
                     case "--engine":
                     case "--model":
                     case "--language":
@@ -69,7 +73,7 @@ namespace VsCopilotChatVoice.VoiceRunner
                 }
             }
 
-            if (options.Mode == RunnerMode.None) return Fail(out error, "Give --check or --transcribe <wav>.");
+            if (options.Mode == RunnerMode.None) return Fail(out error, "Give --check, --transcribe <wav> or --record-seconds <n>.");
             if (!engine) return Fail(out error, "--engine is required.");
             if (!model) return Fail(out error, "--model is required.");
             if (options.NoPill)
@@ -91,10 +95,17 @@ namespace VsCopilotChatVoice.VoiceRunner
             switch (name)
             {
                 case "--transcribe":
-                    if (options.Mode != RunnerMode.None) return Fail(out error, "Give only one of --check and --transcribe.");
+                    if (options.Mode != RunnerMode.None) return Fail(out error, "Give only one of --check, --transcribe and --record-seconds.");
                     if (!IsPlainAbsolutePath(value)) return Fail(out error, "--transcribe needs an absolute local file path without quotes.");
                     options.Mode = RunnerMode.Transcribe;
                     options.WavePath = value;
+                    return true;
+                case "--record-seconds":
+                    if (options.Mode != RunnerMode.None) return Fail(out error, "Give only one of --check, --transcribe and --record-seconds.");
+                    if (!int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out int record) || record < 1 || record > MaxRecordSeconds)
+                        return Fail(out error, "--record-seconds must be a whole number from 1 to " + MaxRecordSeconds + ".");
+                    options.Mode = RunnerMode.Record;
+                    options.RecordSeconds = record;
                     return true;
                 case "--engine":
                     if (!IsPlainAbsolutePath(value)) return Fail(out error, "--engine needs an absolute local file path without quotes.");

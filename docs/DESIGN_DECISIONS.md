@@ -1202,3 +1202,18 @@ Decision: the external launcher is `scripts\agent\Start-PillHost.ps1`, run by ha
 ## 2026-11-22 - Runner wiring is a manual-start controller exe with a pure bridge
 
 Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Capture) starts the pill host, owns its stdin and runs `TranscriptionRunner` for a user-provided engine, model and wav, driving the pill through `PillRunnerBridge`. The user chose manual start; the VSIX does not launch or reference it. The bridge and option parser live in the controller project and are linked into the test exe, not in `src\Shared`, because Shared is linked into the host, which does not reference Capture. Rules: engine, model and language are only what the user passes (no search, download, bundling or silent fallback); engine problems other than the model map to `WorkerFailure` because no new `PillFailure` was added; transcript text never reaches the pill or the console (status and character count only); a lost host turns writes into no-ops instead of failing the run. Not included: gestures, capture-driven level feed and insertion (Phase 5), the mic-button amplitude fill. Why not a script: the bridge is tested offline against the host's own protocol parser and `PillModel`. A pipe between supervising agents was discussed and not pursued (monitoring is nearly free, UI Automation is still needed for cards and prompts).
+
+## 2026-11-22 - Live microphone acceptance runs through a gated record mode of the external controller
+- **Decision:** `VoiceRunner --record-seconds 1..30` records the default microphone through `CaptureSession`, feeds the live
+  level to the pill, transcribes a temporary WAV and always deletes it. It is refused (exit 2) unless
+  `VSCOPILOTCHATVOICE_CAPTURE_HW=1` is set, and prints only durations, levels, status, character count and the timing.
+- **Why:** the extension must not use the microphone or reference Capture, so the approved Phase 4b acceptance had to run
+  from the external process; a gate and a mandatory deletion keep a manual hardware run explicit and private.
+- **Result:** one approved run with the Exp instance open recorded 6.80 s, the real engine returned 63 characters (exit 0),
+  the WAV was deleted and no host or engine process remained. The gesture-driven path stays Phase 5.
+- **Finding:** engine builds differ greatly. On a 4.8 s speech WAV the newer VoiceType `whisper-cli` (in its app output
+  folder) took 1.3 s alone (1.96 s through the controller); the older copy under `Tools\whisper\Release` took about 28 s
+  (encode 23 s) with the same model. The engine path is always user-provided and never searched for; the user should
+  point at the faster build.
+- **Alternatives rejected:** a hardware switch inside the VSIX (breaks the clean-VSIX rule); keeping the WAV for debugging
+  (private audio).

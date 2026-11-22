@@ -60,7 +60,17 @@ internal static class VoiceRunnerRegressionTests
             Check(Refused(valid.Concat(new[] { "--check", "--timeout-seconds", bad }).ToArray()), "The timeout '" + bad + "' is refused");
         Check(Refused("--check", "--engine", @"C:\a.exe", "--model", @"C:\m.bin", "--chat-hwnd", "10", "--solution", @"C:\s\x.txt"), "A solution that is not .sln or .slnx is refused");
         Check(Refused("--check", "--engine", @"C:\a.exe", "--model", @"C:\m.bin", "--chat-hwnd", "10", "--host", @"C:\h\PillHost.dll"), "A host that is not an .exe is refused");
+        Check(Parse(valid.Concat(new[] { "--record-seconds", "5" }).ToArray(), out RunnerOptions record, out _) && record.Mode == RunnerMode.Record && record.RecordSeconds == 5 && record.WavePath.Length == 0, "A recording of 5 seconds is accepted without a file path");
+        Check(Parse(valid.Concat(new[] { "--record-seconds", "30" }).ToArray(), out RunnerOptions longest, out _) && longest.RecordSeconds == 30, "The longest recording is 30 seconds");
+        foreach (string bad in new[] { "0", "31", "1e1", "+5", "-1", "abc", "", "5.5", "0x5" })
+            Check(Refused(valid.Concat(new[] { "--record-seconds", bad }).ToArray()), "The recording length '" + bad + "' is refused");
+        Check(Refused(valid.Concat(new[] { "--record-seconds", "5", "--check" }).ToArray()), "Recording with --check is refused");
+        Check(Refused(valid.Concat(new[] { "--check", "--record-seconds", "5" }).ToArray()), "--check followed by recording is refused");
+        Check(Refused(valid.Concat(new[] { "--record-seconds", "5", "--transcribe", @"C:\a.wav" }).ToArray()), "Recording with --transcribe is refused");
+        Check(Refused(valid.Concat(new[] { "--transcribe", @"C:\a.wav", "--record-seconds", "5" }).ToArray()), "--transcribe followed by recording is refused");
+        Check(Refused(valid.Concat(new[] { "--record-seconds", "5", "--record-seconds", "6" }).ToArray()), "Two recordings are refused");
         Check(RunnerOptions.Usage.Contains("--no-pill") && RunnerOptions.Usage.Contains("never searched for or downloaded"), "The usage text states the no-search rule");
+        Check(RunnerOptions.Usage.Contains("VSCOPILOTCHATVOICE_CAPTURE_HW=1") && RunnerOptions.Usage.Contains("always deleted"), "The usage text states the hardware gate and deletion");
     }
 
     private static void Mapping()

@@ -9,13 +9,16 @@ using VsCopilotChatVoice.Pill;
 namespace VsCopilotChatVoice.VoiceRunner
 {
     // External controller: starts the pill host for one Visual Studio window, holds its standard input and drives the
-    // pill from engine validation and one file transcription. It never uses the microphone, never inserts text and is
+    // pill from engine validation and one file transcription, or, only with VSCOPILOTCHATVOICE_CAPTURE_HW=1, from one
+    // short default-microphone recording (--record-seconds) that is always deleted. It never inserts text and is
     // never referenced by, or bundled into, the Visual Studio extension. Exit codes: 0 success, 1 cancelled,
-    // 2 usage, 3 engine/transcription failure (shown on the pill), 5 pill host could not be started.
+    // 2 usage, 3 engine/transcription/capture failure (shown on the pill), 5 pill host could not be started.
     internal static class Program
     {
         private const int NoticeHoldMilliseconds = 11000;
         private const int HostExitWaitMilliseconds = 3000;
+        private const int LevelIntervalMilliseconds = 50;
+        private const string HardwareGate = "VSCOPILOTCHATVOICE_CAPTURE_HW";
 
         private static int Main(string[] args)
         {
@@ -23,6 +26,12 @@ namespace VsCopilotChatVoice.VoiceRunner
             {
                 Console.Error.WriteLine(error);
                 Console.Error.WriteLine(RunnerOptions.Usage);
+                return 2;
+            }
+
+            if (options.Mode == RunnerMode.Record && !string.Equals(Environment.GetEnvironmentVariable(HardwareGate), "1", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine("Recording uses the microphone and requires " + HardwareGate + "=1 and explicit user approval.");
                 return 2;
             }
 
@@ -68,12 +77,98 @@ namespace VsCopilotChatVoice.VoiceRunner
 
             if (options.Mode == RunnerMode.Check) return 0;
 
+            TranscriptionRunner runner = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(options.TimeoutSeconds));
+            if (options.Mode == RunnerMode.Record) return Record(options, runner, bridge, cancel);
+
             bridge.Begin(PillHint.None);
             bridge.Ready();
-            TranscriptionRunner runner = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(options.TimeoutSeconds));
-            TranscriptionResult result = bridge.Transcribe(runner.Run, options.WavePath, cancel);
+            return Transcribe(runner, options.WavePath, bridge, cancel);
+        }
+
+        // Records from the default microphone for the requested time, feeds the live level to the pill, then transcribes.
+        // The temporary recording is deleted on every path; only durations, levels and the outcome are printed.
+        private static int Record(RunnerOptions options, TranscriptionRunner runner, PillRunnerBridge bridge, CancellationToken cancel)
+        {
+            string wave = Path.Combine(Path.GetTempPath(), "vcv-record-" + Guid.NewGuid().ToString("N") + ".wav");
+            bridge.Begin(PillHint.None);
+            try
+            {
+                CaptureResult? captured;
+                using (WaveInAudioSource source = new WaveInAudioSource())
+                using (CaptureSession session = new CaptureSession(source, wave, TimeSpan.FromSeconds(options.RecordSeconds), options.RecordSeconds * CaptureSession.BytesPerSecond))
+                {
+                    session.Start();
+                    bool ready = false;
+                    while (!session.Completion.IsCompleted)
+                    {
+                        if (cancel.IsCancellationRequested)
+                        {
+                            session.Cancel();
+                            break;
+                        }
+
+                        if (!ready && session.State == CaptureState.Recording)
+                        {
+                            ready = true;
+                            Console.WriteLine("Recording started.");
+                            bridge.Ready();
+                        }
+
+                        if (ready) bridge.Level(session.Level);
+                        Thread.Sleep(LevelIntervalMilliseconds);
+                    }
+
+                    captured = null;
+                    try
+                    {
+                        session.Completion.Wait();
+                        captured = session.Completion.Result;
+                    }
+                    catch (AggregateException)
+                    {
+                    }
+
+                    if (session.Completion.IsCanceled)
+                    {
+                        Console.WriteLine("Recording: cancelled");
+                        bridge.Cancel();
+                        return 1;
+                    }
+                }
+
+                if (captured == null)
+                {
+                    Console.WriteLine("Recording: failed");
+                    bridge.Fail(PillFailure.DeviceLost);
+                    HoldNotice(cancel);
+                    return 3;
+                }
+
+                Console.WriteLine("Recording: " + captured.Duration.TotalSeconds.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s, " + captured.Bytes + " bytes, rms " +
+                    captured.Rms.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", peak " + captured.Peak.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", stop " + captured.StopReason);
+                return Transcribe(runner, wave, bridge, cancel);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException || ex is IOException || ex is ObjectDisposedException)
+            {
+                Console.WriteLine("Recording: failed");
+                bridge.Fail(PillFailure.DeviceLost);
+                HoldNotice(cancel);
+                return 3;
+            }
+            finally
+            {
+                try { if (File.Exists(wave)) File.Delete(wave); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                Console.WriteLine("Temporary recording deleted: " + !File.Exists(wave));
+            }
+        }
+
+        private static int Transcribe(TranscriptionRunner runner, string wavePath, PillRunnerBridge bridge, CancellationToken cancel)
+        {
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            TranscriptionResult result = bridge.Transcribe(runner.Run, wavePath, cancel);
+            watch.Stop();
             // The text itself is not printed or kept: this program only reports the outcome.
-            Console.WriteLine("Transcription: " + result.Status + (result.Status == TranscriptionStatus.Succeeded ? " (" + result.Text.Length + " characters)" : " - " + result.Detail));
+            Console.WriteLine("Transcription: " + result.Status + (result.Status == TranscriptionStatus.Succeeded ? " (" + result.Text.Length + " characters)" : " - " + result.Detail) + ", " + watch.ElapsedMilliseconds + " ms");
             if (result.Status == TranscriptionStatus.Succeeded)
             {
                 bridge.Complete();

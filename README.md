@@ -69,9 +69,10 @@ does not prove those gates. Phase 4a now has an external-use capture core and is
 its independent audit remains pending. Phase 3 final work continues separately in parallel.
 
 
-The in-memory captured-reply history foundation from plan section 3 is implemented and reviewed but unused,
-while active Settings/native/source-reuse/production delivery gates remain parked. It enables no reply feed,
-Speaker, queue policy or UI, and is not full Phase 6 acceptance.
+The in-memory captured-reply history foundation from plan section 3 remains unused by production.
+Phase 6 slice A adds test-only pure queue/playback policies and an injected scoped Speaker state model.
+Neither foundation enables a reply feed, Speaker control, automatic speech or UI; this is not live
+Phase 6 acceptance. See the slice A section below for the model-only routes and current verification.
 
 In Visual Studio, use **File > Open > Project/Solution** and select
 `VsCopilotChatVoice.slnx` (rather than **Open Folder**). No restart is required.
@@ -838,6 +839,60 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
+### Phase 6 slice A (pure policy models implemented offline; production unwired)
+
+`src\Shared\ReplyPlaybackPolicy.cs` owns an existing bounded captured-reply catalog and returns
+immutable Start/Pause/Resume/Stop decisions, never executing them. Its default is Speaker Off and
+finish-current-then-latest. Read-all consumes every accepted reply in arrival order; latest policies
+choose at a start boundary and report intentionally skipped IDs without evicting history. Pending
+arrivals survive policy changes until selected/skipped, including changes while Stop is outstanding.
+Stable-ID duplicates/conflicts and count/text overflow reuse the catalog's explicit outcomes.
+
+Reader commands have separate command IDs and reply generations, a five-second injected-clock
+deadline, acknowledgement fences and `IsCurrentCommand` dispatch validation. Immediate switching
+waits for Stop acknowledgement before another Start. Pause retains intent across arrivals and
+acknowledgement races; completion during start/pause/resume retires the finished reply rather than
+resurrecting it. Stop/Speaker Off clear pending speech, not history. Speaker On permits future
+arrivals and never automatically replays replies captured while Off. Failure requires confirmed
+reader silence before reset; the model itself cannot establish actual worker silence.
+
+Capture/read-aloud signals are modeled only: RequestReadAloudStop plus its acknowledged boolean,
+and existing InputGestureDecision/GestureState snapshots from the owning coordinator lifetime.
+The barrier stops current playback and cancels pre-stop pending speech intent. Starting/Listening/
+Stopping/Cancelling block new speech commands; Transcribing/Idle retire capture without resuming
+the interrupted reply. New arrivals during capture are retained but require explicit Resume or a
+subsequent post-capture reply. Late signals/commands cannot revive retired generations. No mic,
+read-aloud barrier, controller or real reader is wired by these models.
+
+`src\Shared\SpeakerStateModel.cs` reuses Speaker-only patches and Window > Solution > Global >
+built-in Off resolution. Preference identity/path and storage port are mandatory injections; there
+is no default path, filesystem adapter or real-preference access. Window overrides are temporary;
+Global/Solution can be remembered by an injected backend. Read/write/receipt failures propagate,
+failed refresh does not apply a torn snapshot, and reentrant/cross-thread edits are refused.
+Only Reader.Tests source-links the two new files; Reader/VSIX and manifest0.5.16 are unchanged.
+
+Targeted isolated probes pass **799 assertions**: queue533, automatic177, Speaker89. They use only
+synthetic replies, fake readers/clocks and uniquely isolated in-memory preference paths, and check
+new-type exclusion from the actual rebuilt VSIX/Reader. Independent review found a completion racing
+pause/resume acknowledgement; it is fixed with four terminal-race cases and source-verified closure.
+Fresh isolated no-deploy solution Rebuild passes with zero new/changed-file warnings; only the known
+HEAD toolbar VSTHRD010:55 remains. Full final coverage is **40 serial routes**, with per-route counts
+in the table below (37 preserved routes plus these three models; expected total10,210).
+
+Run from a fresh isolated OutDir, keeping deployment disabled and TEMP/TMP isolated:
+
+```powershell
+& .\scripts\agent\Invoke-OfflineRegressionSweep.ps1 -BinaryDirectory '<absolute isolated OutDir>'
+# A targeted fake-only subset:
+& .\scripts\agent\Invoke-OfflineRegressionSweep.ps1 -BinaryDirectory '<absolute isolated OutDir>' -Routes '--reply-queue-probe','--automatic-playback-probe','--speaker-state-probe'
+```
+
+The reusable runner rejects unknown/live routes, executes serially, suppresses existing speech-test
+output and reports assertion counts (optional new JSON report). No speech/audio implementation,
+UI, process ownership, preference-file adapter, live delivery, reopen or version-correlation feature
+is added. Speaker remains the unchanged disabled toolbar preview. No live speech/mic, real chat
+reading, Exp install/launch, staging, commit or push is authorized or performed by this slice.
+
 ### Phase 5 slice 6 (approved fallback design drafted; offline only)
 
 Item116 now has a design, not a production adapter. See the slice6 sections in
@@ -913,10 +968,14 @@ remains. Independent read-only regression review found no scoped issues. One fin
 the source edits passes **37 routes / 9,411 assertions**. All applicable documented offline reader/input/pill
 routes are included; hardware, visible-pill, real-engine and live-chat routes are excluded. Existing speech
 tests use suppressed/null output; the new pill route uses fake processes only. Earlier counts elsewhere
-describe historical snapshots; the table below is authoritative for this working tree.
+describe historical snapshots. The table below also includes the later Phase6 slice A targeted
+model counts; the original slice5 closure above remains37 routes/9,411 assertions.
 
 | Route | Assertions |
 | --- | ---: |
+| `--reply-queue-probe` | 533 |
+| `--automatic-playback-probe` | 177 |
+| `--speaker-state-probe` | 89 |
 | `--input-pill-probe` | 275 |
 | `--input-read-aloud-probe` | 61 |
 | `--input-capture-wiring-probe` | 219 |

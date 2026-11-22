@@ -166,6 +166,15 @@ Captured-history source is compiled into VSIX and Tests, not Reader, and has no 
 | `CapturedConversationIdentity` / `CapturedReplyInput` / `CapturedReplyBlock` / `CapturedReply` / `CapturedReplySnapshot` | `src\Shared\CapturedReplyCatalog.cs` | Internal immutable instance/session/client identity and defensive captured variants/snapshots around a mutable caller DTO; completion is caller-asserted, not native authority. Optional Concise remains absent. |
 | `CapturedReplyCatalog` / `CaptureReplyResult` | `src\Shared\CapturedReplyCatalog.cs` | Locked in-memory catalog: ordered bounded append, exact stable-ID dedup/conflict/capacity outcomes, explicit selection/manual-arrival flags, clear/disposal and no persistence/eviction. Future callers must surface refusals. |
 
+Phase6 slice A sources are compiled into Tests only, not Reader/VSIX; no production behavior or dependency changes.
+
+| Symbol | File | Responsibility |
+| --- | --- | --- |
+| `ReplyPlaybackPolicy` / `ReplyQueuePolicy` / `ReplyPlaybackPhase` / `ReplyPlaybackAction` | `src\Shared\ReplyPlaybackPolicy.cs` | Serialized pure decisions over an owned existing catalog: finish-then-latest, immediate-after-Stop-ack, read-all; explicit skipped IDs, unchanged history bounds/dedup, Speaker Off/defaults, pause/resume/stop and existing capture/read-aloud-stop signal fencing. No UI/reader/speech execution. |
+| `ReplyPlaybackDecision` / `IReplyPlaybackClock` | `src\Shared\ReplyPlaybackPolicy.cs` | Immutable content-free command identity/reply generation/reason/admission/skip receipts; injected monotonic five-second deadlines and dispatch validation. Completion across pending start/pause/resume retires obsolete acknowledgements. |
+| `SpeakerStateModel` / `ISpeakerPreferences` | `src\Shared\SpeakerStateModel.cs` | Mandatory path/backend injection, existing Speaker-only patch and scope resolution, temporary Window override, exact save receipts, atomic refreshed snapshot and explicit error/thread/reentrancy fences. No default preference path or filesystem implementation. |
+| `ReplyPolicyRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReplyPolicyRegressionTests.cs` | Fake-only queue533/automatic177/Speaker89 routes; isolated memory preferences and actual Reader/VSIX new-type exclusions. No production or live proof. |
+
 ### VsCopilotChatVoice.InputController
 
 Standalone net48 x64 console endpoint, built by the solution but not referenced or packaged by the VSIX.

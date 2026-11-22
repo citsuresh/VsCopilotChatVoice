@@ -481,6 +481,9 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--reply-queue-probe") return ReplyPolicyRegressionTests.Run("queue", args[1]);
+        if (args.Length == 2 && args[0] == "--automatic-playback-probe") return ReplyPolicyRegressionTests.Run("automatic", args[1]);
+        if (args.Length == 2 && args[0] == "--speaker-state-probe") return ReplyPolicyRegressionTests.Run("speaker", args[1]);
         if (args.Length == 2 && args[0] == "--input-pill-probe") return InputPillRegressionTests.Run(args[1]);
         if (args.Length == 3 && args[0] == "--chat-hwnd" && args[2] == "--capture-lifecycle") return InputPillRegressionTests.FakeHost();
         if (args.Length == 5 && args[0] == "--input-pill-backend-host") return InputBackendRegressionTests.HostChild(int.Parse(args[1]), args[2], args[3], args[4], pill: true);

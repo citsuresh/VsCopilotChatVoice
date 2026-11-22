@@ -1,9 +1,25 @@
 # Project state
 
-Updated: 2026-11-22; HEAD3032299 includes committed slice5. Slice6 design documentation is uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
+Updated: 2026-11-22; HEAD86c6ab3 includes committed slice6 design. Phase6 slice A models/tests/docs are uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Phase6 slice A pure queue/playback/Speaker models implemented in Tests only; no VSIX/Reader behavior
+  or manifest change (0.5.16). Existing catalog/history bounds and identity/dedup reused; latest selection
+  reports skips, immediate switching awaits Stop ack, read-all preserves order. Command/reply-generation
+  fences, fake-clock deadlines, pause/resume/stop and existing capture/read-aloud-stop signals are model-only.
+  Speaker model uses required injected preference path/port, existing precedence/patches and temporary
+  Window state; no concrete persistence or real preferences. Fake queue533/automatic177/Speaker89 pass799.
+  Independent completion/ack race fixed and actual source/test closure verified. Fresh isolated no-deploy
+  solution Rebuild passes with zero new warnings; known toolbar VSTHRD010:55 unchanged. Final coverage is
+  40 serial routes via Invoke-OfflineRegressionSweep.ps1; per-route counts/commands in README. Live reply
+  delivery, Speaker/reader/capture integration, reopen and real version correlation remain pending.
+  Changed: Shared ReplyPlaybackPolicy/SpeakerStateModel, new ReplyPolicyRegressionTests and Main/csproj
+  links, README/CODE_SUMMARY/KEY_FLOWS/DESIGN_DECISIONS/Phase6 checklist rows/state/dashboard, reusable
+  serial runner and SCRIPTS index. No live speech/audio/mic, real chat reading, Exp launch/install or
+  stage/commit/push. Protected audio/capture/pill/controller sources, graphs/instructions/artifacts untouched.
+  Next: separately authorized production feed/adapter integration, not a new manual live test from slice A.
 
 - Slice6/item116 approved fallback design drafted, not implemented. Existing pure external helper,
   commit and per-origin recovery contracts reused unchanged; no new types/routes/runtime/dependencies

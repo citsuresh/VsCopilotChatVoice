@@ -1652,3 +1652,57 @@ tests inspected. Docs-only changes; no build or probes rerun, and no assertion c
 No real UIA/window/chat, insertion/send, clipboard, microphone, pill painting, Exp launch/install,
 DPI, stage/commit/push. Registered graph query returned `symbol not found`; source fallback used.
 Checklist116 is design-drafted/in-progress, not implemented; production/live acceptance stays pending.
+
+## 2026-11-22 - Phase 6 slice A pure queue/playback/Speaker models
+
+- **Decision:** Add only test-linked Shared pure types over the existing immutable captured-history
+  values/catalog. Speaker defaults Off; finish-current-then-latest is the queue default. No UI, speech,
+  audio, process, feed, capture wiring or VSIX/runtime/manifest changes. Keep supplied Detailed/Concise
+  values intact; never fabricate variants or treat caller completion as native delivery authority.
+- **Queue semantics:** Keep accepted unstarted arrivals in catalog order until a start boundary.
+  ReadAll selects the first without skipping; latest policies select the newest and return skipped IDs,
+  retaining every history item. Switching policy before selection can still choose older deferred replies;
+  already skipped/started IDs are not resurrected. Immediate switching sends one Stop and waits for its
+  acknowledgement; arrivals while stopping coalesce at the next selection. Reuse catalog64/1M text-unit
+  limits, exact stable-ID dedup/conflict and atomic refusal, rather than adding eviction or another budget.
+- **Playback semantics:** Decisions carry a command ID separate from the reply generation. A future
+  adapter must validate IsCurrentCommand on the serialized owner immediately before dispatch; late starts
+  cannot escape a capture/Off/Stop fence. Acknowledgements have five-second injected-clock deadlines;
+  timeout/failure stops and blocks future starts until reader silence is explicitly confirmed for reset.
+  Pause keeps user intent across arrivals/policy changes. Stop and Speaker Off cancel pending speech,
+  not history; Speaker On permits subsequent arrivals, never replays Off-period history. Disposal only
+  invalidates the model; a future adapter remains responsible for stopping/releasing actual resources.
+- **Capture semantics:** Reuse InputGestureDecision/GestureState plus the existing readAloudStopped
+  acknowledgement concept, not a new worker or pipe. The same owning coordinator lifetime must supply
+  monotonic capture generations. RequestReadAloudStop blocks speech, stops current playback and clears
+  pre-stop pending intent while retaining history. Explicit barrier acknowledgement is not inferred from
+  an arbitrary reader command acknowledgement. Starting/Listening/Stopping/Cancelling remain blocked;
+  Transcribing/Idle retire without automatic resume of interrupted playback. Arrivals during capture stay
+  pending until explicit Resume or a new post-capture reply. Old/unprepared/unverified signals fail closed.
+  This models suppression only and does not grant permission to record or establish real worker silence.
+- **Speaker scope:** Reuse SettingsIdentity, Speaker-only VoiceSettingsPatch and existing Window >
+  Solution > Global > built-in Off resolution. Require an injected path and preference port, with no default
+  path or concrete filesystem backend. Global/Solution remembered state belongs to that port; Window is
+  model-local and expires with its instance. Use inherited/null preserves existing scope semantics.
+  Update receipts must match the requested value; errors propagate rather than reset to Off. Refresh
+  applies Global/Solution together only after both reads succeed. Reject reentrant/foreign-thread edits;
+  preserve all other fields through selected-field patches. Fake tests never access real preferences.
+- **Independent fix:** Review found completion racing a pending pause/resume acknowledgement could
+  strand or resurrect a finished reply. Matching-generation terminal completion now retires current and
+  command ID during Starting/Playing/Pausing/Paused/Resuming, preserving paused intent and existing
+  Stopping/Failed fences. Four fake race cases verify no old acknowledgement/dispatch or repeated A and
+  correct progression to B. Reviewer re-read the actual fix/tests and closed the finding.
+- **Verification:** Targeted fresh-output queue533/automatic177/Speaker89 pass799 assertions; actual
+  Reader/VSIX type exclusions included. Fresh isolated no-deploy VS MSBuild Rebuild has zero new warnings,
+  only existing toolbar VSTHRD010:55. Final coverage uses the reusable serial runner:40 routes, including
+  the preserved37 baseline routes; per-route assertion counts are in README. Existing speech routes use
+  suppressed/null output; new routes use only fake clocks/readers/memory preferences. No live speech/mic,
+  real chat reading, Exp install/launch, staging/commit/push. Graph resolved catalog; direct known-file
+  source reads were used where the graph's filtered scope/gesture inventory did not resolve current types.
+- **Alternatives rejected:** Adding policies to the VSIX now; wiring a real reader/controller/storage
+  adapter; queue/history eviction; automatic old-reply replay on Speaker On or dictation end; trusting stale
+  callbacks or description-only review closure; default/real preference paths or a separate Speaker schema.
+
+## 2026-11-22 - Supervisor verification: Phase 6 slice A (offline queue, playback and Speaker models)
+
+Independent fresh isolated rebuild of VisualStudio, InputController, VoiceRunner, PillHost and Reader.Tests (no new warnings) plus the saved offline sweep runner: 40 serial routes, 10,210 assertions, matching the agent's report. The VSIX project does not compile the new Shared files and the VSIX binaries are unchanged (0.5.16). Models are test-only; production wiring stays pending. Per the user's priority direction, Phase 4/5 blockers now come before further Phase 6 work; this slice was chosen only because no unblocked Phase 5 work existed at the time.

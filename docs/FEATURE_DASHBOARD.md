@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-22 23:07 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-22 23:30 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 76% (85 of 111 complete, 4 in progress (Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟥
+**Overall: 76% (85 of 111 complete, 9 in progress (Phase 5, Phase 6, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟥
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -20,6 +20,11 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - 🟦 **Phase 5**: Live Left-Ctrl observer-only check in Exp 0.5.7 (fake capture, no microphone or delivery): gated relaunch verified with zero package errors; chat attachment, fake readiness, hold/release finalization, repeated key-down suppression, focus-loss cancellation and no late finalization verified (2026-11-22, user-run, zero package errors); the user confirmed the chat draft stayed empty and unchanged. Direct Esc cancellation is unverified: Ctrl+Esc opens the Windows Start menu, so the gesture reached focus-loss cancellation instead (Esc handling stays covered by offline tests only).
 - 🟦 **Phase 5**: Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Slice2/3 committed468b33a. Slice4 adds acknowledged read-aloud stop behind the same capture gate: registered native/legacy/Preview stops plus verified extension-owned speech-worker exit before controller Start; five-second visible failure to Idle, generation/cancel fencing and playback suppression through recording. Independent fresh no-deploy build/all21 serial routes pass4,259 assertions (reader-stop61, capture-wiring219, offline-wiring219, input-capture214, playback220, silent-speech110); no scoped findings, forbidden VSIX payloads/references zero, manifests BOM-free. Live acceptance still needs fresh approval/exact hardware gate; delivery/recovery remains separate. Candidate0.5.15 uninstalled; user reports Exp0.5.13. Existing default-bin Reader packaging caveat retained. AudioPolicy.cs and ReaderSpeechBackend.cs hashes unchanged; Phase4b/backlog notes preserved.
 - 🟦 **Phase 5**: Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Slice6 approved UIA fallback design drafted (2026-11-22), not implemented: existing pure helper/commit/recovery contracts reused unchanged; ranked ValuePattern, TextPattern/clipboard and synthetic-key options, exact-origin/revision/focus/read-back checks and default-off send documented. UIA preflight/read-back alone is non-atomic and cannot prove no-overwrite; legacy UIA remains unsupported by the guarded backend. Production adapter/capability proof and fresh live insertion/send approval remain pending.
+- 🟦 **Phase 6**: Speaker remembered-state integration (on/off remembered per scope). Slice A pure model implemented offline: existing scope precedence/default Off and Speaker-only patches, mandatory isolated injectable path/storage port, temporary Window values and exact failure/receipt handling; fake preference route89. Real persistence adapter/toolbar integration and live delivery remain pending.
+- 🟦 **Phase 6**: Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating). Slice A speech-free decisions implemented offline; fake reader/clock route177 covers ack/deadline/generation/dispatch fences, pause/resume completion races and existing capture/read-aloud-stop signals without wiring or automatic dictation resume. Actual reader/capture integration and live delivery remain pending.
+- 🟦 **Phase 6**: Queue policy: finish current then latest. Slice A pure model implemented offline; chooses latest at the next start boundary, preserves history and reports skipped IDs; shared queue route533. Real reply delivery/playback integration remains pending.
+- 🟦 **Phase 6**: Queue policy: switch immediately to the newest reply. Slice A pure model implemented offline; Stop acknowledgement before newest Start, rapid-reply coalescing and policy-switch fences; shared queue route533. Real reply delivery/playback integration remains pending.
+- 🟦 **Phase 6**: Queue policy: read all in order. Slice A pure model implemented offline; ordered exactly-once accepted replies, dedup/conflict and count/text-capacity refusals without eviction; shared queue route533. Real reply delivery/playback integration remains pending.
 - 🟦 **Phase 7**: Failure and cleanup review: killed worker, killed pill, engine crash, microphone unplugged and Visual Studio exit leave no stray process, recording or temp file. Code review plus a live no-microphone check (fake engine, real runner and pill host on Exp) PASSED for: runner killed with and without the pill (engine and host both exit), pill host killed mid-request (runner finishes, no engine left), engine killed externally, engine failure; no stray runner, host, engine or temp file afterwards. Open: microphone unplug needs hardware (code path deletes the partial WAV); Visual Studio exit is covered by the host exiting when the chat window is gone, not yet tested live. Fixed offline (voice-runner probe 193 assertions): F1, each record run sweeps `vcv-record-<32 hex>.wav` temp files older than one hour (younger or differently named files are never touched), and F2, a `TimeoutException` from capture cleanup or the stop acknowledgement is now a failed recording with the wave deleted.
 
 | | Phase | Done | Progress |
@@ -30,7 +35,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔴 | Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items) | 28/31 (2 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥 90% |
 | 🔴 | Phase 5 - Input gestures and safe insertion | 15/22 (+3 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟦🟦🟥 68% |
-| 🔵 | Phase 6 - Reply delivery and playback policy | 1/9 | 🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜ 11% |
+| 🔵 | Phase 6 - Reply delivery and playback policy | 1/9 (+5 in progress) | 🟩🟦🟦🟦🟦🟦🟦⬜⬜⬜ 11% |
 | 🔵 | Phase 7 - Hardening and release acceptance | 0/8 (+1 in progress) | 🟦🟦⬜⬜⬜⬜⬜⬜⬜⬜ 0% |
 
 ## ✅ Phase 1 - Metadata foundation - 4/4
@@ -147,13 +152,13 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 
 ## 🔵 Phase 6 - Reply delivery and playback policy - 1/9
 
+- 🟦 Speaker remembered-state integration (on/off remembered per scope). Slice A pure model implemented offline: existing scope precedence/default Off and Speaker-only patches, mandatory isolated injectable path/storage port, temporary Window values and exact failure/receipt handling; fake preference route89. Real persistence adapter/toolbar integration and live delivery remain pending.
+- 🟦 Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating). Slice A speech-free decisions implemented offline; fake reader/clock route177 covers ack/deadline/generation/dispatch fences, pause/resume completion races and existing capture/read-aloud-stop signals without wiring or automatic dictation resume. Actual reader/capture integration and live delivery remain pending.
+- 🟦 Queue policy: finish current then latest. Slice A pure model implemented offline; chooses latest at the next start boundary, preserves history and reports skipped IDs; shared queue route533. Real reply delivery/playback integration remains pending.
+- 🟦 Queue policy: switch immediately to the newest reply. Slice A pure model implemented offline; Stop acknowledgement before newest Start, rapid-reply coalescing and policy-switch fences; shared queue route533. Real reply delivery/playback integration remains pending.
+- 🟦 Queue policy: read all in order. Slice A pure model implemented offline; ordered exactly-once accepted replies, dedup/conflict and count/text-capacity refusals without eviction; shared queue route533. Real reply delivery/playback integration remains pending.
 - ⬜ Verified live reply delivery from a real chat into the catalog (identity, ordering, deduplication).
 - ⬜ Automatic reader reopen behavior for a new reply, without stealing focus.
-- ⬜ Speaker remembered-state integration (on/off remembered per scope).
-- ⬜ Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating).
-- ⬜ Queue policy: finish current then latest.
-- ⬜ Queue policy: switch immediately to the newest reply.
-- ⬜ Queue policy: read all in order.
 - ⬜ Real-chat Concise/Detailed acceptance and reply-version correlation.
 - ✅ Speech-free captured reply catalog with stable identity, ordering, deduplication and capacity outcomes.
 

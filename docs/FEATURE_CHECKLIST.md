@@ -126,11 +126,11 @@ Note: full native/live-reply acceptance (real reply reopen, live Concise/Detaile
 - [x] Speech-free captured reply catalog with stable identity, ordering, deduplication and capacity outcomes.
 - [ ] Verified live reply delivery from a real chat into the catalog (identity, ordering, deduplication).
 - [ ] Automatic reader reopen behavior for a new reply, without stealing focus.
-- [ ] Speaker remembered-state integration (on/off remembered per scope).
-- [ ] Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating).
-- [ ] Queue policy: finish current then latest.
-- [ ] Queue policy: switch immediately to the newest reply.
-- [ ] Queue policy: read all in order.
+- [~] Speaker remembered-state integration (on/off remembered per scope). Slice A pure model implemented offline: existing scope precedence/default Off and Speaker-only patches, mandatory isolated injectable path/storage port, temporary Window values and exact failure/receipt handling; fake preference route89. Real persistence adapter/toolbar integration and live delivery remain pending.
+- [~] Automatic playback policy: start, pause and stop rules, and interaction with microphone recording (no speaking while dictating). Slice A speech-free decisions implemented offline; fake reader/clock route177 covers ack/deadline/generation/dispatch fences, pause/resume completion races and existing capture/read-aloud-stop signals without wiring or automatic dictation resume. Actual reader/capture integration and live delivery remain pending.
+- [~] Queue policy: finish current then latest. Slice A pure model implemented offline; chooses latest at the next start boundary, preserves history and reports skipped IDs; shared queue route533. Real reply delivery/playback integration remains pending.
+- [~] Queue policy: switch immediately to the newest reply. Slice A pure model implemented offline; Stop acknowledgement before newest Start, rapid-reply coalescing and policy-switch fences; shared queue route533. Real reply delivery/playback integration remains pending.
+- [~] Queue policy: read all in order. Slice A pure model implemented offline; ordered exactly-once accepted replies, dedup/conflict and count/text-capacity refusals without eviction; shared queue route533. Real reply delivery/playback integration remains pending.
 - [ ] Real-chat Concise/Detailed acceptance and reply-version correlation.
 
 ## Phase 7 - Hardening and release acceptance

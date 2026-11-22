@@ -10,6 +10,8 @@
   <ItemGroup>
     <Compile Include="..\..\src\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
     <Compile Include="..\..\src\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />
+    <Compile Include="..\..\src\Shared\ReplyPlaybackPolicy.cs" Link="Shared\ReplyPlaybackPolicy.cs" />
+    <Compile Include="..\..\src\Shared\SpeakerStateModel.cs" Link="Shared\SpeakerStateModel.cs" />
     <Compile Include="..\..\src\Shared\SpeechOptions.cs" Link="Shared\SpeechOptions.cs" />
     <Compile Include="..\..\src\Shared\SpeechCapabilities.cs" Link="Shared\SpeechCapabilities.cs" />
     <Compile Include="..\..\src\Shared\SpeechCapabilityQuery.cs" Link="Shared\SpeechCapabilityQuery.cs" />

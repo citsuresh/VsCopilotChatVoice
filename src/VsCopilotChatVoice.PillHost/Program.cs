@@ -6,6 +6,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Threading;
 using VsCopilotChatVoice.Pill;
+using VsCopilotChatVoice.Settings;
 
 namespace VsCopilotChatVoice.PillHost;
 
@@ -21,12 +22,15 @@ namespace VsCopilotChatVoice.PillHost;
 //   --chat-hwnd <hwnd>          follows the prompt textbox of that Visual Studio window (read-only UI Automation on a
 //                               background thread; the pill hides when the textbox is missing, clipped, covered or stale).
 //   --test-anchor <l,t,r,b>     a fixed textbox rectangle in device pixels.
+// The last two may be followed by `--solution <path>`; they then also follow the saved pill colour/transparency (global, plus
+// that solution) read-only once a second, and apply them as `style` commands.
 // The last two paint on screen and are refused unless VSCOPILOTCHATVOICE_PILL_UI=1 is set, so the pill cannot be painted by
 // accident. <hwnd> is hexadecimal (0x optional) and must be a devenv.exe window.
 internal static class Program
 {
     private const double LevelFloor = 0;
     private const int MeasureIntervalMilliseconds = 250;
+    private const int SettingsIntervalMilliseconds = 1000;
     private static bool measuring = true;
 
     [STAThread]
@@ -34,10 +38,18 @@ internal static class Program
     {
         PillChatMeasurement? fixedAnchor = null;
         IntPtr chatWindow = IntPtr.Zero;
+        string? solutionPath = null;
         if (args.Length != 0)
         {
-            if (args.Length != 2) return 4;
-            if (args[0] == "--measure-once") return MeasureOnce(args[1]);
+            if (args.Length == 2 && args[0] == "--measure-once") return MeasureOnce(args[1]);
+            // Optional trailing `--solution <path>` adds that solution's saved settings (the pill look follows them).
+            if (args.Length == 4 && args[2] == "--solution")
+            {
+                solutionPath = args[3];
+                try { SettingsIdentity.SolutionKey(solutionPath); }
+                catch (ArgumentException) { return 4; }
+            }
+            else if (args.Length != 2) return 4;
             if (Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_PILL_UI") != "1") return 4;
             if (args[0] == "--test-anchor")
             {
@@ -113,6 +125,30 @@ internal static class Program
             })
             { IsBackground = true, Name = "PillHostInput" };
             reader.Start();
+
+            // Anchored modes follow the saved pill colour/transparency (global, plus the solution when given). Read-only: the
+            // store is only peeked, never locked or written. Unreadable or invalid settings keep the current look.
+            if (args.Length != 0)
+            {
+                ScopedSettingsStore store = new ScopedSettingsStore(ScopedSettingsStore.DefaultRoot, ScopedSettingsStore.DefaultLegacyPath);
+                PillStyleWatcher styles = new PillStyleWatcher(store.PeekGlobal, solutionPath == null ? null : () => store.PeekSolution(solutionPath));
+                Thread settings = new Thread(() =>
+                {
+                    while (Volatile.Read(ref measuring))
+                    {
+                        if (styles.TryPoll(out string styleLine))
+                            dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (!PillHostProtocol.TryParse(styleLine, out PillHostCommand command)) return;
+                                PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, null, () => SystemParameters.HighContrast);
+                                if (controller.Faulted) Finish(2);
+                            }));
+                        Thread.Sleep(SettingsIntervalMilliseconds);
+                    }
+                })
+                { IsBackground = true, Name = "PillHostSettings" };
+                settings.Start();
+            }
 
             if (chatWindow != IntPtr.Zero)
             {

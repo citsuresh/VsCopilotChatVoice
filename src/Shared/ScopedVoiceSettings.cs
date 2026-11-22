@@ -229,6 +229,11 @@ internal sealed class ScopedSettingsStore
         return Read(path);
     }
 
+    // Read-only views for other processes (the pill host): no lock file, no directory creation and no legacy import, so they
+    // never write settings. Safe without the lock because Save publishes each file atomically. Revision 0 = not saved yet.
+    internal VoiceScopeSnapshot PeekGlobal() => Read(GlobalPath);
+    internal VoiceScopeSnapshot PeekSolution(string solution) => Read(SolutionPath(solution));
+
     internal VoiceScopeSnapshot UpdateGlobal(VoiceSettingsPatch patch) => Update(GlobalPath, patch, true);
     internal VoiceScopeSnapshot UpdateSolution(string solution, VoiceSettingsPatch patch) => Update(SolutionPath(solution), patch, false);
 

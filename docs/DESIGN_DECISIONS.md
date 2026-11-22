@@ -1175,3 +1175,18 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
   (not tied to the textbox the user chose as the anchor).
 - **Consequence:** `WouldCoverDraft` is no longer produced (the enum value stays). Tests for the 200% DPI, shallow-anchor,
   draft-boundary and real single-line cases now expect an overhang. Live painting still needs approval.
+
+## 2026-11-22 - The pill host reads the saved look itself
+
+- **Decision:** Instead of a separate launcher process relaying `style` lines, the anchored host modes poll the saved
+  settings (`PillStyleWatcher`) and apply them through the same `style` protocol path. The launcher that starts the host
+  remains a separate, unbuilt item and only passes `--chat-hwnd` and `--solution`.
+- **Read-only:** `ScopedSettingsStore.PeekGlobal/PeekSolution` read without the lock file, without creating folders and
+  without the legacy import that `ReadGlobal` performs, so a host started before the VSIX can never lock in a default
+  global file. Reading without the lock is safe because `Save` publishes atomically.
+- **Limits:** The window-scope override exists only inside one VS window, so the host sees global and solution scope only.
+  A malformed or invalid file keeps the current look. `--solution` must be an absolute .sln/.slnx path, else exit 4.
+- **Alternatives rejected:** The VSIX sending `style` (it must not reference the host or pill); a launcher relaying lines
+  (a second process and protocol hop for no gain); the host calling `ReadGlobal`/`Load` (they write on first use).
+- **Verification:** `--pill-style-probe` 25 assertions with fake readers and one isolated temporary store; all other pill
+  probes and `--settings-probe` still pass; isolated PillHost and VSIX builds succeed. Nothing was painted.

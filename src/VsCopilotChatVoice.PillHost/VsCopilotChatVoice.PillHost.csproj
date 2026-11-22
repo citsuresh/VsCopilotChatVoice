@@ -11,6 +11,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\VsCopilotChatVoice.Pill\VsCopilotChatVoice.Pill.csproj" />
+    <Compile Include="..\Shared\PillStyleWatcher.cs" Link="Shared\PillStyleWatcher.cs" />
+    <Compile Include="..\Shared\SettingsIdentity.cs" Link="Shared\SettingsIdentity.cs" />
+    <Compile Include="..\Shared\ScopedVoiceSettings.cs" Link="Shared\ScopedVoiceSettings.cs" />
+    <Compile Include="..\Shared\ReaderDocument.cs" Link="Shared\ReaderDocument.cs" />
+    <Compile Include="..\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
   </ItemGroup>

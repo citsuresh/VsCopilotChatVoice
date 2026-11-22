@@ -126,8 +126,8 @@ reply, Deny outcome, second chat, very long transcript.
 - [ ] Phase 4: external VoiceType-derived capture/transcription/pill, model discovery and
   atomic recording ownership. Engine/models are external; no model downloads.
   Phase4a capture library and external synthetic/hardware probes are implemented, unbundled and unwired.
-  Synthetic 218 (after approved audit fixes R1/F1)/all fourteen preserved routes pass; the approved hardware probe (before R1; not re-probed) returned1.65seconds/
-  52,800bytes and deleted its WAV. Audit findings R1/R2 and re-audit findings F1-F5 fixed. Full Phase4 remains unchecked:
+  Synthetic 218 (after approved audit fixes R1/F1)/all fourteen preserved routes pass; the approved hardware probe returned1.65seconds/
+  52,800bytes and deleted its WAV; the post-R1/F1 re-probe returned 1.60 seconds/51,200 bytes (RMS 0.0246, peak 0.268). Audit findings R1/R2 and re-audit findings F1-F5 fixed. Full Phase4 remains unchecked:
   transcription/model discovery/pill and production ownership integration are not implemented.
 - [ ] Phase 5: mouse/optional Ctrl modes, cancellation and safe originating-chat insert/send.
 - [ ] Phase 6: verified reply delivery, remembered Speaker, queue policies and captured history.

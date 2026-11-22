@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[##########----------] 52%` — 29 of 56 checklist items complete.
+**Progress:** `[############--------] 59%` — 38 of 64 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Update the progress
@@ -57,13 +57,23 @@ bar and fraction whenever an item changes state.
 - [x] Delete temporary recording after the probe.
 - [x] No model downloads, bundled Whisper binaries or bundled models.
 - [x] Defer transcription until a user-provided engine and model path are explicitly available.
-- [ ] Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready); the recorded 1.65 s result predates them.
+- [x] Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
+
+## Phase 4b - Transcription, pill and model discovery (not started)
+
+- [ ] Source permission and required notices recorded for any further VoiceType code copied (no tracked LICENSE/NOTICE found).
+- [ ] External transcription runner: bounded cancellable process, concurrent output drains, explicit success contract, no silent fallback.
+- [ ] Engine and model discovery/validation from a user-provided path; refuse missing or invalid models; no bundled binaries, models or downloads.
+- [ ] Amplitude/waveform feedback shared by the toolbar Mic button and the pill.
+- [ ] External non-focus-stealing pill anchored to the originating chat; hidden when misplaced; DPI and High Contrast preserved; invalid settings reported.
+- [ ] Pill error/clipboard-fallback messages last at least 10 seconds; cancellation acknowledgements are brief.
+- [ ] Manual live-microphone capture and transcription acceptance in an experimental VS instance.
 
 ## Phase 5 - Input gestures and safe insertion
 
 - [x] Pure hold/toggle/Right-Ctrl gesture state model and cancellation rules.
 - [x] Current-user recording ownership primitive and contention/abandonment checks.
-- [ ] Production microphone capture and transcription wiring.
+- [ ] Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b).
 - [ ] Safe originating-chat draft insertion/send policy with authoritative native contract or approved fallback.
 - [ ] No overwrite of changed drafts; explicit recovery for unreachable originating chats.
 

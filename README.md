@@ -639,7 +639,7 @@ Synthetic capture passes 218 assertions, including a model of NAudio's deferred 
 Stop/Cancel and a loop that never starts), the exact 100 ms/3,200-byte and three-second/96,000-byte
 ceilings, WAV contents, RMS/peak, all cancellation phases, source faults and cleanup. The disabled
 hardware gate refuses without opening the microphone. The approved default-device probe returned
-1.65 seconds/52,800 bytes with valid levels (measured before the R1 Ready change; not re-probed); its temporary WAV was deleted. Only duration/bytes/levels
+1.65 seconds/52,800 bytes with valid levels; a re-probe after audit fixes R1/F1 (first-buffer Ready) returned 1.60 seconds/51,200 bytes, RMS 0.0246, peak 0.268 and deleted its WAV. Only duration/bytes/levels
 are printed, never audio/transcripts. All fourteen existing routes passed serially against a frozen
 Phase 3 DLL and isolated binaries (routes last run before the capture-only F1 fix); Phase 3 acceptance is not inferred from those results.
 

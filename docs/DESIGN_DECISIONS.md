@@ -932,5 +932,5 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   two-second acknowledgement timeout. `WaveInAudioSource` now publishes Ready from the first delivered
   buffer and `Start` waits for it (two-second startup limit; early stop/failure before audio fails startup).
   Stop then only reaches a running loop. A synthetic NAudio-loop model covers early Stop/Cancel and a
-  loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real-device behaviour was not re-probed. The earlier
+  loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real device was re-probed afterwards (1.60 seconds/51,200 bytes, valid levels, WAV deleted). The earlier
   statement that Ready proves native start success only is superseded.

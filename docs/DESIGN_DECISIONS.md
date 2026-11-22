@@ -1217,3 +1217,15 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   point at the faster build.
 - **Alternatives rejected:** a hardware switch inside the VSIX (breaks the clean-VSIX rule); keeping the WAV for debugging
   (private audio).
+
+## 2026-11-22 - The pill host hit-tests the pill's own rectangle, not only the textbox
+- **Decision:** `PillHostController` takes an optional `boundsCovered` check and, after computing a visible placement, hides
+  the pill when it reports the final rectangle covered. The host wires it to `PillChatReader.IsRectCovered`, the same
+  `WindowFromPoint` rule the textbox poll uses (a point owned by another process's window, or by none, counts as covered).
+- **Why:** the poll samples only inside the textbox, but the topmost pill can overhang it or sit in the strip above it, so a
+  window covering only that strip left the pill floating over it. Running the check at render time also shortens the lag from
+  the 250 ms poll to the 50 ms level cadence while listening. It uses no UI Automation, so it is safe on the dispatcher thread.
+- **Alternatives rejected:** owner-based z-order (the pill is a separate process and window; owning it needs the chat window
+  in the pill's process); sampling a fixed band around the textbox (guesses the pill size and mis-hides near window edges).
+- **Live result (2026-11-22, Exp, 150%):** a topmost non-activating window over only the strip above the textbox left the old
+  host's pill visible and hid the new host's. The check is sample-based: a cover that misses every sample point is not seen.

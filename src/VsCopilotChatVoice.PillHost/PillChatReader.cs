@@ -186,6 +186,16 @@ internal sealed class PillChatReader
         return false;
     }
 
+    // The same hit test for the pill's own rectangle. Reads no UI Automation state, so it is safe on the dispatcher thread;
+    // an unreadable window is treated as covered so the pill hides.
+    internal bool IsRectCovered(PillRect rect)
+    {
+        if (!IsWindow(window)) return true;
+        IntPtr root = GetAncestor(window, GaRoot);
+        if (root == IntPtr.Zero) root = window;
+        return IsCovered(root, rect);
+    }
+
     private const uint GaRoot = 2;
     private const uint MonitorDefaultToNearest = 2;
 

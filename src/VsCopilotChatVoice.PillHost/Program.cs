@@ -74,10 +74,13 @@ internal static class Program
             Stopwatch clock = Stopwatch.StartNew();
             PillAppearanceResult appearance = PillAppearance.Resolve(null, PillAppearance.DefaultOpacity, SystemHighContrast());
             PillMeasurementCache measurements = new PillMeasurementCache();
+            // Set once the chat reader exists (anchored to a window); without one there is nothing to be covered against.
+            PillChatReader? coverReader = null;
             PillHostController controller = new PillHostController(window,
                 () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.Get(clock.ElapsedMilliseconds)),
                 () => Volatile.Read(ref level),
-                appearance, PillWindow.WidthDipFor, PillWindow.PillHeightDip);
+                appearance, PillWindow.WidthDipFor, PillWindow.PillHeightDip,
+                boundsCovered: rect => coverReader != null && coverReader.IsRectCovered(rect));
 
             Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
             void Finish(int code)
@@ -163,6 +166,7 @@ internal static class Program
             if (chatWindow != IntPtr.Zero)
             {
                 PillChatReader chat = new PillChatReader(chatWindow, Process.GetCurrentProcess().Id);
+                coverReader = chat;
                 PillChatPoller poller = new PillChatPoller(chat.Read, measurements);
                 Thread measurer = new Thread(() =>
                 {

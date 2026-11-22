@@ -32,11 +32,15 @@ internal sealed class PillHostController
     private bool highContrast;
     private readonly PillModel model = new PillModel();
     private readonly PillLevelPoller poller;
+    // Optional: true when another window covers the final pill rectangle (the textbox poll only samples inside the textbox, so
+    // a window covering just the overhang or the strip above it would otherwise leave the topmost pill floating over it).
+    private readonly Func<PillRect, bool>? boundsCovered;
 
     internal PillHostController(IPillSurface surface, Func<PillPlacementInput?> placementSource, Func<double> levelSource,
         PillAppearanceResult appearance, Func<PillState, double> widthDipFor, double heightDip,
-        long levelIntervalMilliseconds = PillLevelPoller.DefaultIntervalMilliseconds)
+        long levelIntervalMilliseconds = PillLevelPoller.DefaultIntervalMilliseconds, Func<PillRect, bool>? boundsCovered = null)
     {
+        this.boundsCovered = boundsCovered;
         this.surface = surface ?? throw new ArgumentNullException(nameof(surface));
         this.placementSource = placementSource ?? throw new ArgumentNullException(nameof(placementSource));
         if (levelSource == null) throw new ArgumentNullException(nameof(levelSource));
@@ -159,6 +163,11 @@ internal sealed class PillHostController
             input.PillWidthDip = widthDipFor(current.State);
             input.PillHeightDip = heightDip;
             PillPlacementResult placement = PillPlacement.Compute(input);
+            if (placement.Visible && boundsCovered != null && boundsCovered(placement.Bounds))
+            {
+                surface.Hide();
+                return;
+            }
             surface.Apply(current, placement, appearance, advanceWaveform);
         }
         catch (Exception)

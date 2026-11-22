@@ -55,11 +55,22 @@ internal static class PillHostRegressionTests
         internal bool ThrowLevel;
         internal bool ThrowPlacement;
         internal int LevelReads;
+        internal bool Covered;
+        internal bool ThrowCovered;
+        internal readonly List<PillRect> CoverageAsked = new List<PillRect>();
 
-        internal Rig(bool highContrast = false)
+        internal Rig(bool highContrast = false, bool withCoverage = false)
         {
             PillAppearanceResult appearance = PillAppearance.Resolve(null, 0.9, highContrast);
-            Controller = new PillHostController(Surface, PlacementSource, LevelSource, appearance, state => state == PillState.Listening ? 180 : 300, 44);
+            Controller = new PillHostController(Surface, PlacementSource, LevelSource, appearance, state => state == PillState.Listening ? 180 : 300, 44,
+                boundsCovered: withCoverage ? new Func<PillRect, bool>(CoverageSource) : null);
+        }
+
+        private bool CoverageSource(PillRect rect)
+        {
+            CoverageAsked.Add(rect);
+            if (ThrowCovered) throw new InvalidOperationException("coverage failed");
+            return Covered;
         }
 
         private PillPlacementInput? PlacementSource()
@@ -208,6 +219,41 @@ internal static class PillHostRegressionTests
         Check(rig.Controller.Refresh() && rig.Surface.Last.Placement.Visible, "The pill returns when the textbox can be measured again");
     }
 
+    // The textbox poll only samples inside the textbox, so the host also asks whether the pill's final rectangle is covered.
+    private static void BoundsCoverage()
+    {
+        Rig plain = new Rig();
+        plain.Controller.Start(Guid.NewGuid(), PillHint.None, 0);
+        Check(plain.Surface.Last.Placement.Visible && plain.CoverageAsked.Count == 0, "Without a coverage check the pill is drawn as before");
+
+        Rig rig = new Rig(withCoverage: true);
+        Guid a = Guid.NewGuid();
+        Check(rig.Controller.Start(a, PillHint.None, 0), "Start is accepted with a coverage check");
+        Check(rig.CoverageAsked.Count == 1 && rig.CoverageAsked[0].Equals(rig.Surface.Last.Placement.Bounds), "The check receives exactly the rectangle that is drawn");
+        Check(rig.Surface.Last.Placement.Visible && rig.Surface.Hides == 0, "An uncovered pill is drawn");
+
+        rig.Controller.Ready(a);
+        int drawn = rig.Surface.Applied.Count;
+        int hides = rig.Surface.Hides;
+        rig.Covered = true;
+        Check(rig.Controller.Refresh() && rig.Surface.Applied.Count == drawn && rig.Surface.Hides == hides + 1, "A covered pill rectangle hides the pill instead of drawing it");
+        Check(rig.Controller.Current.State == PillState.Listening && !rig.Controller.Faulted, "Covering does not end the request or fault the host");
+        rig.Level = 0.4;
+        Check(rig.Controller.Tick(1000) && rig.Surface.Applied.Count == drawn && rig.Surface.Hides == hides + 2, "A level sample while covered stays hidden and is still sampled");
+
+        rig.Covered = false;
+        Check(rig.Controller.Refresh() && rig.Surface.Applied.Count == drawn + 1 && rig.Surface.Last.Placement.Visible, "The pill returns when the rectangle is uncovered");
+
+        int asked = rig.CoverageAsked.Count;
+        rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 400, 400), DraftKnown = true, VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
+        rig.Controller.Refresh();
+        Check(rig.CoverageAsked.Count == asked && !rig.Surface.Last.Placement.Visible, "A placement that already hides the pill is not hit-tested");
+
+        rig.Input = new PillPlacementInput { Anchor = new PillRect(100, 100, 800, 300), DraftKnown = true, VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
+        rig.ThrowCovered = true;
+        Check(!rig.Controller.Refresh() && rig.Controller.Faulted && rig.Controller.Current.State == PillState.Hidden, "A failing coverage check hides the pill and faults the host");
+    }
+
     private static void Failures()
     {
         Rig levelFault = new Rig();
@@ -304,6 +350,7 @@ internal static class PillHostRegressionTests
             Lifecycle();
             Notices();
             Placement();
+            BoundsCoverage();
             Failures();
             HighContrastChange();
         }

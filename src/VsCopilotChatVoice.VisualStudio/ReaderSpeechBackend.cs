@@ -55,14 +55,18 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
         private readonly SpeechWorkerHost host;
         private readonly Func<SpeechOptionsSnapshot>? optionsProvider;
         private readonly Func<AudioPolicySettings>? audioPolicyProvider;
+        // Keeps other audio ducked across the short gap between consecutive paragraphs.
+        private static readonly TimeSpan CompletionReleaseGrace = TimeSpan.FromMilliseconds(2000);
+        private readonly object audioLock = new object();
         private AudioPolicyScope? audioScope;
+        private long audioTicket;
         internal Session(SpeechWorkerHost host, Func<SpeechOptionsSnapshot>? optionsProvider,
             Func<AudioPolicySettings>? audioPolicyProvider)
         {
             this.host = host;
             this.optionsProvider = optionsProvider;
             this.audioPolicyProvider = audioPolicyProvider;
-            host.Completed += generation => ReleaseAudio();
+            host.Completed += generation => ScheduleRelease();
             host.Faulted += error => ReleaseAudio();
         }
         public event Action<long, int> Progress { add { host.Progress += value; } remove { host.Progress -= value; } }
@@ -70,10 +74,9 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
         public event Action<string> Faulted { add { host.Faulted += value; } remove { host.Faulted -= value; } }
         public Task<long> SpeakAsync(string text, CancellationToken cancellation)
         {
-            ReleaseAudio();
             try
             {
-                if (audioPolicyProvider != null) audioScope = AudioPolicyScope.Begin(audioPolicyProvider(), host.WorkerProcessId);
+                BeginOrKeepAudio();
                 SpeechOptionsSnapshot? options = optionsProvider == null ? null : optionsProvider();
                 return options == null ? host.SpeakAsync(text, cancellation) : host.SpeakWithOptionsAsync(text, options, cancellation);
             }
@@ -91,10 +94,39 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
             try { return await host.CancelAsync().ConfigureAwait(false); }
             finally { ReleaseAudio(); }
         }
-        private void ReleaseAudio()
+        private void BeginOrKeepAudio()
         {
-            AudioPolicyScope? scope = audioScope;
-            audioScope = null;
+            if (audioPolicyProvider == null) return;
+            lock (audioLock)
+            {
+                audioTicket++;
+                if (audioScope == null) audioScope = AudioPolicyScope.Begin(audioPolicyProvider(), host.WorkerProcessId);
+            }
+        }
+        private void ScheduleRelease()
+        {
+            long ticket;
+            lock (audioLock)
+            {
+                if (audioScope == null) return;
+                ticket = ++audioTicket;
+            }
+            Task.Delay(CompletionReleaseGrace).ContinueWith(_ =>
+            {
+                try { ReleaseAudio(ticket); }
+                catch { }
+            }, TaskScheduler.Default);
+        }
+        private void ReleaseAudio(long? onlyIfTicket = null)
+        {
+            AudioPolicyScope? scope;
+            lock (audioLock)
+            {
+                if (onlyIfTicket.HasValue && onlyIfTicket.Value != audioTicket) return;
+                audioTicket++;
+                scope = audioScope;
+                audioScope = null;
+            }
             if (scope != null) scope.Dispose();
         }
         public void Dispose()

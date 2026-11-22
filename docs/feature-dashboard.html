@@ -37,17 +37,17 @@ code{font-family:Consolas,monospace;font-size:12px;background:var(--track);paddi
 @media (prefers-reduced-motion:reduce){.flash,.dot,.sw.a,li.a:before{animation:none}}
 </style></head><body><div class="wrap"><input type="checkbox" id="hc" class="hc" checked>
 <div class="hero"><h1>VsCopilotChatVoice feature progress</h1>
-<div class="sub">Generated 2026-11-22 20:51 from docs\FEATURE_CHECKLIST.md. Regenerate with scripts\agent\New-FeatureDashboard.ps1.</div>
+<div class="sub">Generated 2026-11-22 21:22 from docs\FEATURE_CHECKLIST.md. Regenerate with scripts\agent\New-FeatureDashboard.ps1.</div>
 <div class="legend"><span><i class="sw d"></i>Done</span><span><i class="sw a"></i>In progress (flashing)</span><span><i class="sw b"></i>Blocked</span><span><i class="sw o"></i>Open</span></div></div>
 <div class="toolbar"><label class="tog" for="hc"><i></i>Hide completed</label><span class="rf"><button type="button" id="rn" title="Reload this page from disk now">Refresh now</button><label for="ri">Auto refresh</label><select id="ri"><option value="0">Off</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">1 min</option><option value="300">5 min</option></select><span id="rc"></span><span>loaded <b id="lt"></b></span></span></div>
 <div class="stats">
-<div class="tile ring"><div class="ring-c" style="--p1:71%;--p2:73%;--p3:78%"><b>71%</b></div><div><div class="n">79<small style="font-size:14px;color:var(--muted)"> / 110</small></div><div class="l">items complete</div></div></div>
-<div class="tile a"><div class="n"><i class="dot"></i>3</div><div class="l">in progress now (Phase 3, Phase 5, Phase 7)</div></div>
+<div class="tile ring"><div class="ring-c" style="--p1:76%;--p2:77%;--p3:82%"><b>76%</b></div><div><div class="n">84<small style="font-size:14px;color:var(--muted)"> / 110</small></div><div class="l">items complete</div></div></div>
+<div class="tile a"><div class="n"><i class="dot"></i>2</div><div class="l">in progress now (Phase 5, Phase 7)</div></div>
 <div class="tile b"><div class="n">6</div><div class="l">blocked (Phase 4b, Phase 5)</div></div>
-<div class="tile o"><div class="n">22</div><div class="l">open</div></div>
-<div class="tile d"><div class="n">2<small style="font-size:14px;color:var(--muted)"> / 8</small></div><div class="l">phases complete</div></div>
+<div class="tile o"><div class="n">18</div><div class="l">open</div></div>
+<div class="tile d"><div class="n">4<small style="font-size:14px;color:var(--muted)"> / 8</small></div><div class="l">phases complete</div></div>
 </div>
-<div class="card"><div class="row"><span class="pt">Overall</span><span class="cnt">79 done &middot; 3 in progress (Phase 3, Phase 5, Phase 7) &middot; 6 blocked (Phase 4b, Phase 5) &middot; 22 open</span></div><div class="bar big"><span class="d" style="width:71%"></span><span class="a flash" style="width:2%"></span><span class="b" style="width:5%"></span></div></div>
+<div class="card"><div class="row"><span class="pt">Overall</span><span class="cnt">84 done &middot; 2 in progress (Phase 5, Phase 7) &middot; 6 blocked (Phase 4b, Phase 5) &middot; 18 open</span></div><div class="bar big"><span class="d" style="width:76%"></span><span class="a flash" style="width:1%"></span><span class="b" style="width:5%"></span></div></div>
 <div class="card blk"><h2>Blocked - needs attention</h2><ul>
 <li class="b"><b>Phase 4b</b>: Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. Pill side done (level, poller, controller <code>Controller.Level</code>, host waveform); the mic-button side is blocked on the Phase 5 capture lifecycle (see the mic button fill item below).</li>
 <li class="b"><b>Phase 4b</b>: Mic button amplitude fill driven from <code>CaptureSession.Level</code> (polled timer, stops and resets when not recording). Blocked on Phase 5; parked by the user 2026-11-22 until the Phase 5 capture lifecycle is wired: the VSIX cannot reference Capture, so the level needs a channel from the external process.</li>
@@ -57,7 +57,6 @@ code{font-family:Consolas,monospace;font-size:12px;background:var(--track);paddi
 <li class="b"><b>Phase 5</b>: Manual live acceptance: dictate into a real chat, edit-while-transcribing, switch chats mid-request, cancel, and failure recovery. Blocked: requires wired production adapters/lifecycle and explicit live microphone/insertion/send approval.</li>
 </ul></div>
 <div class="card act"><h2>In progress</h2><ul>
-<li class="a"><b>Phase 3</b>: Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in <code>AudioPolicy</code>; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.</li>
 <li class="a"><b>Phase 5</b>: Live Left-Ctrl observer-only check in Exp 0.5.7 (fake capture, no microphone or delivery): gated relaunch verified with zero package errors; chat attachment, fake readiness, hold/release finalization, repeated key-down suppression, focus-loss cancellation and no late finalization verified (2026-11-22, user-run, zero package errors); the user confirmed the chat draft stayed empty and unchanged. Direct Esc cancellation is unverified: Ctrl+Esc opens the Windows Start menu, so the gesture reached focus-loss cancellation instead (Esc handling stays covered by offline tests only).</li>
 <li class="a"><b>Phase 7</b>: Failure and cleanup review: killed worker, killed pill, engine crash, microphone unplugged and Visual Studio exit leave no stray process, recording or temp file. Code review plus a live no-microphone check (fake engine, real runner and pill host on Exp) PASSED for: runner killed with and without the pill (engine and host both exit), pill host killed mid-request (runner finishes, no engine left), engine killed externally, engine failure; no stray runner, host, engine or temp file afterwards. Open: microphone unplug needs hardware (code path deletes the partial WAV); Visual Studio exit is covered by the host exiting when the chat window is gone, not yet tested live. Fixed offline (voice-runner probe 193 assertions): F1, each record run sweeps <code>vcv-record-&lt;32 hex&gt;.wav</code> temp files older than one hour (younger or differently named files are never touched), and F2, a <code>TimeoutException</code> from capture cleanup or the stop acknowledgement is now a failed recording with the wave deleted.</li>
 </ul></div>
@@ -70,11 +69,10 @@ code{font-family:Consolas,monospace;font-size:12px;background:var(--track);paddi
 <li class="d">Read-only metadata contract with explicit unsupported capability reporting.</li>
 <li class="d">Actual-DLL regression coverage and official isolated Exp verification.</li>
 </ul></details></div>
-<div class="card phase p">
-<div class="row"><span class="pt">Phase 2<small>Native reader and external speech</small></span><span><span class="badge p">In progress</span><span class="cnt">6/7 &middot; 85%</span></span></div>
-<div class="bar"><span class="d" style="width:85%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
-<details open><summary>1 remaining (0 in progress), 6 done</summary><ul>
-<li class="o">Full native/live-reply acceptance; real reply reopen and live Concise/Detailed acceptance are deferred to Phase 6.</li>
+<div class="card phase c">
+<div class="row"><span class="pt">Phase 2<small>Native reader and external speech</small></span><span><span class="badge c">Complete</span><span class="cnt">6/6 &middot; 100%</span></span></div>
+<div class="bar"><span class="d" style="width:100%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details><summary>0 remaining (0 in progress), 6 done</summary><ul>
 <li class="d">Shared speech-free reader model/navigation/preference extraction.</li>
 <li class="d">External speech worker with pause/resume/seek/cancel lifecycle.</li>
 <li class="d">Native VS Tool Window presentation with float-first VS-managed layout.</li>
@@ -82,14 +80,10 @@ code{font-family:Consolas,monospace;font-size:12px;background:var(--track);paddi
 <li class="d">Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.</li>
 <li class="d">Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.</li>
 </ul></details></div>
-<div class="card phase p">
-<div class="row"><span class="pt">Phase 3<small>Settings</small></span><span><span class="badge p flash">In progress</span><span class="cnt">17/21 &middot; 80% &middot; 1 in progress</span></span></div>
-<div class="bar"><span class="d" style="width:80%"></span><span class="a flash" style="width:4%"></span><span class="b" style="width:0%"></span></div>
-<details open><summary>4 remaining (1 in progress), 17 done</summary><ul>
-<li class="a">Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in <code>AudioPolicy</code>; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.</li>
-<li class="o">Manual audible Preview and selected voice/rate/volume acceptance.</li>
-<li class="o">Manual theme, DPI, High Contrast, focus and accessibility acceptance.</li>
-<li class="o">Final local commit review and Phase 3 commit.</li>
+<div class="card phase c">
+<div class="row"><span class="pt">Phase 3<small>Settings</small></span><span><span class="badge c">Complete</span><span class="cnt">22/22 &middot; 100%</span></span></div>
+<div class="bar"><span class="d" style="width:100%"></span><span class="a" style="width:0%"></span><span class="b" style="width:0%"></span></div>
+<details><summary>0 remaining (0 in progress), 22 done</summary><ul>
 <li class="d">Scoped storage model: global, solution and temporary VS-window scopes.</li>
 <li class="d">Precedence and inheritance: window &gt; solution &gt; global &gt; built-in.</li>
 <li class="d">Clear inherited/overridden state and global restore defaults.</li>
@@ -107,6 +101,11 @@ code{font-family:Consolas,monospace;font-size:12px;background:var(--track);paddi
 <li class="d">Settings button wiring; Mic and Speaker remain disabled.</li>
 <li class="d">Actual-DLL regression routes and no-deploy MSBuild verification.</li>
 <li class="d">Official isolated Exp installation and package-load verification for 0.5.7. Evidence: installed in Exp 063a2394 with the installed DLL hash matching the build (2026-11-22); the gated Exp relaunch and the later 0.5.8/0.5.9 relaunches logged zero package errors, and the user confirmed Settings persistence (Hold key) in the installed 0.5.7.</li>
+<li class="d">Manual audible Preview and selected voice/rate/volume acceptance (verified manually by the user, 2026-11-22).</li>
+<li class="d">Manual duck/suppress and prior-volume restoration acceptance (Settings Preview verified manually by the user in Exp 0.5.10, 2026-11-22; failed-restore reporting fix in <code>6364e04</code>).</li>
+<li class="d">Reader playback applies the audio policy. The native reader ducks other audio but ducked its own voice from paragraph 2: <code>IAudioSessionControl2</code> in <code>AudioPolicy</code> omitted two base-interface slots, so <code>GetProcessId</code> returned garbage and the worker exclusion never matched; fixed (Exp 0.5.12). Other audio also briefly un-ducked in the paragraph gap; a 2 s release grace now bridges it (Exp 0.5.13). Both verified manually by the user (2026-11-22).</li>
+<li class="d">Manual theme, DPI, High Contrast, focus and accessibility acceptance (verified manually by the user, 2026-11-22).</li>
+<li class="d">Final local commit review and Phase 3 commit (<code>8915abb</code>).</li>
 </ul></details></div>
 <div class="card phase c">
 <div class="row"><span class="pt">Phase 4a<small>External capture probe</small></span><span><span class="badge c">Complete</span><span class="cnt">9/9 &middot; 100%</span></span></div>

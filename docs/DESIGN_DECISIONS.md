@@ -1325,3 +1325,16 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
 - **Decision:** when applying a duck/mute fails part-way, the already-captured session is restored and untracked only if the restore succeeds. If the restore itself fails (COM, invalid cast or Win32 error) the session stays tracked so `Dispose` retries it, and an `IOException` carrying both errors (`AggregateException`) is thrown. Any other restore error rethrows the original apply error.
 - **Why:** the old `catch { }` removed the session from tracking first and ignored the restore failure, so other applications could stay ducked or muted with no report and no retry. `IOException` is used because the callers already map COM, invalid cast and Win32 errors to it; an `AggregateException` would have escaped them.
 - **Verification:** extension project builds with no errors in the isolated copy; there is no offline test for `AudioPolicy` (needs real audio sessions), so manual duck/suppress acceptance (checklist, Phase 3) stays open. Ships with the next VSIX version (0.5.10, Exp only).
+
+## 2026-11-22 - AudioPolicy COM layout: IAudioSessionControl2 must include the base notification slots
+- **Context:** In the native reader, paragraph 1 ducked only other apps, but paragraph 2 ducked the reader's own voice.
+- **Cause:** The hand-declared `IAudioSessionControl2` skipped `RegisterAudioSessionNotification` and `UnregisterAudioSessionNotification` (the last two `IAudioSessionControl` methods), shifting every later vtable slot, so `GetProcessId` returned garbage (read-only probe: pids like 1563900336). The pid 0, VS-process and worker exclusions never matched once the worker's session existed (it does not yet exist on paragraph 1).
+- **Decision:** Declare the two slots. Confirmed with the read-only `scripts\agent\Watch-AudioSessions.ps1`, which then shows real pids. User-verified in Exp 0.5.12.
+- **Alternatives rejected:** Excluding by executable name or process tree (hides the layout bug); skipping Begin/Release between paragraphs (not the cause).
+
+## 2026-11-22 - Reader keeps the audio policy across consecutive paragraphs
+- **Context:** User-verified in Exp 0.5.12: between paragraphs other audio briefly returned to full volume, then ducked again.
+- **Cause:** `ReaderSpeechBackend.Session` released the policy on every worker `Completed` event and re-applied it on the next `SpeakAsync`; the controller reuses the same session for the next paragraph, so only the gap was audible.
+- **Decision:** On `Completed`, release after a 2 s grace delay; `SpeakAsync` cancels the pending release (ticket check) and reuses the live scope. Fault, Cancel, Stop and Dispose still release immediately; the last paragraph releases after the grace delay.
+- **Alternatives rejected:** Holding the scope for the whole controller lifetime (would keep other audio ducked after playback finishes); releasing in the controller (the audio policy belongs to the speech backend). Settings changes made mid-playback apply on the next Play, not the next paragraph.
+- **Verification:** Builds clean; reader playback probe 220 assertions pass; 0.5.13 (HEAD plus this and the COM-layout fix) installed in Exp only. Manual check pending.

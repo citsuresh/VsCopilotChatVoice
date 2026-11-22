@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-22 20:51 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-22 21:22 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 71% (79 of 110 complete, 3 in progress (Phase 3, Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟦🟥⬜
+**Overall: 76% (84 of 110 complete, 2 in progress (Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟥
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -17,15 +17,14 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 
 ## 🔵 In progress
 
-- 🟦 **Phase 3**: Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
 - 🟦 **Phase 5**: Live Left-Ctrl observer-only check in Exp 0.5.7 (fake capture, no microphone or delivery): gated relaunch verified with zero package errors; chat attachment, fake readiness, hold/release finalization, repeated key-down suppression, focus-loss cancellation and no late finalization verified (2026-11-22, user-run, zero package errors); the user confirmed the chat draft stayed empty and unchanged. Direct Esc cancellation is unverified: Ctrl+Esc opens the Windows Start menu, so the gesture reached focus-loss cancellation instead (Esc handling stays covered by offline tests only).
 - 🟦 **Phase 7**: Failure and cleanup review: killed worker, killed pill, engine crash, microphone unplugged and Visual Studio exit leave no stray process, recording or temp file. Code review plus a live no-microphone check (fake engine, real runner and pill host on Exp) PASSED for: runner killed with and without the pill (engine and host both exit), pill host killed mid-request (runner finishes, no engine left), engine killed externally, engine failure; no stray runner, host, engine or temp file afterwards. Open: microphone unplug needs hardware (code path deletes the partial WAV); Visual Studio exit is covered by the host exiting when the chat window is gone, not yet tested live. Fixed offline (voice-runner probe 193 assertions): F1, each record run sweeps `vcv-record-<32 hex>.wav` temp files older than one hour (younger or differently named files are never touched), and F2, a `TimeoutException` from capture cleanup or the stop acknowledgement is now a failed recording with the wave deleted.
 
 | | Phase | Done | Progress |
 | --- | --- | --- | --- |
 | ✅ | Phase 1 - Metadata foundation | 4/4 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
-| 🔵 | Phase 2 - Native reader and external speech | 6/7 | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ 85% |
-| 🔵 | Phase 3 - Settings | 17/21 (+1 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟦⬜ 80% |
+| ✅ | Phase 2 - Native reader and external speech | 6/6 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
+| ✅ | Phase 3 - Settings | 22/22 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔴 | Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items) | 28/31 (2 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥 90% |
 | 🔴 | Phase 5 - Input gestures and safe insertion | 14/21 (+1 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟦🟥🟥 66% |
@@ -39,9 +38,8 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Read-only metadata contract with explicit unsupported capability reporting.
 - ✅ Actual-DLL regression coverage and official isolated Exp verification.
 
-## 🔵 Phase 2 - Native reader and external speech - 6/7
+## ✅ Phase 2 - Native reader and external speech - 6/6
 
-- ⬜ Full native/live-reply acceptance; real reply reopen and live Concise/Detailed acceptance are deferred to Phase 6.
 - ✅ Shared speech-free reader model/navigation/preference extraction.
 - ✅ External speech worker with pause/resume/seek/cancel lifecycle.
 - ✅ Native VS Tool Window presentation with float-first VS-managed layout.
@@ -49,12 +47,8 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.
 - ✅ Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.
 
-## 🔵 Phase 3 - Settings - 17/21
+## ✅ Phase 3 - Settings - 22/22
 
-- 🟦 Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
-- ⬜ Manual audible Preview and selected voice/rate/volume acceptance.
-- ⬜ Manual theme, DPI, High Contrast, focus and accessibility acceptance.
-- ⬜ Final local commit review and Phase 3 commit.
 - ✅ Scoped storage model: global, solution and temporary VS-window scopes.
 - ✅ Precedence and inheritance: window > solution > global > built-in.
 - ✅ Clear inherited/overridden state and global restore defaults.
@@ -72,6 +66,11 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Settings button wiring; Mic and Speaker remain disabled.
 - ✅ Actual-DLL regression routes and no-deploy MSBuild verification.
 - ✅ Official isolated Exp installation and package-load verification for 0.5.7. Evidence: installed in Exp 063a2394 with the installed DLL hash matching the build (2026-11-22); the gated Exp relaunch and the later 0.5.8/0.5.9 relaunches logged zero package errors, and the user confirmed Settings persistence (Hold key) in the installed 0.5.7.
+- ✅ Manual audible Preview and selected voice/rate/volume acceptance (verified manually by the user, 2026-11-22).
+- ✅ Manual duck/suppress and prior-volume restoration acceptance (Settings Preview verified manually by the user in Exp 0.5.10, 2026-11-22; failed-restore reporting fix in `6364e04`).
+- ✅ Reader playback applies the audio policy. The native reader ducks other audio but ducked its own voice from paragraph 2: `IAudioSessionControl2` in `AudioPolicy` omitted two base-interface slots, so `GetProcessId` returned garbage and the worker exclusion never matched; fixed (Exp 0.5.12). Other audio also briefly un-ducked in the paragraph gap; a 2 s release grace now bridges it (Exp 0.5.13). Both verified manually by the user (2026-11-22).
+- ✅ Manual theme, DPI, High Contrast, focus and accessibility acceptance (verified manually by the user, 2026-11-22).
+- ✅ Final local commit review and Phase 3 commit (`8915abb`).
 
 ## ✅ Phase 4a - External capture probe - 9/9
 

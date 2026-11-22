@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[##############------] 71%` — 79 of 110 checklist items complete.
+**Progress:** `[###############-----] 76%` — 84 of 110 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Mark an item `[~]` while work on it has started but is not complete (shown in blue on the dashboard;
@@ -23,7 +23,7 @@ bar and fraction whenever an item changes state.
 - [x] Prepared paired Detailed/Concise fixture and paused version switching.
 - [x] Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.
 - [x] Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.
-- [ ] Full native/live-reply acceptance; real reply reopen and live Concise/Detailed acceptance are deferred to Phase 6.
+Note: full native/live-reply acceptance (real reply reopen, live Concise/Detailed) moved to Phase 6.
 
 ## Phase 3 - Settings
 
@@ -44,10 +44,11 @@ bar and fraction whenever an item changes state.
 - [x] Settings button wiring; Mic and Speaker remain disabled.
 - [x] Actual-DLL regression routes and no-deploy MSBuild verification.
 - [x] Official isolated Exp installation and package-load verification for 0.5.7. Evidence: installed in Exp 063a2394 with the installed DLL hash matching the build (2026-11-22); the gated Exp relaunch and the later 0.5.8/0.5.9 relaunches logged zero package errors, and the user confirmed Settings persistence (Hold key) in the installed 0.5.7.
-- [ ] Manual audible Preview and selected voice/rate/volume acceptance.
-- [~] Manual duck/suppress and prior-volume restoration acceptance. In progress (2026-11-22): review found that a failed restore after a failed volume change was silently ignored in `AudioPolicy`; it is now reported (IOException carrying both errors, session kept for the Dispose retry), built but not yet in an installed package. Manual audible acceptance still pending.
-- [ ] Manual theme, DPI, High Contrast, focus and accessibility acceptance.
-- [ ] Final local commit review and Phase 3 commit.
+- [x] Manual audible Preview and selected voice/rate/volume acceptance (verified manually by the user, 2026-11-22).
+- [x] Manual duck/suppress and prior-volume restoration acceptance (Settings Preview verified manually by the user in Exp 0.5.10, 2026-11-22; failed-restore reporting fix in `6364e04`).
+- [x] Reader playback applies the audio policy. The native reader ducks other audio but ducked its own voice from paragraph 2: `IAudioSessionControl2` in `AudioPolicy` omitted two base-interface slots, so `GetProcessId` returned garbage and the worker exclusion never matched; fixed (Exp 0.5.12). Other audio also briefly un-ducked in the paragraph gap; a 2 s release grace now bridges it (Exp 0.5.13). Both verified manually by the user (2026-11-22).
+- [x] Manual theme, DPI, High Contrast, focus and accessibility acceptance (verified manually by the user, 2026-11-22).
+- [x] Final local commit review and Phase 3 commit (`8915abb`).
 
 ## Phase 4a - External capture probe
 

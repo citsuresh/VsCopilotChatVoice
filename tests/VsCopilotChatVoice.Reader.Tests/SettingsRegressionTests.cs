@@ -70,7 +70,8 @@ internal static class SettingsRegressionTests
         }
         private Type Type(string name) => assembly.GetType("VsCopilotChatVoice.Settings." + name, true)!;
         private static object Construct(Type type, params object?[] args) =>
-            Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
+            Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
+                .Single(constructor => constructor.GetParameters().Length == args.Length), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, bool? concise = null, string? voice = null, int? rate = null, int? volume = null,
             int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null) =>

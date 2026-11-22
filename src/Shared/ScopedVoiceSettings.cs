@@ -175,6 +175,8 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency,
             fields.Contains(VoiceSetting.HoldKey) ? values.HoldKey : current.HoldKey);
     }
+
+    internal bool IsSpeakerOnly => fields.Count == 1 && fields.Contains(VoiceSetting.SpeakerEnabled);
 }
 
 internal sealed class VoiceScopeSnapshot
@@ -193,16 +195,20 @@ internal sealed class ScopedSettingsStore
 {
     private readonly string root;
     private readonly string legacyPath;
+    private readonly bool importLegacy;
     private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
-    internal ScopedSettingsStore(string root, string legacyPath)
+    internal ScopedSettingsStore(string root, string legacyPath) : this(root, legacyPath, true) { }
+
+    internal ScopedSettingsStore(string root, string legacyPath, bool importLegacy)
     {
         SettingsIdentity.CanonicalPath(root);
         SettingsIdentity.CanonicalPath(legacyPath);
         this.root = Path.GetFullPath(root);
         this.legacyPath = Path.GetFullPath(legacyPath);
+        this.importLegacy = importLegacy;
     }
 
     private string GlobalPath => Path.Combine(root, "global.xml");
@@ -228,7 +234,7 @@ internal sealed class ScopedSettingsStore
     {
         using var held = Acquire(GlobalPath);
         VoiceScopeSnapshot current = Read(GlobalPath);
-        if (current.Revision != 0) return current;
+        if (current.Revision != 0 || !importLegacy) return current;
         var imported = new VoiceScopeSnapshot(1, new VoiceOverrides(concise: ReplyVersionPreference.Load(legacyPath)));
         Save(GlobalPath, imported);
         return imported;
@@ -254,7 +260,7 @@ internal sealed class ScopedSettingsStore
         if (patch == null) throw new ArgumentNullException(nameof(patch));
         using var held = Acquire(path);
         VoiceScopeSnapshot current = Read(path);
-        VoiceOverrides values = current.Revision == 0 && global ?
+        VoiceOverrides values = current.Revision == 0 && global && importLegacy ?
             new VoiceOverrides(concise: ReplyVersionPreference.Load(legacyPath)) : current.Values;
         var updated = new VoiceScopeSnapshot(checked(current.Revision + 1), patch.Apply(values));
         Save(path, updated);

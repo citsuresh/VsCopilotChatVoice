@@ -472,7 +472,7 @@ internal static class ReplyPolicyRegressionTests
             typeof(ReplyPlaybackPhase), typeof(ReplyPlaybackAction), typeof(IReplyPlaybackClock), typeof(SpeakerStateModel), typeof(ISpeakerPreferences) })
         {
             Check(extension.GetType(type.FullName!, false) == null, "New policy type leaked into the VSIX.");
-            Check(reader.GetType(type.FullName!, false) == null, "New policy type changed the Reader runtime.");
+            Check(reader.GetType(type.FullName!, false) != null, "The external Reader is missing the gated production policy type.");
         }
     }
 

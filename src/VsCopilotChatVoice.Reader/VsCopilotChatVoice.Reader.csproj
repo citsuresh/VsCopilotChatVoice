@@ -15,6 +15,19 @@
     <Compile Include="..\Shared\SpeechCapabilityQuery.cs" Link="Shared\SpeechCapabilityQuery.cs" />
     <Compile Include="..\Shared\ReaderDocument.cs" Link="Shared\ReaderDocument.cs" />
     <Compile Include="..\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
+    <Compile Include="..\Shared\SettingsIdentity.cs" Link="Shared\SettingsIdentity.cs" />
+    <Compile Include="..\Shared\ScopedVoiceSettings.cs" Link="Shared\ScopedVoiceSettings.cs" />
+    <Compile Include="..\Shared\SingleThreadGuard.cs" Link="Shared\SingleThreadGuard.cs" />
+    <Compile Include="..\Shared\SpeakerStateModel.cs" Link="Shared\SpeakerStateModel.cs" />
+    <Compile Include="..\Shared\SpeakerPreferences.cs" Link="Shared\SpeakerPreferences.cs" />
+    <Compile Include="..\Shared\ChatBridgeContracts.cs" Link="Shared\ChatBridgeContracts.cs" />
+    <Compile Include="..\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />
+    <Compile Include="..\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
+    <Compile Include="..\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />
+    <Compile Include="..\Shared\ReplyPlaybackPolicy.cs" Link="Shared\ReplyPlaybackPolicy.cs" />
+    <Compile Include="..\Shared\ReplyDeliveryAdapter.cs" Link="Shared\ReplyDeliveryAdapter.cs" />
+    <Compile Include="..\Shared\ReplyPolicyDriver.cs" Link="Shared\ReplyPolicyDriver.cs" />
+    <Compile Include="..\Shared\ReplyPolicyRuntime.cs" Link="Shared\ReplyPolicyRuntime.cs" />
     <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
   </ItemGroup>
   <ItemGroup>

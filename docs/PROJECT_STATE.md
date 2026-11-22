@@ -1,9 +1,27 @@
 # Project state
 
-Updated: 2026-11-22; HEAD875607b includes supervisor-committed Phase6 slice A. Phase5 slice8 external recovery adapter/tests/docs are uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and other worker changes are preserved.
+Updated: 2026-11-23; HEAD526daf1 includes supervisor-merged pill isolation/insertion/recovery work. Phase6 slice B is uncommitted/unstaged; pre-existing graph/instruction/speech artifacts are preserved. Earlier readiness entries below are historical where superseded by slice B.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Phase6 slice B default-off external Reader composition implemented offline: SpeakerPreferences uses
+  pinned injected directory root and existing atomic scoped settings without legacy import; delivery
+  forwards same-origin completed events into the existing catalog/policy; driver dispatches correlated
+  Start/Pause/Resume/Stop and capture signals through an acknowledged reader port with Tick deadlines.
+  No native feed exists in the current bridge, and actual speech entry binding/CLI/UI activation remains
+  pending. Factories accept exact injected opt-in1 only, never choose a real preference path. Speaker
+  toolbar remains disabled; all Phase6 live items stay partial. New probes77/34/107 and earlier models
+  533/177/89 plus settings432/history651 pass2,100 assertions. Fresh isolated no-deploy Rebuild passes,
+	zero new warnings (known toolbar VSTHRD010:55); final47-route serial sweep passes13,186 assertions.
+  VSIX forbidden payload/reference checks pass; manifest unchanged. UIA count1,910 includes environment-
+  dependent binary isolation checks; protected UIA source unchanged. Default-bin Reader packaging caveat
+  retained; actual native feed/reader binding and live acceptance remain pending.
+  Changed Shared adapter/runtime files, extracted unchanged thread guard, settings no-import overload,
+  Reader/InputController/test source links, probe dispatch/isolation/constructor reflection, serial runner
+  and docs/dashboard. Protected capture/pill/insertion/Recovery*/AudioPolicy files and manifest untouched.
+  No live speech/mic/chat/clipboard/UI, Exp/VS launch, installation, staging, commit or push. Graph lookup
+  failed symbol-not-found for slice A; direct source fallback used, graph artifacts left unchanged.
 
 - Phase5 slice8 external recovery clipboard backend/native Win32 port and gated action composition
   implemented offline; pure contracts reused unchanged. User chose persistent Copy, restoration only

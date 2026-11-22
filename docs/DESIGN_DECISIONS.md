@@ -1858,3 +1858,40 @@ clipboard 43, surface 33; the smoke exe prints {"smoke":"inert"...} and exits 2 
 - VSIX version is not bumped: nothing in the extension package changed. The InsertSmoke console is outside the solution and the controller build excludes the Insertion folder.
 - Assumptions chosen without the user: the 1 s minimum-recording cutoff (whisper.cpp limit) ends short taps as Cancelled with a pill notice; a best-effort non-atomic ValuePattern writer is admitted only through the explicit AcceptBestEffortGuard option, so Send still needs a true guard.
 - Still pending live: first-press pill, pre-warm window match and idle cost, and the insertion smoke on Exp (item 117 stays partial).
+
+## 2026-11-23 - Phase 6 slice B: default-off external production composition
+
+- **Decision:** Compile the slice A policies and concrete adapter composition into external Reader and
+  Tests, not VSIX. No startup/native subscription or speech activation is added; all factories accept
+  only the exact injected opt-in string1. No VSIX version bump, installation or live action.
+- **Persistence:** Reuse ScopedSettingsStore's exclusive lock, durable temporary write/atomic replace,
+  strict bounded XML reader and revision-preserving patches. Preserve its original two-argument
+  constructor/default legacy behavior; add an explicit no-import overload. SpeakerPreferences pins an
+  injected directory root, permits only Speaker/global/identified-solution patches, never touches a
+  default path, and uses Peek for missing-read/no-write behavior. Corruption propagates without replacing
+  data or resetting the last confirmed model state. Window values remain session-only.
+- **Delivery authority:** Source inspection confirms BridgeResponse.ReplyFeed=false; no authoritative
+  completed native reply event exists to subscribe to. The same-origin injected event-source contract
+  is therefore an adapter seam, not a fabricated live feed or new UIA scraper. Existing ReplyBlock data,
+  catalog identity/order/dedup/capacity rules and explicit refusal outcomes are reused unchanged.
+- **Playback boundary:** Start/Pause/Resume/Stop dispatch through IReplyPlaybackReader; acknowledgements
+  require exact generation/command/action and unchanged reader origin. Completion retires state commands,
+  respecting paused intent. Immediate switches and close await Stop acknowledgement. The existing
+  five-second Tick deadline fails visibly; the host must pump Tick. Aggregate read-aloud silence remains
+  a separately supplied verified signal, never inferred from a command write or one reader stop. Native
+  PlayAsync/PauseAsync/StopAsync/state/retirement binding and live acceptance remain pending.
+- **Reuse/boundaries:** Extract unchanged SingleThreadGuard so Reader does not import commit/recovery
+  logic. No protected capture/pill/insertion/recovery/audio file is modified. Existing settings defaults,
+  UI and worker startup remain unchanged. Source-linked policies intentionally now exist in Reader;
+  older isolation assertions retain VSIX exclusion and require external Reader presence instead.
+- **Verification:** New isolated/fake probes77/34/107; preserved policy533/177/89, settings432, history651.
+  Eight targeted routes pass2,100 assertions; fresh isolated no-deploy Rebuild has zero new warnings,
+  known toolbar VSTHRD010:55 only. Final47-route serial sweep passes13,186 assertions; all previous
+  routes green. UIA1,910 reflects binary-layout-dependent isolation checks, not protected-source edits.
+  VSIX forbidden payload/reference checks pass and manifest is unchanged; default-bin Reader packaging
+  equivalence to isolated output is not claimed. Constructor
+  reflection now selects the requested arity; no settings assertion was removed. A new pause-race
+  fixture was corrected to honor the existing user's paused intent rather than changing production policy.
+- **Rejected:** Persisting reply text, reading real preferences in tests, legacy migration through the
+  new Speaker port, treating metadata completion as native authority, wiring unverified speech starts,
+  accepting stale/wrong-origin acknowledgements, or enabling toolbar/CLI behavior implicitly.

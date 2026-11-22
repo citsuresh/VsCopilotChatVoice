@@ -3,26 +3,8 @@ using System;
 using System.Collections.Generic;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
 
 namespace VsCopilotChatVoice.Gestures;
-
-// Binds to the first thread that uses the owning object and rejects any other thread afterwards, so a violated
-// "serialize all calls on one dispatcher" contract fails loudly instead of corrupting recovery or replay state.
-// Unlike RecordingOwnership and ExternalCaptureDriver, this pure session may be constructed on one thread and
-// handed to its dispatcher before first use; it owns no thread-bound native resource at construction.
-internal sealed class SingleThreadGuard
-{
-    private int owner;
-
-    internal void Enter()
-    {
-        int current = Environment.CurrentManagedThreadId;
-        int bound = Interlocked.CompareExchange(ref owner, current, 0);
-        if (bound != 0 && bound != current)
-            throw new InvalidOperationException("This object is bound to one thread; serialize all calls on its dispatcher.");
-    }
-}
 
 // Pure commit/recovery policy for a completed transcript. It performs no native, UI, clipboard or send work itself:
 // every effect goes through the adapters below, and nothing here is wired into production. Serialize all calls

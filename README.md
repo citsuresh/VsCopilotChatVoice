@@ -69,10 +69,10 @@ does not prove those gates. Phase 4a now has an external-use capture core and is
 its independent audit remains pending. Phase 3 final work continues separately in parallel.
 
 
-The in-memory captured-reply history foundation from plan section 3 remains unused by production.
-Phase 6 slice A adds test-only pure queue/playback policies and an injected scoped Speaker state model.
-Neither foundation enables a reply feed, Speaker control, automatic speech or UI; this is not live
-Phase 6 acceptance. See the slice A section below for the model-only routes and current verification.
+Phase 6 slice B source-links the slice A policies and new default-off persistence/delivery/driver
+adapters into the external Reader. Opt-in factories require an injected preference root, exact-origin
+reply source and acknowledged reader command port. No startup/native feed or speech-entry binding is
+activated; Speaker remains disabled in the toolbar. See slice B below; this is not live acceptance.
 The in-memory captured-reply history foundation from plan section 3 is implemented and reviewed but unused,
 while active Settings/native/source-reuse/production delivery gates remain parked. It enables no reply feed,
 Speaker, queue policy or UI, and is not full Phase 6 acceptance.
@@ -970,6 +970,64 @@ output and reports assertion counts (optional new JSON report). No speech/audio 
 UI, process ownership, preference-file adapter, live delivery, reopen or version-correlation feature
 is added. Speaker remains the unchanged disabled toolbar preview. No live speech/mic, real chat
 reading, Exp install/launch, staging, commit or push is authorized or performed by this slice.
+
+### Phase 6 slice B (2026-11-23; gated external production composition, offline verified)
+
+The three adapter layers compile into the external Reader and Tests, not into the VSIX. The
+existing settings store also gains a no-legacy-import overload; its original constructor and
+default behavior are preserved. The VSIX manifest/version and UI activation remain unchanged.
+
+- `SpeakerPreferences` implements the slice A storage port. Its required preference path is an
+  injected **directory root**, pinned for the adapter lifetime; global.xml and hashed solution XML
+  use the existing exclusive lock, durable temporary write and atomic replacement. Reads do not
+  create missing storage or import legacy preferences. Corruption throws visibly, failed writes
+  retain the previous confirmed state, and only Speaker patches are accepted. Window overrides
+  remain temporary. Tests touch uniquely owned temporary directories only, never real preferences.
+- `ReplyDeliveryAdapter` subscribes only after opt-in, rejects changed source/input origins and
+  incomplete/invalid replies, and forwards existing ReplyBlock data to the catalog/policy admission
+  path. Ordered immutable copies, deduplication, conflicts and capacity refusals retain the catalog's
+  existing semantics; outcomes are explicit content-free statuses. Disposal fences late callbacks.
+- `ReplyPolicyDriver` maps Start/Pause/Resume/Stop decisions to `IReplyPlaybackReader`, accepts only
+  matching generation/command/action acknowledgements, and connects completion/failure plus the
+  existing capture/read-aloud signals. Immediate switching awaits confirmed Stop. Capture never
+  resumes old speech automatically; closing waits for Stop acknowledgement, and missing acknowledgements
+  fail visibly at the existing five-second model deadline. The owning host must call Tick; no timer,
+  speech worker or process is started by these adapters.
+- `ReplyPolicyRuntime` composes persisted scoped Speaker state, delivery and the driver. It permits
+  only future replies after Speaker On/reopen; successful preference writes precede policy changes.
+  All factories default off and accept only the exact injected opt-in string `1` (the future caller
+  may supply `VSCOPILOTCHATVOICE_REPLY_POLICY`). Setting that environment variable alone currently
+  activates nothing: there is deliberately no CLI/VS startup consumer in this slice.
+
+**Authority/binding assumption:** the existing bridge reports ReplyFeed=false and provides no
+authoritative completed-reply event. The injected event-source contract is a production seam, not
+a fabricated native feed. The reader port still needs binding to existing PlayAsync/PauseAsync/
+StopAsync and their verified state/retirement callbacks; task submission or CancelAsync write success
+is not a silence acknowledgement. Reader UI/reopen, Concise/Detailed selection, native delivery and
+real speech/capture integration remain pending. All corresponding checklist items stay partial.
+
+New routes (pass a fresh VSIX DLL as the second argument):
+
+| Route | Assertions |
+| --- | ---: |
+| `--speaker-persistence-probe` | 77 |
+| `--reply-delivery-probe` | 34 |
+| `--playback-driver-probe` | 107 |
+
+They cover real isolated atomic persistence/corruption refusal, fake event sources/readers, queue
+policies, delayed/wrong/late acknowledgements, pause/resume completion races, dictation interruption,
+failure and close fencing, plus actual Reader default-gate/type-isolation checks. Earlier policy
+routes remain533/177/89; settings432 and history651 pass. The targeted eight routes pass2,100 assertions.
+Fresh isolated no-deploy Rebuild has zero new warnings (known toolbar VSTHRD010:55 only).
+The final full serial sweep passes **47 routes / 13,186 assertions**; all earlier routes remain green.
+The current UIA provider count is1,910: its isolation loop checks each available existing binary for
+ten excluded types, so counts vary with the binary layout; protected UIA source is unchanged.
+VSIX forbidden payload/reference checks pass and the manifest is unchanged. Existing default-bin
+Reader packaging remains a caveat; equivalence to the isolated external Reader is not claimed.
+No speech, microphone, real chat/clipboard/UI interaction, Exp/VS launch, installation, staging,
+commit or push is performed. The extracted unchanged SingleThreadGuard avoids importing recovery
+logic into Reader; all protected capture/pill/insertion/recovery/audio files remain untouched.
+
 ### Phase 5 slice 7 (2026-11-22; capture pill isolation and short-recording fix, fixed offline only)
 
 Live testing of the slice5 pill showed a late first-press pill, a pill that could stall capture,
@@ -1086,19 +1144,19 @@ the source edits passes **37 routes / 9,411 assertions**. All applicable documen
 routes are included; hardware, visible-pill, real-engine and live-chat routes are excluded. Existing speech
 tests use suppressed/null output; the new pill route uses fake processes only. Earlier counts elsewhere
 describe historical snapshots. The table below also includes the later Phase6 slice A targeted
-model counts; the original slice5 closure above remains37 routes/9,411 assertions.
+model counts and later merged/adapter routes; the original slice5 closure above remains37 routes/9,411 assertions.
 
 | Route | Assertions |
 | --- | ---: |
+| `--speaker-persistence-probe` | 77 |
+| `--reply-delivery-probe` | 34 |
+| `--playback-driver-probe` | 107 |
 | `--recovery-clipboard-probe` | 53 |
 | `--reply-queue-probe` | 533 |
 | `--automatic-playback-probe` | 177 |
 | `--speaker-state-probe` | 89 |
-describe historical snapshots; the table below is authoritative for this working tree.
-
-| Route | Assertions |
-| --- | ---: |
 | `--input-pill-probe` | 275 |
+| `--input-pill-isolation-probe` | 223 |
 | `--input-read-aloud-probe` | 61 |
 | `--input-capture-wiring-probe` | 219 |
 | `--input-backend-probe` | 426 |
@@ -1112,6 +1170,7 @@ describe historical snapshots; the table below is authoritative for this working
 | `--input-clipboard-probe` | 43 |
 | `--input-surface-probe` | 33 |
 | `--input-insertion-adapter-probe` | 568 |
+| `--input-uia-provider-probe` | 1,910 |
 | `--voice-runner-probe` | 193 |
 | `--capture-probe` | 250 |
 | `--transcription-probe` | 96 |
@@ -1122,9 +1181,9 @@ describe historical snapshots; the table below is authoritative for this working
 | `--reader-playback-probe` | 220 |
 | `--speech-worker-probe` | 110 |
 | `--pill-probe` | 155 |
-| `--pill-window-probe` | 108 |
+| `--pill-window-probe` | 111 |
 | `--pill-host-probe` | 88 |
-| `--pill-host-protocol-probe` | 264 |
+| `--pill-host-protocol-probe` | 265 |
 | `--pill-anchor-probe` | 35 |
 | `--pill-measure-probe` | 63 |
 | `--pill-style-probe` | 25 |
@@ -1137,7 +1196,7 @@ describe historical snapshots; the table below is authoritative for this working
 | Reader `--self-test` | 1,868 |
 | Reader.Tests (no arguments; suppressed-output integration) | 320 |
 
-Fresh VSIX0.5.16 is 484,078 bytes: forbidden Capture/NAudio/runner/pill/launcher/controller/model payloads
+Historical slice5 packaging snapshot: VSIX0.5.16 was 484,078 bytes; forbidden Capture/NAudio/runner/pill/launcher/controller/model payloads
 and assembly references are zero; known external source-linked types are absent from both packaged DLL
 and Reader. The packaged extension DLL equals the fresh rebuilt DLL; source/package manifests are BOM-free.
 The existing package rule still bundles default-bin Reader bytes, which differ from isolated Reader;

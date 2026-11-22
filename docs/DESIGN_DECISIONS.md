@@ -1194,3 +1194,7 @@ Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated
 ## 2026-11-22 - The pill host polls the system High Contrast state
 
 Decision: the host reads High Contrast through SystemParametersInfo every 500 ms and calls PillHostController.SetHighContrast, which re-resolves the look from the last saved colour and opacity and redraws only on a change. Why: a live check showed the host evaluated High Contrast only at startup and on a style command, and the style watcher fires only when saved settings change, so a runtime switch was never applied. Rejected: relying on the cached WPF SystemParameters.HighContrast (not refreshed reliably from a background poll) and having the extension send a style line (the host is meant to stand alone).
+
+## 2026-11-22 - The pill launcher is a manual PowerShell script that owns the host's stdin
+
+Decision: the external launcher is `scripts\agent\Start-PillHost.ps1`, run by hand for one chosen Visual Studio window (user choice), not a new project or a watcher yet. Why a long-running script: the host exits when stdin closes, so the launcher must keep the pipe open; this is also the channel the later runner wiring will write state commands to. The host still exits by itself when its window is gone, and stopping the launcher closes the pipe so the host exits too (checked live). Rejected for now: a new exe project and an automatic per-window watcher (deferred, still an open checklist item), and starting the host from the VSIX (it must not reference the host or pill).

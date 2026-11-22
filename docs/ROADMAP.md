@@ -155,3 +155,16 @@ reply, Deny outcome, second chat, very long transcript.
 - [ ] Exercise multiple VS instances, chat recreation, bridge failures, reader lifetime and backend absence.
 - [ ] Complete Exp behavior/regression checks, installation/update/uninstall documentation and packaging.
 - [ ] Install/test in normal VS only after Exp passes and the user explicitly approves.
+
+## Backlog (proposed, not approved or implemented)
+
+- [ ] Optional computer-audio (system loopback) input as a second capture source beside the microphone, for
+  dictating from a call, video or tutorial. Proposed 2026-11-22. Constraints to settle first: off by default and
+  a separate explicit opt-in; never capture the reader's own voice (self-feedback with read-aloud, and the
+  ducking policy); visible recording indicator; no storage beyond the existing WAV cleanup; user is responsible
+  for consent and copyright of captured audio; selectable output device; offline fake-source tests before any live
+  use. The capture layer already sits behind IAudioSource, so this is a new source plus a settings choice. Start
+  only after Phase 5 live acceptance; needs its own approval and live-audio approval.
+  VoiceType check (2026-11-22): its capture is microphone-only (`WaveInEvent` with a device index, no loopback),
+  so there is nothing to reuse. A loopback source would use NAudio `WasapiLoopbackCapture` on the render device's
+  mix format (typically 48 kHz float stereo) and must convert to the 16 kHz mono 16-bit PCM the engine expects.

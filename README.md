@@ -1548,6 +1548,8 @@ or treat their completion as automatic approval of the full migration.
 - Hold-to-talk/toggle microphone modes, optional Chat-only Ctrl gesture, Esc cancellation,
   real audio-level Mic fill and VoiceType-style chat-local status pill. Preserve draft/target
   safety and copy completed text to the clipboard if its originating chat is unreachable.
+- Proposed backlog, not approved or implemented: an optional computer-audio (system loopback) input source
+  beside the microphone, off by default, after Phase 5 live acceptance. See [the roadmap](docs/ROADMAP.md).
 - External Whisper engine/models, manually provisioned or selected through Browse. Neither
   extension nor companion skill downloads models. Missing resources lead to setup, not recording.
 - Per-conversation captured-reply history, separate reply/within-reply navigation, queue policy,

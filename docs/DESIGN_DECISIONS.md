@@ -1417,3 +1417,9 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   including capture-wiring 219 and wiring 219; the VSIX payload is the manifest, DLL, pkgdef and Reader only, with no
   forbidden references. No live use: the capture-mode controller requires the hardware gate, so the Exp check of
   this slice stays blocked on fresh microphone approval.
+
+## 2026-11-22 - Computer-audio input parked as an opt-in backlog item
+
+- **Decision:** Record system-loopback capture as a proposed backlog item, not a scheduled phase. It would be a second IAudioSource beside the microphone, off by default and behind its own opt-in. Start only after Phase 5 live acceptance.
+- **Rationale:** Useful for dictating from calls, videos or tutorials, but it captures other people's audio and, unless excluded, the reader's own speech (self-feedback with read-aloud and the ducking policy). Those risks need explicit design and approval first.
+- **Alternatives rejected:** Replacing the microphone with loopback (breaks dictation); always-on mixing of both sources (privacy and feedback risk).

@@ -64,6 +64,7 @@ internal static class PillMessages
             case PillFailure.ReadAloudActive: return new PillText("Stop reading aloud first", "Then start recording again.");
             case PillFailure.ChatResponding: return new PillText("Copilot is responding", "Try again when it finishes.");
             case PillFailure.OutputTooLarge: return new PillText("The transcript was too long", "Nothing was inserted.");
+            case PillFailure.TooShort: return new PillText("Recording too short", "Hold a little longer and try again.");
             case PillFailure.ClipboardFailed:
                 return new PillText("The transcript could not be copied", "It is kept for recovery in Visual Studio.");
             default: return new PillText("Something went wrong", "Nothing was inserted.");

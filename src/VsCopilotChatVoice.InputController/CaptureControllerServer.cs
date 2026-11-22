@@ -38,13 +38,20 @@ internal static class CaptureControllerServer
         public void Dispose() => Cancel.Dispose();
     }
 
+    // The shortest recording the engine can transcribe (whisper.cpp refuses less than one second of audio).
+    internal static readonly TimeSpan MinimumTranscribableDuration = TimeSpan.FromMilliseconds(1000);
+
+    // minimumDuration (default: disabled) ends a shorter recording as Cancelled with a too-short pill notice without running the
+    // engine. trace receives content-free diagnostics only (generation, terminal state, status or exception type names).
     internal static async Task RunAsync(int owner, Func<RecordingOperation> recordingFactory, TranscriptionRunner engine,
-        CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null)
+        CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null,
+        TimeSpan minimumDuration = default, Action<string>? trace = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
         await connection.BindAsync(pill == null ? InputMessageKind.CaptureBackend : InputMessageKind.CaptureWindowMetadata,
             lifetime.Token, ready).ConfigureAwait(false);
+        pill?.Prewarm();
         Request? active = null;
         long last = 0;
         try
@@ -63,7 +70,7 @@ internal static class CaptureControllerServer
                     last = command.Generation;
                     active = new Request(last, recordingFactory(), lifetime.Token);
                     pill?.Begin(command.WindowHandle);
-                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill);
+                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill, minimumDuration, trace);
                 }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce()) continue;
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Cancel && active.CancelOnce())
@@ -85,13 +92,17 @@ internal static class CaptureControllerServer
     }
 
     private static async Task ExecuteAsync(Request request, InputControllerConnection connection, TranscriptionRunner engine,
-        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill)
+        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill, TimeSpan minimumDuration, Action<string>? trace)
     {
         InputMessageKind terminal;
         PillFailure pillFailure = PillFailure.WorkerFailure;
+        bool tooShort = false;
+        string reason = "None";
         try
         {
-            TranscriptionResult result = await Task.Factory.StartNew(() => request.Recording.Run(engine.Run, update =>
+            TranscriptionResult result = await Task.Factory.StartNew(() => request.Recording.Run((wave, token) =>
+                tooShort ? new TranscriptionResult(TranscriptionStatus.Cancelled, string.Empty, "The recording was too short.", -1) : engine.Run(wave, token),
+                update =>
             {
                 if (request.Cancel.IsCancellationRequested) return;
                 if (update.Kind == RecordingProgressKind.Ready)
@@ -102,21 +113,31 @@ internal static class CaptureControllerServer
                 else if (update.Kind == RecordingProgressKind.Level) pill?.Level(update.Level);
                 else if (update.Kind == RecordingProgressKind.Stopped)
                 {
-                    pill?.Transcribing();
+                    tooShort = minimumDuration > TimeSpan.Zero && update.Capture != null && update.Capture.Duration < minimumDuration;
+                    if (!tooShort) pill?.Transcribing();
                     connection.SendAsync(InputMessageKind.Stopped, request.Generation, lifetime).GetAwaiter().GetResult();
                 }
             }, request.Cancel.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
             terminal = request.Cancel.IsCancellationRequested || result.Status == TranscriptionStatus.Cancelled ? InputMessageKind.Cancelled :
                 result.Status == TranscriptionStatus.Succeeded ? InputMessageKind.Complete : InputMessageKind.Failed;
             pillFailure = PillRunnerBridge.FailureFor(result.Status);
+            reason = tooShort ? "TooShort" : result.Status.ToString();
             if (terminal == InputMessageKind.Failed) failed(new IOException("External transcription failed: " + result.Status + "."));
         }
-        catch (OperationCanceledException) when (request.Cancel.IsCancellationRequested) { terminal = InputMessageKind.Cancelled; }
+        catch (OperationCanceledException) when (request.Cancel.IsCancellationRequested) { terminal = InputMessageKind.Cancelled; reason = "Cancelled"; }
         catch (Exception error) when (RecordingHygiene.IsDeviceFailure(error) || error is UnauthorizedAccessException || error is AggregateException)
-        { failed(error); terminal = InputMessageKind.Failed; pillFailure = error is AggregateException ? PillFailure.WorkerFailure : PillFailure.DeviceLost; }
+        {
+            failed(error); terminal = InputMessageKind.Failed; reason = error.GetType().Name;
+            pillFailure = error is AggregateException ? PillFailure.WorkerFailure : PillFailure.DeviceLost;
+        }
         if (request.Seal() && terminal != InputMessageKind.Failed) terminal = InputMessageKind.Cancelled;
+        trace?.Invoke("capture-terminal generation=" + request.Generation + " terminal=" + terminal + " reason=" + reason);
         if (terminal == InputMessageKind.Complete) pill?.Complete();
-        else if (terminal == InputMessageKind.Cancelled) pill?.Cancel();
+        else if (terminal == InputMessageKind.Cancelled)
+        {
+            if (tooShort && !request.Cancel.IsCancellationRequested) pill?.Fail(PillFailure.TooShort);
+            else pill?.Cancel();
+        }
         else pill?.Fail(pillFailure);
         request.Retired = true;
         if (!lifetime.IsCancellationRequested) await connection.SendAsync(terminal, request.Generation, lifetime).ConfigureAwait(false);

@@ -84,6 +84,7 @@ internal static class InputPillRegressionTests
         if (path == null) return 2;
         string? mode = Environment.GetEnvironmentVariable(ModeVariable);
         File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "pill.pid"), Pid.ToString(CultureInfo.InvariantCulture));
+        if (mode == "slow") Thread.Sleep(1500);
         using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
         using var log = new StreamWriter(file) { AutoFlush = true };
         string? line;

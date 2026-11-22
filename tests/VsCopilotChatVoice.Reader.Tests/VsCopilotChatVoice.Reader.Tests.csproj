@@ -37,6 +37,11 @@
     <Compile Include="..\..\src\Shared\ChatCommitSession.cs" Link="Shared\ChatCommitSession.cs" />
     <Compile Include="..\..\src\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />
     <Compile Include="..\..\src\Shared\GuardedClipboardAdapter.cs" Link="Shared\GuardedClipboardAdapter.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaDraftAdapter.cs" Link="InputController\UiaDraftAdapter.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaPlatform.cs" Link="InputController\UiaPlatform.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaStaWorker.cs" Link="InputController\UiaStaWorker.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaChatProvider.cs" Link="InputController\UiaChatProvider.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaSmokeRunner.cs" Link="InputController\UiaSmokeRunner.cs" />
     <Compile Include="..\..\src\Shared\OriginRecoveryPresenter.cs" Link="Shared\OriginRecoveryPresenter.cs" />
     <Compile Include="..\..\src\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
     <Compile Include="..\..\src\Shared\PillContent.cs" Link="Shared\PillContent.cs" />

@@ -17,9 +17,9 @@ enhancements as work proceeds. Do not treat every design suggestion as approved 
   Do not force floating on later openings or implement competing geometry persistence.
 - Keep speech synthesis outside `devenv.exe`, reusing the existing net48 Reader executable
   as the speech-worker starting point. Preserve the standalone prototype CLI and regression
-  behavior while extracting the production UI/playback boundary. Never instantiate its
+  behavior while extracting the production UI/playback boundary. oever instantiate its
   current speech-owning ReaderWindow inside VS.
-- Add an external Windows .NET voice host for selected VoiceType capture/transcription code
+- Add an external Windows .oET voice host for selected VoiceType capture/transcription code
   and pill presentation. Validate source provenance, notices, dependencies and deployment
   runtime before copying. The existing VoiceType source targets .NET 8; choose a supported,
   available deployment runtime rather than assuming that source target is the final package.
@@ -1097,6 +1097,7 @@ it does not waive no-overwrite/exact-origin requirements. Native atomic insertio
 The detailed safety ranking, limitations and recovery rules are in the dated slice6 decision in
 `docs\DESIGN_DECISIONS.md`. This section supersedes historical deferral notes for design only;
 no production reading, insertion, send or clipboard adapter is added.
+**Status (2026-11-23):** an offline-only, opt-in, unwired adapter (`UiaDraftAdapter.ccs`, fakes only, `--input-insertion-adapter-probe`) now implements this design; see `docs\DESIGN_DECISIONS.md`. No real provider or live use.
 
 **Smallest pure offline contract: reuse, do not duplicate.** Existing `CommitOrigin`,
 `ExternalDraftBinding`, `ExternalDraftRequest`, `ExternalDraftReply`, `IExternalDraftHelper`,

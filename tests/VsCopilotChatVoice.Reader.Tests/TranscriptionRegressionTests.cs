@@ -313,6 +313,13 @@ internal static class TranscriptionRegressionTests
                 Console.Out.WriteLine(joined == "-m|path|-f|path|-l|auto|-nt|-np" ? "args-ok" : "args-bad " + joined);
                 return 0;
             case "empty": Console.Out.WriteLine("   "); return 0;
+            case "whisper-short":
+                // Like whisper.cpp, refuses input shorter than one second (16 kHz, 16-bit mono, 44-byte header).
+                int fileIndex = Array.IndexOf(args, "-f");
+                if (fileIndex < 0 || fileIndex + 1 >= args.Length || new FileInfo(args[fileIndex + 1]).Length < 44 + 32000)
+                { Console.Error.WriteLine("input is too short"); return 1; }
+                Console.Out.WriteLine("long enough");
+                return 0;
             case "fail": Console.Error.WriteLine("engine-error spoken words"); return 3;
             case "failtext": Console.Out.WriteLine("partial words"); Console.Error.WriteLine("failed"); return 4;
             case "noisy":

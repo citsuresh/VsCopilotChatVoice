@@ -1757,3 +1757,104 @@ Independent fresh isolated rebuild of VisualStudio, InputController, VoiceRunner
 - Independently verified from a synced isolated copy: five projects build with only the known VSTHRD010 warning, the full serial sweep passes (41 routes, 10,263 assertions), and the VSIX 0.5.16 payload has no Capture/NAudio/runner/pill/model files and a BOM-free manifest.
 - Persistent Copy is a supervisor assumption chosen while the user was away (Copy keeps the dictated text on the clipboard so recovered text is not lost; only smoke tests and failed-write rollback restore the previous clipboard). To be confirmed by the user.
 - Item 121 stays partial: no live clipboard run and no registered originating-instance Copy UI yet.
+
+## 2026-11-22 - Phase 5 slice 7: non-blocking isolated pill, pre-warm, short-recording cancel (offline only)
+
+**Context:** Live testing of the slice5 pill showed a late first-press pill, a pill failure that could
+stall or fail capture, and a `CaptureControllerFailed` IOException on quick presses.
+
+**Root causes:** (1) The IOException: a Stop is only honoured after Ready, so a tap yields a tiny WAV;
+`RecordingOperation` passed every recording to the engine, whisper.cpp refuses input under 1 s, and
+`CaptureControllerServer` maps any non-success status to Failed. Live timing (0.3-0.8 s after
+CaptureStopped) matches engine and model load. (2) The old `CapturePill.Host` ran `Process.Start`
+synchronously under a lock on the command loop, `Dispose` blocked up to 4 s, and the writer closed
+the pipe before killing the process, so a stalled host could block the kill and be orphaned.
+(3) The redirected stdin pipe is unbuffered, so the first write blocks until the host reads; a cold
+WPF host starts reading late and the 500 ms write limit marked it lost (the earlier one-off WriteTimeout).
+
+**Decisions:** The controller skips the engine for recordings under 1 s (`MinimumTranscribableDuration`,
+enabled only by the controller `Program`, default off so shared `RecordingOperation`/VoiceRunner and
+existing tests are unchanged) and ends them as Cancelled plus a pill `PillFailure.TooShort` notice
+(3 s). The extension already treats Cancelled cleanly, so no VSIX change or version bump. `CapturePill`
+is a non-blocking, fault-isolated wrapper: one worker thread per host launches the process and writes
+frames from a bounded queue (queued start while cold, level lines dropped under pressure, other
+overflow means lost); a lost host is killed before anything waits on its pipe; the diagnostic callback
+cannot throw into capture; respawn is lazy, or immediate only when the host lived 2 s or more; the
+first write gets a 10 s startup allowance and later writes 500 ms. The capture backend pre-warms the
+host for the owner's main window handle right after binding; a different or invalid handle falls back
+to the lazy launch (an invalid handle no longer closes a warm host). The PillHost measurer idles at 1 s
+and returns to 250 ms while the pill is shown or commanded.
+
+**Assumptions:** The engine is a per-request process, so model load happens inside Transcribing and
+there is no earlier model-init stage; no new pill hint or protocol field was added (it would also break
+the existing assertion that Transcribing has no secondary text). The owner's `MainWindowHandle` equals
+the handle the extension sends when the chat is docked. Silent or empty-transcript recordings of 1 s or
+more keep ending as Failed (existing behaviour and tests).
+
+**Alternatives rejected:** Raising or removing the write limit globally (a hung host would never be
+detected); catching the IOException in the extension (hides real engine failures); moving the minimum
+into `RecordingOperation` (shared with VoiceRunner); a Transcribing secondary text; bundling or
+loading the model early.
+
+**Verification/scope:** `--input-pill-isolation-probe` 223 assertions plus the documented routes
+(`--pill-window-probe` 111 and `--pill-host-protocol-probe` 265 changed by the new enum value). Fixed
+offline only; live retest of first-press pill, pre-warm window match, idle cost and Start-to-Ready is
+pending. No microphone, install, Exp launch, staging or commit.
+
+## 2026-11-23 - Slice 6 offline UIA insertion adapter implemented (unwired)
+
+**Decision:** Implemented the slice 6 design as UiaDraftHelper/UiaCommitTarget in
+`src\VsCopilotChatVoice.InputController\Insertion\UiaDraftAdapter.cs` behind small observer/writer/sender interfaces, with fakes
+only and `--input-insertion-adapter-probe` (548 assertions). Existing helper, policy, recovery and clipboard contracts are unchanged.
+The controller project excludes the file (`Compile Remove`); only Reader.Tests links it. No real UIA provider exists, nothing is wired
+or enabled by default, send stays off and policy-gated, and no live validation was done.
+
+**Assumptions:** (1) A non-empty draft is refused by default (`DraftNotEmpty`); `AllowNonEmptyDraft` opts into the design's append
+with one separator and never auto-sends. (2) Ranking is decided once at Begin among writers that declare the mutation-boundary guard and
+that the observation supports (paste/keys also need a collapsed caret); falling past an inadmissible writer before any attempt is not a
+downgrade, but after a possible write there is no retry, downgrade or no-effect status. (3) The one allowed attempt is consumed only when a
+write is about to be issued, so a request refused earlier (stale, foreign or legacy binding) does not burn it. (4) Read-back re-reads a
+bounded number of times only while the draft is unchanged or momentarily unreadable (provider lag), and never rewrites. (5) An unrestored
+clipboard is reported, not treated as failure. (6) The adapter never claims atomic no-overwrite; a falsely guarded writer can hide an
+overwrite behind an exact read-back, so the real writer's guard needs its own live proof.
+
+**Alternatives rejected:** Compiling it into the controller or VSIX; a real UIA/clipboard/key implementation before approval; automatic
+retry or downgrade after a possible write; normalizing read-back text; treating exact read-back as proof of no overwrite.
+
+**Verification/scope:** Isolated no-deploy builds of Reader.Tests, InputController and the VSIX pass (known VSTHRD010 warning only). Serial
+probes: insertion-adapter 548, commit 198, target 55, recovery 324, clipboard 43, surface 33. Checklist item 117 stays in progress; 119 and
+122 stay blocked. No staging, commit, push, install, VS launch, microphone or real clipboard use.
+
+## 2026-11-24 - Slice 6b real UIA provider and opt-in live smoke (offline; live smoke pending)
+
+**Decision:** Added the real provider behind the slice 6 interfaces (UiaChatProvider, UiaStaWorker, UiaPlatform, UiaSmokeRunner, UiaRealPlatform) on the external
+InputController side (excluded from the controller build, never referenced by the VSIX) and an opt-in console, src\VsCopilotChatVoice.InsertSmoke (not in the slnx, no project
+references). The real UIA calls sit in one file (UiaRealPlatform.cs) that Reader.Tests does not link; everything else is tested against fake desktop/tree/elements
+(--input-uia-provider-probe, 1,890 assertions). The provider attaches by explicit hwnd plus owner pid and process start time, never focuses or activates, never invokes any
+button, reads through ValuePattern then TextPattern with bounded waits on one lazy STA worker, and writes only via ValuePattern.SetValue. Clipboard and key writers are explicit NotSupported.
+
+**Honest guard / user-approved experiment:** The ValuePattern writer cannot enforce an atomic mutation boundary, so it declares EnforcesMutationBoundaryGuard=false and the
+slice 6 adapter still refuses it by default (MutationGuardUnavailable). The slice 6b request explicitly approves a best-effort, non-atomic experiment, so a new opt-in
+UiaInsertionOptions.AcceptBestEffortGuard admits a writer implementing IUiaBestEffortGuardWriter { PerformsBoundaryPreflight = true } (preflight in the same worker job just before
+SetValue: origin, pid, element identity, revision, focus, emptiness). The report says BestEffortGuard=true and ClaimsAtomicNoOverwrite=false; send still needs a true guard. The
+revision is poll-based and cannot see an edit that was made and reverted. The contract (RevisionGuardedAppend) is unchanged.
+
+**Other decisions:** A preflight refusal is Rejected (no effect); a SetValue throw or a timeout after the job started is Uncertain; a timeout poisons the worker and later calls refuse.
+A stale or replaced element latches until an explicit Rebind(); a second visible input yields PromptNotUnique. Smoke restore uses the tracked revision so a concurrent user edit is
+never overwritten (
+
+**Alternatives rejected:** Putting the smoke in the controller or VSIX; auto-focus or activation to make the chat foreground (the smoke offers --wait-seconds polling instead);
+implementing clipboard/keys in this slice; claiming the preflight as an atomic guard.
+
+**Unverified live assumptions:** Send/Stop/Cancel button names; whether the input keeps the name Ask Copilot once non-empty (bound once and cached); one FindAll cost on devenv against the
+5 s default; ValuePattern vs TextPattern trailing-newline differences. The real binding is compile-checked and source-scanned only; the supervisor runs the live smoke on an Exp instance.
+
+**Verification:** Isolated no-deploy builds of InputController, VSIX, InsertSmoke and Reader.Tests pass; probes: uia-provider 1890, insertion-adapter 568, commit 198, target 55, recovery 324,
+clipboard 43, surface 33; the smoke exe prints {"smoke":"inert"...} and exits 2 without the gate. Item 117 stays in progress; 119 and 122 stay blocked.
+
+## 2026-11-23 Supervisor verification: pill isolation fix and offline UIA insertion provider
+
+- Both slices were built by sub-agents in separate git worktrees and merged by hand onto slice 8 (docs merged by appending dated sections). Verified from a synced isolated copy: five projects plus InsertSmoke build with only the known VSTHRD010 warning; the full serial sweep passes (44 routes, 12,948 assertions: pill-isolation 223, insertion-adapter 568, uia-provider 1,890, pill-window 111, pill-host-protocol 265).
+- VSIX version is not bumped: nothing in the extension package changed. The InsertSmoke console is outside the solution and the controller build excludes the Insertion folder.
+- Assumptions chosen without the user: the 1 s minimum-recording cutoff (whisper.cpp limit) ends short taps as Cancelled with a pill notice; a best-effort non-atomic ValuePattern writer is admitted only through the explicit AcceptBestEffortGuard option, so Send still needs a true guard.
+- Still pending live: first-press pill, pre-warm window match and idle cost, and the insertion smoke on Exp (item 117 stays partial).

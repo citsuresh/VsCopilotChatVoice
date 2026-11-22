@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <!-- Offline, opt-in UIA draft adapter and provider: compiled only by the regression test exe and the smoke console, never by the controller or VSIX. -->
+    <Compile Remove="Insertion\**\*.cs" />
     <Compile Include="..\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
     <Compile Include="..\Shared\ChatCommitSession.cs" Link="Shared\ChatCommitSession.cs" />
     <Compile Include="..\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />

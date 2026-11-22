@@ -32,9 +32,13 @@ internal static class Program
 {
     private const double LevelFloor = 0;
     private const int MeasureIntervalMilliseconds = 250;
+    // A pre-warmed host with nothing to show only needs the geometry to stay inside the measurement cache's maximum age.
+    private const int IdleMeasureIntervalMilliseconds = 1000;
     private const int SettingsIntervalMilliseconds = 1000;
     private const int HighContrastIntervalMilliseconds = 500;
     private static bool measuring = true;
+    private static int pillShown;
+    private static readonly AutoResetEvent MeasureWake = new AutoResetEvent(false);
 
     [STAThread]
     private static int Main(string[] args)
@@ -116,6 +120,7 @@ internal static class Program
                     controller.SetHighContrast(SystemHighContrast());
                 }
                 controller.Tick(now);
+                Volatile.Write(ref pillShown, controller.Current.IsVisible ? 1 : 0);
                 if (controller.Faulted) Finish(2);
             };
             timer.Start();
@@ -132,6 +137,11 @@ internal static class Program
                         {
                             if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
                             bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast, captureLifecycle);
+                            if (controller.Current.IsVisible)
+                            {
+                                Volatile.Write(ref pillShown, 1);
+                                MeasureWake.Set();
+                            }
                             if (!running) Finish(0);
                             else if (controller.Faulted) Finish(2);
                         }));
@@ -192,7 +202,8 @@ internal static class Program
                                 controller.Refresh();
                                 if (controller.Faulted) Finish(2);
                             }));
-                        Thread.Sleep(MeasureIntervalMilliseconds);
+                        // Idle (nothing shown) polls slowly; a command that shows the pill wakes it for fresh geometry.
+                        MeasureWake.WaitOne(Volatile.Read(ref pillShown) != 0 ? MeasureIntervalMilliseconds : IdleMeasureIntervalMilliseconds);
                     }
                 })
                 { IsBackground = true, Name = "PillHostMeasurer" };

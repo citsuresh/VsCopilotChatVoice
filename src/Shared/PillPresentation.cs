@@ -15,7 +15,7 @@ internal enum PillState { Hidden, Starting, Listening, Transcribing, Committing,
 internal enum PillFailure
 {
     None, Silence, NoRecognizedText, Timeout, ModelInvalid, ModelMissing, DeviceLost, WorkerFailure,
-    RecordingBusy, ReadAloudActive, ChatResponding, OutputTooLarge, ClipboardFailed,
+    RecordingBusy, ReadAloudActive, ChatResponding, OutputTooLarge, ClipboardFailed, TooShort,
 }
 
 internal enum PillHint { None, ReleaseToStop, PressToStop }
@@ -140,7 +140,8 @@ internal sealed class PillModel
     {
         if (failure == PillFailure.None) throw new ArgumentException("A failure kind is required.", nameof(failure));
         if (shutdown || !Current.IsActive || Current.RequestId != requestId) return false;
-        Set(PillState.Error, failure, requestId, 0, PillHint.None, Expiry(now, ErrorNoticeMilliseconds));
+        // A too-short recording is a gentle brief notice, not an error that lingers.
+        Set(PillState.Error, failure, requestId, 0, PillHint.None, Expiry(now, failure == PillFailure.TooShort ? CancelNoticeMilliseconds : ErrorNoticeMilliseconds));
         return true;
     }
 

@@ -42,6 +42,7 @@
     <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindow.cs" Link="Pill\PillWindow.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\PillRunnerBridge.cs" Link="VoiceRunner\PillRunnerBridge.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\RunnerOptions.cs" Link="VoiceRunner\RunnerOptions.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\RecordingHygiene.cs" Link="VoiceRunner\RecordingHygiene.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerHost.cs" Link="Shared\SpeechWorkerHost.cs" />
   </ItemGroup>

@@ -5,6 +5,12 @@ This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
 
+- Latest (2026-11-22): slice 1 committed as `743f950`; live Exp check passed (no microphone). Small fixes after it: 0.5.9
+  (idle reconnect log noise removed in `ChatInputWiring.Availability`; installed into Exp only) plus VoiceRunner
+  `RecordingHygiene` (stale `vcv-record-*.wav` sweep, `TimeoutException` treated as a failed recording; voice-runner probe 193,
+  wiring probe 215). The missed first Ctrl hold is a documented 2 to 4 s observer re-attach limitation. Next code slice: real
+  capture and transcription behind the controller (checklist 113). No push; commit of the small fixes awaits approval.
+
 - Completed offline Phase5 slice1: candidate0.5.8, separately gated mic/saved Hold-key lifecycle to a standalone
   status-only InputController. Real capture/transcription/read-aloud-stop and guarded delivery/recovery remain
   unwired; four live-production gates stay blocked. New protocol/client/server and actual-DLL/process probe213

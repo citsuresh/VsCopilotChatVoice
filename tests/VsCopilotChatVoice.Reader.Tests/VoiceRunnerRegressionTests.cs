@@ -256,6 +256,40 @@ internal static class VoiceRunnerRegressionTests
         Check(checker.RejectInvalidEngine(EngineValidator.Validate(new EngineConfiguration(Path.Combine(directory, "no.exe"), good.ModelPath, "en"))) && lines[0] == "reject WorkerFailure", "A missing engine shows the failure notice");
     }
 
+    private static void Hygiene(string directory)
+    {
+        string sweep = Path.Combine(directory, "sweep");
+        Directory.CreateDirectory(sweep);
+        DateTime now = DateTime.UtcNow;
+        string Name(char c) => "vcv-record-" + new string(c, 32) + ".wav";
+        string old = Path.Combine(sweep, Name('a')), recent = Path.Combine(sweep, Name('b')), edge = Path.Combine(sweep, Name('c'));
+        string notHex = Path.Combine(sweep, "vcv-record-" + new string('g', 32) + ".wav"), shortName = Path.Combine(sweep, "vcv-record-abc.wav");
+        string other = Path.Combine(sweep, "other-" + new string('a', 32) + ".wav"), wrongExtension = Path.Combine(sweep, "vcv-record-" + new string('a', 32) + ".txt");
+        foreach (string path in new[] { old, recent, edge, notHex, shortName, other, wrongExtension }) File.WriteAllBytes(path, new byte[] { 1 });
+        File.SetLastWriteTimeUtc(old, now - TimeSpan.FromHours(3));
+        File.SetLastWriteTimeUtc(recent, now - TimeSpan.FromMinutes(5));
+        File.SetLastWriteTimeUtc(edge, now - RecordingHygiene.StaleAfter);
+        foreach (string path in new[] { notHex, shortName, other, wrongExtension }) File.SetLastWriteTimeUtc(path, now - TimeSpan.FromHours(3));
+
+        Check(RecordingHygiene.SweepStale(sweep, now, RecordingHygiene.StaleAfter) == 1, "Exactly one stale recording is swept");
+        Check(!File.Exists(old), "The old recording is deleted");
+        Check(File.Exists(recent), "A recent recording (maybe another controller's) is kept");
+        Check(File.Exists(edge), "A recording exactly at the limit is kept");
+        Check(File.Exists(notHex) && File.Exists(shortName) && File.Exists(other) && File.Exists(wrongExtension), "Files that do not match the recording name exactly are never touched, however old");
+        Check(RecordingHygiene.SweepStale(sweep, now, RecordingHygiene.StaleAfter) == 0, "A second sweep finds nothing");
+        Check(RecordingHygiene.SweepStale(Path.Combine(directory, "missing"), now, RecordingHygiene.StaleAfter) == 0, "A missing directory sweeps nothing and does not throw");
+        Check(RecordingHygiene.SweepStale(sweep, now + TimeSpan.FromHours(2), RecordingHygiene.StaleAfter) == 2 && !File.Exists(recent) && !File.Exists(edge), "Later, the remaining recordings are stale and swept");
+        string locked = Path.Combine(sweep, Name('d'));
+        File.WriteAllBytes(locked, new byte[] { 1 });
+        File.SetLastWriteTimeUtc(locked, now - TimeSpan.FromHours(3));
+        using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Check(RecordingHygiene.SweepStale(sweep, now, RecordingHygiene.StaleAfter) == 0 && File.Exists(locked), "A recording that cannot be deleted is left alone without an error");
+        Check(RecordingHygiene.IsRecordingName(Name('0')) && RecordingHygiene.IsRecordingName(Name('f')) && !RecordingHygiene.IsRecordingName(Name('A')), "Recording names are lower-case hex only");
+        Check(RecordingHygiene.IsDeviceFailure(new TimeoutException()) && RecordingHygiene.IsDeviceFailure(new IOException()) &&
+            RecordingHygiene.IsDeviceFailure(new InvalidOperationException()) && RecordingHygiene.IsDeviceFailure(new ObjectDisposedException("x")), "Cleanup timeouts and the other expected failures are device failures");
+        Check(!RecordingHygiene.IsDeviceFailure(new ArgumentException()) && !RecordingHygiene.IsDeviceFailure(new NullReferenceException()) && !RecordingHygiene.IsDeviceFailure(new OperationCanceledException()), "Programming errors and cancellation are not swallowed as device failures");
+    }
+
     internal static int Run()
     {
         string directory = NewDirectory();
@@ -265,6 +299,7 @@ internal static class VoiceRunnerRegressionTests
             Mapping();
             Lines();
             Runner(directory);
+            Hygiene(directory);
         }
         catch (Exception error)
         {

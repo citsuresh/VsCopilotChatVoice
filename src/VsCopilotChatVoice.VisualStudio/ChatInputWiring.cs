@@ -92,8 +92,9 @@ internal sealed class ChatInputWiring : IDisposable
     {
         if (disposed) return;
         if (available) { lastError = null; report("Offline input controller connected; no microphone, transcription, insertion or send."); }
-        else
+        else if (coordinator.State != GestureState.Idle)
         {
+            // A failed connect attempt while idle has nothing to fail; logging two ignored decisions per retry was only noise.
             Apply(coordinator.BackendFailed(coordinator.Generation, "OfflineControllerDisconnected"));
             Apply(coordinator.CaptureStopped(coordinator.Generation));
         }

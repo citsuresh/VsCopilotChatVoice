@@ -253,10 +253,30 @@ internal static class InputWiringRegressionTests
         object toolbar = Activator.CreateInstance(toolbarType, Flags, null,
             new object[] { new Action<FrameworkElement>(element => { }), new Action<string>(text => { }), new Action<Exception>(error => { }) }, null);
         Call(toolbar, "CreateToolbar");
+        // The probe has no WPF application, so the toolbar's own window-scanning timer must not run.
+        ((DispatcherTimer)Field(toolbar, "timer")).Stop();
+        Type keyType = extension.GetType("VsCopilotChatVoice.Gestures.GestureKey", true);
+        // With no controller running, retries must be silent: one error report, no lifecycle decisions logged while idle.
+        var absentReports = new ConcurrentQueue<string>();
+        var absentErrors = new ConcurrentQueue<Exception>();
+        object absentWiring = Activator.CreateInstance(type, Flags, null, new object[] { toolbar, Enum.Parse(keyType, "LeftCtrl"), new Action<string>(absentReports.Enqueue), new Action<Exception>(absentErrors.Enqueue) }, null);
+        try
+        {
+            var retries = Stopwatch.StartNew();
+            while (retries.ElapsedMilliseconds < 6500)
+            {
+                var frame = new DispatcherFrame();
+                Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+                Dispatcher.PushFrame(frame);
+                Thread.Sleep(10);
+            }
+            Check(absentErrors.Count == 1 && absentErrors.TryPeek(out Exception first) && first is TimeoutException, "A missing controller was not reported exactly once as a timeout.");
+            Check(!absentReports.Any(r => r.StartsWith("Offline input: decision=") || r.StartsWith("Offline input controller connected")), "Idle connect retries logged lifecycle decisions.");
+        }
+        finally { ((IDisposable)absentWiring).Dispose(); }
         Process child = Start(controllerPath);
         var reports = new ConcurrentQueue<string>();
         var errors = new ConcurrentQueue<Exception>();
-        Type keyType = extension.GetType("VsCopilotChatVoice.Gestures.GestureKey", true);
         object wiring = Activator.CreateInstance(type, Flags, null, new object[] { toolbar, Enum.Parse(keyType, "LeftCtrl"), new Action<string>(reports.Enqueue), new Action<Exception>(errors.Enqueue) }, null);
         try
         {

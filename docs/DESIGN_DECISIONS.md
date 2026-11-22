@@ -1306,3 +1306,16 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
 - **Verification:** Independent isolated no-deploy build and 14 serial routes pass2,897 assertions (wiring213);
   no high-confidence scoped defects, all external payloads excluded. This closes the offline wiring slice, not
   native Exp event acceptance. New graph symbols are not yet registered; exact-source audit used instead.
+
+## 2026-11-22 - Small fixes after the offline wiring live check
+
+- **Decision:** A failed connect attempt while the lifecycle is Idle no longer applies BackendFailed/CaptureStopped (they
+  only produced ignored-decision log pairs on every 2 s retry); an active operation is still cancelled on disconnect.
+  The missed first Ctrl hold is documented, not fixed: it is the 2 s toolbar/observer/wiring polling after a chat UI rebuild.
+  VoiceRunner gets `RecordingHygiene`: a one-hour-old `vcv-record-<32 hex>.wav` sweep at record start (age limit protects a
+  concurrent controller's live file; exact-name match protects everything else) and `TimeoutException` joins the expected
+  recording failures so the existing `finally` deletes the wave and the exit path stays defined.
+- **Alternatives rejected:** polling faster (the toolbar walks every window's visual tree); sweeping by name only (could
+  delete another controller's live recording); catching all exceptions in Record (hides programming errors).
+- **Verification:** voice-runner probe 193 and wiring probe 215 assertions; other input probes unchanged; VSIX payload
+  unchanged apart from the version (0.5.9, Exp only).

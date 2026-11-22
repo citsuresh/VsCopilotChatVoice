@@ -89,7 +89,9 @@ namespace VsCopilotChatVoice.VoiceRunner
         // The temporary recording is deleted on every path; only durations, levels and the outcome are printed.
         private static int Record(RunnerOptions options, TranscriptionRunner runner, PillRunnerBridge bridge, CancellationToken cancel)
         {
-            string wave = Path.Combine(Path.GetTempPath(), "vcv-record-" + Guid.NewGuid().ToString("N") + ".wav");
+            int swept = RecordingHygiene.SweepStale(Path.GetTempPath(), DateTime.UtcNow, RecordingHygiene.StaleAfter);
+            if (swept != 0) Console.WriteLine("Old temporary recordings deleted: " + swept);
+            string wave = Path.Combine(Path.GetTempPath(), RecordingHygiene.FilePrefix + Guid.NewGuid().ToString("N") + RecordingHygiene.FileExtension);
             bridge.Begin(PillHint.None);
             try
             {
@@ -148,7 +150,7 @@ namespace VsCopilotChatVoice.VoiceRunner
                     captured.Rms.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", peak " + captured.Peak.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", stop " + captured.StopReason);
                 return Transcribe(runner, wave, bridge, cancel);
             }
-            catch (Exception ex) when (ex is InvalidOperationException || ex is IOException || ex is ObjectDisposedException)
+            catch (Exception ex) when (RecordingHygiene.IsDeviceFailure(ex))
             {
                 Console.WriteLine("Recording: failed");
                 bridge.Fail(PillFailure.DeviceLost);

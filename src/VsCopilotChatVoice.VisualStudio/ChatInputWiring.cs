@@ -20,21 +20,33 @@ internal sealed class ChatInputWiring : IDisposable
     private readonly ChatGesturePoc observer;
     private readonly InputGestureCoordinator coordinator;
     private readonly DispatcherTimer timer;
+    private readonly bool captureBackend;
     private InputControllerClient? client;
     private Task? connection;
     private Button? mic;
     private bool releasingMouse;
     private bool disposed;
     private string? lastError;
+    private string? operationFailure;
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null) =>
         ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_OFFLINE") ?? "");
 
+    internal static bool IsCaptureEnabled(string[]? args = null, string? optIn = null) =>
+        ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_CAPTURE") ?? "");
+
+#pragma warning disable VSTHRD010 // The delegated constructor verifies the owning dispatcher.
     internal ChatInputWiring(ChatToolbarIntegration toolbar, GestureKey control, Action<string> report, Action<Exception> reportError)
+        : this(toolbar, control, report, reportError, false) { }
+#pragma warning restore VSTHRD010
+
+    internal ChatInputWiring(ChatToolbarIntegration toolbar, GestureKey control, Action<string> report, Action<Exception> reportError,
+        bool captureBackend)
     {
         this.toolbar = toolbar ?? throw new ArgumentNullException(nameof(toolbar));
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
+        this.captureBackend = captureBackend;
         toolbar.Dispatcher.VerifyAccess();
         coordinator = new InputGestureCoordinator(GestureMode.Hold, control, autoSend: false);
         observer = new ChatGesturePoc(() => toolbar.ChatPicker, report, reportError, GestureMode.Hold, control);
@@ -70,7 +82,7 @@ internal sealed class ChatInputWiring : IDisposable
         next = new InputControllerClient(Process.GetCurrentProcess().Id,
             message => Post(() => Acknowledge(message)),
             available => Post(() => { if (client == next) Availability(available); }),
-            error => Post(() => { if (client == next) Failure(error); }));
+            error => Post(() => { if (client == next) Failure(error); }), captureBackend);
         client = next;
         connection = next.RunAsync();
     }
@@ -81,21 +93,35 @@ internal sealed class ChatInputWiring : IDisposable
         bool available = client?.Connected == true && observer.InputAttached;
         string status = available ? "Offline input lifecycle: " + coordinator.State + ". No microphone or delivery." :
             "Offline input unavailable: start the external offline controller and open one supported chat.";
+        string name = available ? "Offline hold-to-talk lifecycle (no microphone)" : "Offline input unavailable";
+        if (captureBackend)
+        {
+            status = operationFailure ?? (available ? "Capture backend lifecycle: " + coordinator.State + ". Status only; no delivery." :
+                "Capture input unavailable: start the separately approved external capture controller and open one supported chat.");
+            name = operationFailure != null ? "Capture input failed; retry when ready" : available ?
+                "Capture backend hold-to-talk (status only; no delivery)" : "Capture input unavailable";
+        }
         mic.IsEnabled = available;
         mic.SetResourceReference(Control.ForegroundProperty, available ? SystemColors.ControlTextBrushKey : SystemColors.GrayTextBrushKey);
         mic.ToolTip = status;
-        AutomationProperties.SetName(mic, available ? "Offline hold-to-talk lifecycle (no microphone)" : "Offline input unavailable");
+        AutomationProperties.SetName(mic, name);
         AutomationProperties.SetHelpText(mic, status);
     }
 
     private void Availability(bool available)
     {
         if (disposed) return;
-        if (available) { lastError = null; report("Offline input controller connected; no microphone, transcription, insertion or send."); }
+        if (available)
+        {
+            lastError = null;
+            report(captureBackend ? "Capture input controller connected; status-only lifecycle, no delivery." :
+                "Offline input controller connected; no microphone, transcription, insertion or send.");
+        }
         else if (coordinator.State != GestureState.Idle)
         {
             // A failed connect attempt while idle has nothing to fail; logging two ignored decisions per retry was only noise.
-            Apply(coordinator.BackendFailed(coordinator.Generation, "OfflineControllerDisconnected"));
+            if (captureBackend) operationFailure = "Capture backend disconnected. Operation cancelled; no delivery.";
+            Apply(coordinator.BackendFailed(coordinator.Generation, captureBackend ? "CaptureControllerDisconnected" : "OfflineControllerDisconnected"));
             Apply(coordinator.CaptureStopped(coordinator.Generation));
         }
         UpdateMic();
@@ -110,21 +136,25 @@ internal sealed class ChatInputWiring : IDisposable
     }
 
     private void Apply(InputGestureDecision decision)
+        => Publish(decision, true);
+
+    private void Publish(InputGestureDecision decision, bool dispatch)
     {
         if (disposed) return;
-        report("Offline input: decision=" + decision.Reason + "; action=" + decision.Action +
+        if (captureBackend && decision.Action == GestureAction.RequestCapture) { operationFailure = null; lastError = null; }
+        report((captureBackend ? "Capture input: decision=" : "Offline input: decision=") + decision.Reason + "; action=" + decision.Action +
             "; state=" + decision.State + "; generation=" + decision.Generation + "; reviewOnly=" + decision.ReviewOnly + ".");
         UpdateMic();
         InputMessageKind? command = decision.Action == GestureAction.RequestCapture ? InputMessageKind.Start :
             decision.Action == GestureAction.FinalizeCapture ? InputMessageKind.Stop :
             decision.Action == GestureAction.CancelCapture ? InputMessageKind.Cancel : (InputMessageKind?)null;
-        if (command.HasValue && client?.Connected == true) _ = SendAsync(client, command.Value, decision.Generation);
+        if (dispatch && command.HasValue && client?.Connected == true) _ = SendAsync(client, command.Value, decision.Generation);
     }
 
     private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation)
     {
         try { await destination.SendAsync(kind, generation); }
-        catch (OperationCanceledException) { CommandFailed(destination, new IOException("Offline input command cancelled.")); }
+        catch (OperationCanceledException) { CommandFailed(destination, new IOException(captureBackend ? "Capture input command cancelled." : "Offline input command cancelled.")); }
         catch (IOException error) { CommandFailed(destination, error); }
         catch (InvalidOperationException error) { CommandFailed(destination, error); }
     }
@@ -143,24 +173,52 @@ internal sealed class ChatInputWiring : IDisposable
         {
             case InputMessageKind.Ready: Apply(coordinator.CaptureReady(message.Generation)); break;
             case InputMessageKind.Stopped:
-            case InputMessageKind.Cancelled: Apply(coordinator.CaptureStopped(message.Generation)); break;
-            case InputMessageKind.Complete: Apply(coordinator.ResultReady(message.Generation)); break;
+                if (captureBackend && message.Generation == coordinator.Generation && coordinator.State == GestureState.Listening)
+                    Publish(coordinator.CaptureLimitReached(message.Generation), false);
+                Apply(coordinator.CaptureStopped(message.Generation));
+                break;
+            case InputMessageKind.Failed:
+                if (captureBackend) RetireFailure(message.Generation, "CaptureControllerFailed", new IOException("Capture backend operation failed."));
+                break;
+            case InputMessageKind.Cancelled:
+                if (captureBackend && message.Generation == coordinator.Generation && coordinator.State != GestureState.Idle)
+                    Publish(coordinator.Cancel("CaptureControllerCancelled"), false);
+                Apply(coordinator.CaptureStopped(message.Generation));
+                break;
+            case InputMessageKind.Complete:
+                if (captureBackend && message.Generation == coordinator.Generation && coordinator.State == GestureState.Cancelling)
+                    Apply(coordinator.CaptureStopped(message.Generation));
+                else if (captureBackend && message.Generation == coordinator.Generation && coordinator.State != GestureState.Idle && coordinator.State != GestureState.Transcribing)
+                    RetireFailure(message.Generation, "CaptureControllerInvalidCompletion", new InvalidDataException("Capture controller completed before capture retirement."));
+                else Apply(coordinator.ResultReady(message.Generation));
+                break;
             case InputMessageKind.Ignored:
-                report("Offline input controller rejected a duplicate or retired lifecycle command.");
+                report(captureBackend ? "Capture input controller rejected a duplicate or retired lifecycle command." :
+                    "Offline input controller rejected a duplicate or retired lifecycle command.");
                 if (message.Generation == coordinator.Generation && coordinator.State != GestureState.Idle)
                 {
-                    Failure(new InvalidDataException("Offline input controller refused the active operation."));
-                    Apply(coordinator.BackendFailed(message.Generation, "OfflineControllerRefused"));
+                    if (captureBackend) operationFailure = "Capture controller refused the operation. Retry when ready. No delivery.";
+                    Failure(new InvalidDataException(captureBackend ? "Capture input controller refused the active operation." : "Offline input controller refused the active operation."));
+                    Apply(coordinator.BackendFailed(message.Generation, captureBackend ? "CaptureControllerRefused" : "OfflineControllerRefused"));
                     Apply(coordinator.CaptureStopped(message.Generation));
                 }
                 break;
         }
     }
 
+    private void RetireFailure(long generation, string reason, Exception error)
+    {
+        if (generation != coordinator.Generation || coordinator.State == GestureState.Idle) return;
+        operationFailure = "External capture or transcription failed. Operation retired; retry when ready. No delivery.";
+        Failure(error);
+        Publish(coordinator.BackendFailed(generation, reason), false);
+        Apply(coordinator.CaptureStopped(generation));
+    }
+
     private void MouseDown(object sender, MouseButtonEventArgs args)
     {
         if (mic == null || !mic.IsEnabled) return;
-        if (!mic.CaptureMouse()) { Failure(new InvalidOperationException("Offline mic mouse capture failed.")); return; }
+        if (!mic.CaptureMouse()) { Failure(new InvalidOperationException(captureBackend ? "Capture mic mouse capture failed." : "Offline mic mouse capture failed.")); return; }
         observer.InputMouseDown();
     }
 

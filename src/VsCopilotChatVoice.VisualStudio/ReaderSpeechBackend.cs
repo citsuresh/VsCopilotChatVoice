@@ -111,7 +111,7 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
                 if (audioScope == null) return;
                 ticket = ++audioTicket;
             }
-            Task.Delay(CompletionReleaseGrace).ContinueWith(_ =>
+            _ = Task.Delay(CompletionReleaseGrace).ContinueWith(_ =>
             {
                 try { ReleaseAudio(ticket); }
                 catch { }

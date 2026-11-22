@@ -48,6 +48,9 @@ namespace VsCopilotChatVoice.Capture
         private bool expectedStop;
         private bool retired;
         private bool disposed;
+        private bool ownsWaveFile;
+
+        internal bool OwnsWaveFile { get { lock (gate) return ownsWaveFile; } }
 
         public CaptureSession(IAudioSource source, string wavePath, TimeSpan maximumDuration, int maximumBytes)
         {
@@ -194,6 +197,7 @@ namespace VsCopilotChatVoice.Capture
                     if (!cancelled)
                     {
                         stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                        ownsWaveFile = true;
                         ownsFile = true;
                         writer = new PcmWaveWriter(stream);
                         attemptedStart = !stopRequested.IsSet;

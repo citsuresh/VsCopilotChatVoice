@@ -17,7 +17,6 @@ namespace VsCopilotChatVoice.VoiceRunner
     {
         private const int NoticeHoldMilliseconds = 11000;
         private const int HostExitWaitMilliseconds = 3000;
-        private const int LevelIntervalMilliseconds = 50;
         private const string HardwareGate = "VSCOPILOTCHATVOICE_CAPTURE_HW";
 
         private static int Main(string[] args)
@@ -89,78 +88,46 @@ namespace VsCopilotChatVoice.VoiceRunner
         // The temporary recording is deleted on every path; only durations, levels and the outcome are printed.
         private static int Record(RunnerOptions options, TranscriptionRunner runner, PillRunnerBridge bridge, CancellationToken cancel)
         {
-            int swept = RecordingHygiene.SweepStale(Path.GetTempPath(), DateTime.UtcNow, RecordingHygiene.StaleAfter);
-            if (swept != 0) Console.WriteLine("Old temporary recordings deleted: " + swept);
-            string wave = Path.Combine(Path.GetTempPath(), RecordingHygiene.FilePrefix + Guid.NewGuid().ToString("N") + RecordingHygiene.FileExtension);
+            var operation = new RecordingOperation(() => new WaveInAudioSource(), options.RecordSeconds, Path.GetTempPath());
             bridge.Begin(PillHint.None);
             try
             {
-                CaptureResult? captured;
-                using (WaveInAudioSource source = new WaveInAudioSource())
-                using (CaptureSession session = new CaptureSession(source, wave, TimeSpan.FromSeconds(options.RecordSeconds), options.RecordSeconds * CaptureSession.BytesPerSecond))
+                var watch = new Stopwatch();
+                TranscriptionResult result = bridge.Record(operation, (wave, token) =>
                 {
-                    session.Start();
-                    bool ready = false;
-                    while (!session.Completion.IsCompleted)
+                    watch.Start();
+                    try { return runner.Run(wave, token); }
+                    finally { watch.Stop(); }
+                }, update =>
+                {
+                    switch (update.Kind)
                     {
-                        if (cancel.IsCancellationRequested)
-                        {
-                            session.Cancel();
-                            break;
-                        }
-
-                        if (!ready && session.State == CaptureState.Recording)
-                        {
-                            ready = true;
+                        case RecordingProgressKind.Swept: Console.WriteLine("Old temporary recordings deleted: " + update.Swept); break;
+                        case RecordingProgressKind.Ready:
                             Console.WriteLine("Recording started.");
                             bridge.Ready();
-                        }
-
-                        if (ready) bridge.Level(session.Level);
-                        Thread.Sleep(LevelIntervalMilliseconds);
+                            break;
+                        case RecordingProgressKind.Level: bridge.Level(update.Level); break;
+                        case RecordingProgressKind.Stopped:
+                            CaptureResult captured = update.Capture!;
+                            Console.WriteLine("Recording: " + captured.Duration.TotalSeconds.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s, " + captured.Bytes + " bytes, rms " +
+                                captured.Rms.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", peak " + captured.Peak.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", stop " + captured.StopReason);
+                            break;
+                        case RecordingProgressKind.Deleted: Console.WriteLine("Temporary recording deleted: True"); break;
                     }
-
-                    captured = null;
-                    try
-                    {
-                        session.Completion.Wait();
-                        captured = session.Completion.Result;
-                    }
-                    catch (AggregateException)
-                    {
-                    }
-
-                    if (session.Completion.IsCanceled)
-                    {
-                        Console.WriteLine("Recording: cancelled");
-                        bridge.Cancel();
-                        return 1;
-                    }
-                }
-
-                if (captured == null)
-                {
-                    Console.WriteLine("Recording: failed");
-                    bridge.Fail(PillFailure.DeviceLost);
-                    HoldNotice(cancel);
-                    return 3;
-                }
-
-                Console.WriteLine("Recording: " + captured.Duration.TotalSeconds.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + " s, " + captured.Bytes + " bytes, rms " +
-                    captured.Rms.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", peak " + captured.Peak.ToString("0.0000", System.Globalization.CultureInfo.InvariantCulture) + ", stop " + captured.StopReason);
-                return Transcribe(runner, wave, bridge, cancel);
+                }, cancel);
+                return ReportTranscription(result, watch.ElapsedMilliseconds, cancel);
             }
-            catch (Exception ex) when (RecordingHygiene.IsDeviceFailure(ex))
+            catch (OperationCanceledException)
+            {
+                Console.WriteLine("Recording: cancelled");
+                return 1;
+            }
+            catch (Exception ex) when (RecordingHygiene.IsDeviceFailure(ex) || ex is UnauthorizedAccessException || ex is AggregateException)
             {
                 Console.WriteLine("Recording: failed");
-                bridge.Fail(PillFailure.DeviceLost);
                 HoldNotice(cancel);
                 return 3;
-            }
-            finally
-            {
-                try { if (File.Exists(wave)) File.Delete(wave); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-                Console.WriteLine("Temporary recording deleted: " + !File.Exists(wave));
             }
         }
 
@@ -169,13 +136,15 @@ namespace VsCopilotChatVoice.VoiceRunner
             System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
             TranscriptionResult result = bridge.Transcribe(runner.Run, wavePath, cancel);
             watch.Stop();
+            if (result.Status == TranscriptionStatus.Succeeded) bridge.Complete();
+            return ReportTranscription(result, watch.ElapsedMilliseconds, cancel);
+        }
+
+        private static int ReportTranscription(TranscriptionResult result, long elapsedMilliseconds, CancellationToken cancel)
+        {
             // The text itself is not printed or kept: this program only reports the outcome.
-            Console.WriteLine("Transcription: " + result.Status + (result.Status == TranscriptionStatus.Succeeded ? " (" + result.Text.Length + " characters)" : " - " + result.Detail) + ", " + watch.ElapsedMilliseconds + " ms");
-            if (result.Status == TranscriptionStatus.Succeeded)
-            {
-                bridge.Complete();
-                return 0;
-            }
+            Console.WriteLine("Transcription: " + result.Status + (result.Status == TranscriptionStatus.Succeeded ? " (" + result.Text.Length + " characters)" : " - " + result.Detail) + ", " + elapsedMilliseconds + " ms");
+            if (result.Status == TranscriptionStatus.Succeeded) return 0;
 
             if (result.Status == TranscriptionStatus.Cancelled) return 1;
             HoldNotice(cancel);

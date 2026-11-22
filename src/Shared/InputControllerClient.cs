@@ -13,10 +13,14 @@ namespace VsCopilotChatVoice.Input;
 
 internal sealed class InputControllerClient : IDisposable
 {
+    // Cover the external backend's 30-second capture and 600-second engine limit, including cleanup.
+    private const int CaptureCompletionSeconds = 640;
+    private const int TranscriptionCompletionSeconds = 610;
     private readonly int owner;
     private readonly Action<InputMessage> received;
     private readonly Action<bool> connectionChanged;
     private readonly Action<Exception> failed;
+    private readonly bool captureBackend;
     private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
     private readonly SemaphoreSlim writer = new SemaphoreSlim(1, 1);
     private NamedPipeClientStream? pipe;
@@ -30,12 +34,14 @@ internal sealed class InputControllerClient : IDisposable
     internal Guid Session { get; } = Guid.NewGuid();
     internal bool Connected => connected;
 
-    internal InputControllerClient(int owner, Action<InputMessage> received, Action<bool> connectionChanged, Action<Exception> failed)
+    internal InputControllerClient(int owner, Action<InputMessage> received, Action<bool> connectionChanged, Action<Exception> failed,
+        bool captureBackend = false)
     {
         this.owner = owner > 0 ? owner : throw new ArgumentOutOfRangeException(nameof(owner));
         this.received = received ?? throw new ArgumentNullException(nameof(received));
         this.connectionChanged = connectionChanged ?? throw new ArgumentNullException(nameof(connectionChanged));
         this.failed = failed ?? throw new ArgumentNullException(nameof(failed));
+        this.captureBackend = captureBackend;
     }
 
     internal async Task RunAsync()
@@ -53,8 +59,8 @@ internal sealed class InputControllerClient : IDisposable
             {
                 handshake.CancelAfter(TimeSpan.FromSeconds(5));
                 InputMessage hello = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
-                if (hello.Kind != InputMessageKind.Offline || hello.Peer != server)
-                    throw new InvalidDataException("An explicit offline input controller is required.");
+                if (hello.Kind != (captureBackend ? InputMessageKind.CaptureBackend : InputMessageKind.Offline) || hello.Peer != server)
+                    throw new InvalidDataException(captureBackend ? "An explicit capture input controller is required." : "An explicit offline input controller is required.");
                 await InputControllerProtocol.WriteAsync(current, new InputMessage(InputMessageKind.Bind, Session, 0, owner), handshake.Token).ConfigureAwait(false);
                 InputMessage bound = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
                 if (bound.Kind != InputMessageKind.Bound || bound.Session != Session || bound.Peer != server)
@@ -68,11 +74,36 @@ internal sealed class InputControllerClient : IDisposable
                 InputMessage message = await InputControllerProtocol.ReadAsync(current, responseTimeout.Token).ConfigureAwait(false);
                 if (message.Session != Session || message.Peer != server ||
                     (message.Kind != InputMessageKind.Ready && message.Kind != InputMessageKind.Stopped &&
-                     message.Kind != InputMessageKind.Complete && message.Kind != InputMessageKind.Cancelled && message.Kind != InputMessageKind.Ignored))
+                     message.Kind != InputMessageKind.Complete && message.Kind != InputMessageKind.Cancelled && message.Kind != InputMessageKind.Ignored &&
+                     !(captureBackend && message.Kind == InputMessageKind.Failed)))
                     throw new InvalidDataException("Unexpected input controller acknowledgement.");
                 lock (pendingLock)
                 {
-                    if (message.Kind == InputMessageKind.Ready) awaiting.Remove((InputMessageKind.Start, message.Generation));
+                    if (captureBackend)
+                    {
+                        if (message.Kind == InputMessageKind.Ready && awaiting.Remove((InputMessageKind.Start, message.Generation)))
+                            awaiting[(InputMessageKind.Complete, message.Generation)] = Stopwatch.GetTimestamp() + CaptureCompletionSeconds * Stopwatch.Frequency;
+                        else if (message.Kind == InputMessageKind.Stopped)
+                        {
+                            awaiting.Remove((InputMessageKind.Stop, message.Generation));
+                            if (awaiting.ContainsKey((InputMessageKind.Complete, message.Generation)))
+                                awaiting[(InputMessageKind.Complete, message.Generation)] = Stopwatch.GetTimestamp() + TranscriptionCompletionSeconds * Stopwatch.Frequency;
+                        }
+                        else if (message.Kind == InputMessageKind.Complete || message.Kind == InputMessageKind.Failed || message.Kind == InputMessageKind.Cancelled)
+                        {
+                            awaiting.Remove((InputMessageKind.Start, message.Generation));
+                            awaiting.Remove((InputMessageKind.Stop, message.Generation));
+                            awaiting.Remove((InputMessageKind.Cancel, message.Generation));
+                            awaiting.Remove((InputMessageKind.Complete, message.Generation));
+                        }
+                        else if (message.Kind == InputMessageKind.Ignored)
+                        {
+                            awaiting.Remove((InputMessageKind.Start, message.Generation));
+                            awaiting.Remove((InputMessageKind.Stop, message.Generation));
+                            awaiting.Remove((InputMessageKind.Cancel, message.Generation));
+                        }
+                    }
+                    else if (message.Kind == InputMessageKind.Ready) awaiting.Remove((InputMessageKind.Start, message.Generation));
                     else if (message.Kind == InputMessageKind.Complete) awaiting.Remove((InputMessageKind.Stop, message.Generation));
                     else if (message.Kind == InputMessageKind.Cancelled) awaiting.Remove((InputMessageKind.Cancel, message.Generation));
                     else if (message.Kind == InputMessageKind.Ignored)
@@ -88,6 +119,7 @@ internal sealed class InputControllerClient : IDisposable
         }
         catch (OperationCanceledException error) { if (!lifetime.IsCancellationRequested) failed(new TimeoutException("Input controller acknowledgement timed out.", error)); }
         catch (IOException error) { if (!disposed) failed(error); }
+        catch (InvalidDataException error) when (captureBackend) { if (!disposed) failed(error); }
         catch (TimeoutException error) { if (!disposed) failed(error); }
         catch (Win32Exception error) { if (!disposed) failed(error); }
         catch (UnauthorizedAccessException error) { if (!disposed) failed(error); }

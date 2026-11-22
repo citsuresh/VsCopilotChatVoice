@@ -71,7 +71,8 @@ public sealed class VoicePackage : AsyncPackage
             ShowSettings);
         ActivityLog.LogInformation(nameof(VsCopilotChatVoice),
             "Toolbar preview loaded. Reader bundled; voice backends and delivery bridge are not connected yet.");
-        if (ChatInputWiring.IsEnabled())
+        bool captureInput = ChatInputWiring.IsCaptureEnabled();
+        if (captureInput || ChatInputWiring.IsEnabled())
         {
             HoldGestureKey holdKey = EnsureSettingsStore().Load(GetSolutionPath(), windowSettings)
                 .GetHoldKey(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_GESTURE_LEFT"));
@@ -79,8 +80,10 @@ public sealed class VoicePackage : AsyncPackage
                 holdKey == HoldGestureKey.LeftCtrl ? GestureKey.LeftCtrl : GestureKey.RightCtrl,
                 message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
-                    "Offline input connection failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
-            ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only offline input lifecycle enabled; external endpoint required, no microphone or delivery.");
+                    (captureInput ? "Capture input connection failed: " : "Offline input connection failed: ") + error.GetType().FullName + " (" + error.HResult + ")."), captureInput);
+            ActivityLog.LogInformation(nameof(VsCopilotChatVoice), captureInput ?
+                "Exp-only capture input lifecycle opted in; external capture endpoint required, status only, no delivery; acknowledged read-aloud stop remains unwired." :
+                "Exp-only offline input lifecycle enabled; external endpoint required, no microphone or delivery.");
         }
         else if (ChatGesturePoc.IsEnabled())
         {

@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using VsCopilotChatVoice.Capture;
 
 namespace VsCopilotChatVoice.InputController;
 
@@ -11,29 +12,44 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        if (args.Length != 3 || args[0] != "--offline" || args[1] != "--owner-pid" ||
-            !int.TryParse(args[2], NumberStyles.None, CultureInfo.InvariantCulture, out int owner) || owner <= 0)
+        if (!InputControllerOptions.TryParse(args, out InputControllerOptions? options) || options == null ||
+            !options.HardwareAllowed(Environment.GetEnvironmentVariable(InputControllerOptions.HardwareGate)))
         {
-            Console.Error.WriteLine("Usage: VsCopilotChatVoice.InputController --offline --owner-pid <Exp PID>. No audio or text delivery.");
+            Console.Error.WriteLine(InputControllerOptions.Usage);
             return 2;
         }
+        string label = options.Recording == null ? "Offline input controller" : "Capture input controller";
         using var cancel = new CancellationTokenSource();
         Console.CancelKeyPress += (sender, e) => { e.Cancel = true; cancel.Cancel(); };
         try
         {
-            using Process process = Process.GetProcessById(owner);
+            using Process process = Process.GetProcessById(options.Owner);
             process.EnableRaisingEvents = true;
             process.Exited += (sender, e) => cancel.Cancel();
             if (process.HasExited) return 1;
-            InputControllerServer.RunAsync(owner, cancel.Token,
-                () => Console.WriteLine("Offline input controller ready; no microphone, transcription, insertion or send.")).GetAwaiter().GetResult();
+            if (options.Recording == null)
+                InputControllerServer.RunAsync(options.Owner, cancel.Token,
+                    () => Console.WriteLine("Offline input controller ready; no microphone, transcription, insertion or send.")).GetAwaiter().GetResult();
+            else
+            {
+                var recording = options.Recording;
+                var configuration = new EngineConfiguration(recording.EnginePath, recording.ModelPath, recording.Language) { LeadingArguments = recording.LeadingArguments };
+                EngineValidation validation = EngineValidator.Validate(configuration);
+                if (!validation.IsOk) { Console.Error.WriteLine("Capture controller engine configuration refused: " + validation.Status); return 2; }
+                var engine = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(recording.TimeoutSeconds));
+                CaptureControllerServer.RunAsync(options.Owner,
+                    () => new RecordingOperation(() => new WaveInAudioSource(), recording.RecordSeconds, Path.GetTempPath()), engine, cancel.Token,
+                    () => Console.WriteLine("Capture controller ready; explicit hardware gate enabled, no delivery."),
+                    error => Console.Error.WriteLine("Capture controller operation failed: " + error.GetType().Name)).GetAwaiter().GetResult();
+            }
             return 0;
         }
         catch (OperationCanceledException) { return 1; }
-        catch (EndOfStreamException) { Console.WriteLine("Offline input controller disconnected."); return 0; }
-        catch (IOException) { Console.Error.WriteLine("Offline input controller pipe failed."); return 3; }
-        catch (UnauthorizedAccessException) { Console.Error.WriteLine("Offline input controller access refused."); return 3; }
-        catch (Win32Exception) { Console.Error.WriteLine("Offline input controller peer/owner lookup failed."); return 3; }
+        catch (EndOfStreamException) { Console.WriteLine(label + " disconnected."); return 0; }
+        catch (InvalidDataException) { Console.Error.WriteLine(label + " protocol/origin refused."); return 3; }
+        catch (IOException) { Console.Error.WriteLine(label + " pipe failed."); return 3; }
+        catch (UnauthorizedAccessException) { Console.Error.WriteLine(label + " access refused."); return 3; }
+        catch (Win32Exception) { Console.Error.WriteLine(label + " peer/owner lookup failed."); return 3; }
         catch (ArgumentException) { Console.Error.WriteLine("Input controller owner is unavailable."); return 2; }
         catch (InvalidOperationException) { Console.Error.WriteLine("Input controller owner is unavailable."); return 3; }
     }

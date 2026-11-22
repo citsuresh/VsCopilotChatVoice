@@ -7,6 +7,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="..\VsCopilotChatVoice.Capture\VsCopilotChatVoice.Capture.csproj" />
+    <Compile Include="..\VsCopilotChatVoice.VoiceRunner\RunnerOptions.cs" Link="Configuration\RunnerOptions.cs" />
     <Compile Include="..\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
   </ItemGroup>

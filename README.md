@@ -135,12 +135,12 @@ The mic is disabled unless that endpoint binds and one supported chat panel is a
 name/tooltip explicitly say **offline, no microphone**. Speaker and all delivery controls stay unconnected.
 This gate takes precedence over the legacy gesture observer; the old gate alone cannot enable this wiring.
 
-The new external executable accepts only `--offline --owner-pid <Exp PID>`; it does not record or transcribe.
+The slice 1 path uses `--offline --owner-pid <Exp PID>`; that mode does not record or transcribe.
 It acknowledges Start/Stop/Cancel over current-user-only, kernel-peer-checked pipes with fresh connection
 sessions, generations, 128-byte status-only frames, bounded pending commands and five-second acknowledgement
 deadlines. No transcript, draft, audio or engine/model path is representable. It exits on owner exit or disconnect.
 It is built separately by the solution, never referenced or bundled by the VSIX. VoiceRunner, Capture and pill
-projects are unchanged. Real capture/transcription, acknowledged read-aloud stop, guarded insertion/send and
+projects were unchanged in slice 1. Real capture/transcription, acknowledged read-aloud stop, guarded insertion/send and
 clipboard/Copy UI remain later slices; the four live-production gates are still blocked.
 
 Offline route after the documented isolated no-deploy solution build:
@@ -837,6 +837,106 @@ untick it to show everything. Regenerate after every checklist change; both file
 ```powershell
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
+
+### Phase 5 wiring slice 3 (0.5.14 candidate; capture frontend, offline validation only)
+
+The extension now accepts a separately selected CaptureBackend controller only with Debug,
+`/RootSuffix Exp` and exact launch value `VSCOPILOTCHATVOICE_INPUT_CAPTURE=1`. This gate is independent
+of `VSCOPILOTCHATVOICE_INPUT_OFFLINE`; capture takes precedence if both are set. When it is unset,
+the existing offline gate, Offline-only capability requirement and five-second lifecycle behavior are unchanged.
+With neither gate, the mic stays disabled. The external controller must still be started separately;
+the VSIX neither starts nor references/packages Capture, NAudio, runner, controller, pill, launcher or models.
+
+After binding and supported-chat attachment, the mic is enabled with the distinct accessible label
+"Capture backend hold-to-talk (status only; no delivery)". Saved Hold key and mic gestures drive correlated
+Start/Stop/Cancel. Ready, Stopped, Complete, Failed and Cancelled advance or retire the same generation; automatic
+capture retirement advances to transcription, and cancellation racing Complete never accepts a result.
+Failed returns the coordinator to Idle with a persistent visible failure tooltip/accessibility notice,
+cleared only by a deliberate retry. Disconnect cancels active work and disables an unavailable mic.
+Start/Stop/Cancel acknowledgement deadlines remain five seconds; capture completion has a bounded
+640-second budget (30-second capture plus up to 600-second engine and cleanup), reset to 610 seconds
+after Stopped. No transcript, audio, paths, insertion, clipboard, Copy UI or send travels over this status-only pipe.
+
+Acknowledged read-aloud stop remains open: the current observer's readiness input is not a stop acknowledgement.
+This slice does not change reader audio policy or speech behavior. Production delivery/recovery adapters remain
+unwired and checklist 113 stays partial; the four live acceptance rows remain blocked. The independent capture
+opt-in does not authorize recording: actual hardware still requires fresh explicit user approval and exact
+`VSCOPILOTCHATVOICE_CAPTURE_HW=1` in the external controller's environment. Do not enable it for these tests.
+
+Offline fake-controller route: `VsCopilotChatVoice.Reader.Tests.exe --input-capture-wiring-probe <fresh VSIX DLL>`.
+It exercises the actual extension DLL with synthetic offscreen chat fixtures and fake status-only controllers,
+including saved Left Ctrl, early release, delayed completion, command deadlines, failure/retirement, cancellation
+races, capability/session/generation fencing, visible failure and deliberate retry. No microphone, real engine,
+real chat, clipboard, Exp launch or install is used. Fresh independent isolated no-deploy build and all 19
+serial routes pass **4,087 assertions**, with no high-confidence scoped runtime findings: capture-wiring219,
+backend426, offline-wiring219, foundation203, input-capture213, commit198, target55, recovery324, helper66,
+clipboard43, surface33, runner193, capture250, transcription96, settings432, gesture209, toolbar62,
+native626 and playback220. All existing 18 route counts are unchanged. VSIX0.5.14 forbidden payloads and
+assembly references are zero; source/package manifests are BOM-free. Only the pre-existing toolbar VSTHRD010
+warning remains. Packaging caveat: the existing project rule bundles the default-bin external Reader executable,
+not the fresh isolated build; their hashes differ. This sweep does not establish bundled Reader equivalence.
+Use the documented VS MSBuild command with `/p:DeployExtension=false /p:UseSharedCompilation=false`
+and a short absolute repository-child `/p:OutDir`; keep TEMP/TMP short and preferences isolated. Run routes serially.
+
+User-reported installed Exp version remains 0.5.13; candidate 0.5.14 is not installed. No manual live action is
+authorized now. Next manual step requires separate approval for an Exp-only install/launch and a fake-controller,
+no-microphone status-lifecycle check before any hardware acceptance. Do not expect dictation or delivery in this slice.
+Owned validation roots were removed. Earlier slice checkpoints below describe their historical state,
+not current frontend readiness.
+
+### Phase 5 wiring slice 2 (0.5.11 historical candidate; external backend, offline validation only)
+
+The external InputController now has a separate real capture/transcription backend behind Start/Stop/Cancel.
+VoiceRunner and InputController share `RecordingOperation` and `RecordingHygiene` in the external Capture
+library; recording, WAV writing, current-user ownership, stale-file hygiene and engine execution are not copied.
+The controller references Capture externally and source-links the existing pure `RunnerOptions`; it does not
+reference the VoiceRunner assembly or use the pill. No external component, NAudio, model or recording is
+referenced or packaged by the VSIX. Its mic remains disabled by default, and its existing gated client still
+requires **Offline** capability: it cannot activate this real backend accidentally. The user reports Exp now has
+0.5.10 from committed HEAD6364e04; this task does not launch, install into or otherwise touch Exp.
+
+The existing `--offline --owner-pid <pid>` mode is unchanged. The new, separately selected mode is
+`--capture --owner-pid <pid> --engine <absolute exe> --model <absolute model> [--language xx]
+[--leading-args value] [--timeout-seconds 1..600]`. It refuses hardware use unless
+`VSCOPILOTCHATVOICE_CAPTURE_HW` is exactly `1`; setting a gate is **not** user approval. No live microphone
+or real engine is authorized or used for this slice. Engine/model paths must be supplied by the user; there is
+no discovery, download or bundled model. Maximum capture is 30 seconds, with early Stop deferred until Ready.
+
+An owned worker acquires/releases recording ownership on the same thread; native capture must retire before
+ownership is released or transcription starts. The pipe sends only correlated status frames: CaptureBackend,
+Ready, Stopped, Complete, Cancelled, Failed and Ignored; no transcript, audio, draft or path fields. Stopped
+acknowledges retired capture independently of the configured transcription timeout, not the offline client's
+five-second completion budget. Complete is sent only after successful transcription and owned-WAV cleanup.
+Cancel, disconnect and owner exit cancel the owned engine and delete the owned WAV; cleanup failures are
+explicit failures, never successful cleanup claims. Failed CreateNew never deletes someone else's file.
+Unavoidable native-driver hangs cannot be forcibly interrupted; ownership is not released early.
+
+After the documented short isolated no-deploy solution build, run
+`VsCopilotChatVoice.Reader.Tests.exe --input-backend-probe <fresh InputController EXE>`.
+The parent run passes 426 fake-only assertions: timed/early stop, startup/listening/transcription cancellation, failure and
+cleanup refusal, contention/hygiene/file ownership, capability fencing, generation/origin checks, status-only
+IPC, a successful 6.5-second fake transcription, and real synthetic owner-exit/engine retirement. Existing
+wiring roundtrips now pass 219 assertions (all earlier 215 retained), and VoiceRunner remains 193.
+Both audit fixes were approved and implemented. Test-only PID reads use compatible sharing and bounded retries
+for locked/incomplete markers; concurrent-writer, exclusive-lock retirement and invalid-marker regressions are
+included. VoiceRunner now publishes recording terminal statuses only after shared WAV cleanup; deletion failure
+sends WorkerFailure instead of retaining success/cancellation/an earlier engine-only failure. Success, cancel,
+failure, timeout, empty/oversize results and post-cleanup cancellation are tested with fake PCM and held WAV locks.
+File-transcription mode keeps its existing behavior. One initial backend failure-status timeout did not reproduce
+on an unchanged rerun; its cause is unestablished and it did not recur in the independent sweep.
+Independent fresh isolated no-deploy build and all 18 serial routes pass **3,868 assertions**, with no remaining
+high-confidence scoped findings: backend426, wiring219, foundation203, input-capture213, input-commit198,
+input-target55, input-recovery324, input-helper66, input-clipboard43, input-surface33, voice-runner193,
+capture250, transcription96, settings432, gesture209, toolbar62, native-reader626 and reader-playback220.
+Fresh VSIX0.5.11 has zero forbidden payloads/assembly references; source and packaged manifests have no UTF-8 BOM.
+No new build warnings; the known toolbar VSTHRD010 is unchanged. Candidate0.5.11 is not installed here;
+This task did not edit AudioPolicy.cs; separate working-tree edits there are left untouched. No install, Exp launch, live capture, insertion/send or clipboard
+validation was performed. Acknowledged read-aloud stop, real-backend frontend activation and all delivery/
+recovery adapters remain unwired; checklist 113 stays partial and the four live gates remain blocked.
+
+Manual next step: none requires an Exp action now. Only offline probes are authorized; the user-reported installed 0.5.10
+Hold-key setting and offline mic lifecycle remain unchanged. Do not enable hardware or expect dictation from
+that build. Live microphone/engine acceptance needs a separately approved frontend slice and fresh approval.
 
 ### Phase 5 input foundation (approved parts 1-4; production backend remains gated)
 

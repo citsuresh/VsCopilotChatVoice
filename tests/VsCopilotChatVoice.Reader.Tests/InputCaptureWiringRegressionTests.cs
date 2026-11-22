@@ -1,0 +1,278 @@
+#nullable enable
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Threading;
+using VsCopilotChatVoice.Input;
+using VsCopilotChatVoice.Ipc;
+
+internal static class InputCaptureWiringRegressionTests
+{
+    private const BindingFlags Flags = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance;
+    private static int assertions;
+    private static int Pid => Process.GetCurrentProcess().Id;
+    private static void Check(bool condition, string reason)
+    { Interlocked.Increment(ref assertions); if (!condition) throw new InvalidOperationException(reason); }
+    private static void Pump()
+    {
+        var frame = new DispatcherFrame();
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() => frame.Continue = false));
+        Dispatcher.PushFrame(frame);
+    }
+    private static void Wait(Func<bool> condition, string reason, int milliseconds = 5000, bool dispatcher = false)
+    {
+        var clock = Stopwatch.StartNew();
+        while (!condition() && clock.ElapsedMilliseconds < milliseconds) { if (dispatcher) Pump(); Thread.Sleep(10); }
+        Check(condition(), reason);
+    }
+    private static object Field(object target, string name) => target.GetType().GetField(name, Flags)!.GetValue(target)!;
+    private static object? Call(object target, string name, params object[] args) => target.GetType().GetMethod(name, Flags)!.Invoke(target, args);
+    private static object? Property(object target, string name) => target.GetType().GetProperty(name, Flags)!.GetValue(target);
+
+    internal static int Host(int owner, string scenario)
+    {
+        using var pipe = new NamedPipeServerStream(InputControllerProtocol.PipeName(owner), PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096, PipePeerIdentity.UserOnlySecurity());
+        Console.WriteLine("fake-capture-controller-ready");
+        pipe.WaitForConnection();
+        if (PipePeerIdentity.Client(pipe) != (uint)owner) throw new InvalidDataException("Fake controller owner mismatch.");
+        void Send(InputMessageKind kind, Guid session, long generation) => InputControllerProtocol.WriteAsync(pipe,
+            new InputMessage(kind, session, generation, Pid), CancellationToken.None).GetAwaiter().GetResult();
+        try
+        {
+            Send(scenario == "offline" ? InputMessageKind.Offline : InputMessageKind.CaptureBackend, Guid.Empty, 0);
+            InputMessage bind = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
+            Check(bind.Kind == InputMessageKind.Bind && bind.Peer == owner, "Fake capture binding malformed.");
+            Send(InputMessageKind.Bound, bind.Session, 0);
+            long active = 0, last = 0;
+            while (true)
+            {
+                InputMessage command = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
+                Check(command.Session == bind.Session && command.Peer == owner, "Capture command lost its origin.");
+                Check(InputControllerProtocol.Format(command).Split('|').Length == 5, "Capture command contains data beyond status fields.");
+                if (command.Kind == InputMessageKind.Start && active == 0 && command.Generation > last)
+                {
+                    active = last = command.Generation;
+                    if (scenario == "fail-start") { Send(InputMessageKind.Failed, bind.Session, active); active = 0; continue; }
+                    if (scenario == "stall-start") continue;
+                    Send(InputMessageKind.Ready, scenario == "wrong-session" ? Guid.NewGuid() : bind.Session, active);
+                    if (scenario == "future") Send(InputMessageKind.Failed, bind.Session, active + 100);
+                    if (scenario == "fail-listening") { Send(InputMessageKind.Failed, bind.Session, active); active = 0; }
+                    else if (scenario == "cancel-listening") { Send(InputMessageKind.Cancelled, bind.Session, active); active = 0; }
+                    else if (scenario == "bad-complete") { Send(InputMessageKind.Complete, bind.Session, active); active = 0; }
+                    else if (scenario == "ceiling") { Send(InputMessageKind.Stopped, bind.Session, active); Send(InputMessageKind.Complete, bind.Session, active); active = 0; }
+                }
+                else if (command.Kind == InputMessageKind.Stop && command.Generation == active)
+                {
+                    if (scenario == "stall-stop") continue;
+                    Send(InputMessageKind.Stopped, bind.Session, active);
+                    if (scenario == "cancel-transcribing" || scenario == "cancel-complete" || scenario == "stall-cancel") continue;
+                    if (scenario == "delayed") Thread.Sleep(6500);
+                    Send(scenario == "fail-transcribing" ? InputMessageKind.Failed : InputMessageKind.Complete, bind.Session, active);
+                    active = 0;
+                }
+                else if (command.Kind == InputMessageKind.Cancel && command.Generation == active)
+                {
+                    if (scenario == "stall-cancel") continue;
+                    Send(scenario == "cancel-complete" ? InputMessageKind.Complete : InputMessageKind.Cancelled, bind.Session, active); active = 0;
+                }
+                else Send(InputMessageKind.Ignored, bind.Session, command.Generation);
+            }
+        }
+        catch (EndOfStreamException) { return 0; }
+        catch (IOException) { return 0; }
+    }
+
+    private static Process Start(string scenario)
+    {
+        var process = Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
+            "--input-capture-wiring-host " + Pid + " " + scenario)
+        { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })
+            ?? throw new InvalidOperationException("Fake capture controller did not start.");
+        Task<string> line = process.StandardOutput.ReadLineAsync();
+        if (!line.Wait(5000) || line.Result != "fake-capture-controller-ready") { Finish(process); throw new InvalidOperationException("Fake capture controller not ready."); }
+        Check(true, "Fake controller ready.");
+        return process;
+    }
+    private static void Finish(Process process)
+    {
+        bool retired = process.HasExited || process.WaitForExit(5000);
+        if (!retired) { process.Kill(); process.WaitForExit(5000); }
+        int exitCode = process.ExitCode;
+        process.Dispose();
+        Check(retired && exitCode == 0, "Fake controller did not exit cleanly after its owned pipe closed.");
+    }
+
+    private static void Client()
+    {
+        foreach (string scenario in new[] { "delayed", "fail-start", "fail-transcribing", "cancel-transcribing", "future", "offline", "wrong-session", "stall-start", "stall-stop", "stall-cancel" })
+        {
+            using Process child = Start(scenario);
+            var messages = new ConcurrentQueue<InputMessage>(); var failures = new ConcurrentQueue<Exception>();
+            using var client = new InputControllerClient(Pid, messages.Enqueue, value => { }, failures.Enqueue, captureBackend: true);
+            try
+            {
+                Task running = client.RunAsync();
+                if (scenario == "offline")
+                {
+                    Wait(() => running.IsCompleted, "Capture client did not refuse offline capability.");
+                    Check(!client.Connected && failures.Any(error => error is InvalidDataException), "Capture client silently downgraded to offline.");
+                    continue;
+                }
+                Wait(() => client.Connected, "Capture capability did not bind.");
+                var clock = Stopwatch.StartNew();
+                client.SendAsync(InputMessageKind.Start, 1).GetAwaiter().GetResult();
+                if (scenario == "stall-start")
+                {
+                    Wait(() => running.IsCompleted, "Capture start deadline unbounded.", 9000);
+                    Check(failures.Any(error => error is TimeoutException) && clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000,
+                        "Capture start acknowledgement lost the five-second deadline.");
+                    continue;
+                }
+                if (scenario == "wrong-session")
+                {
+                    Wait(() => running.IsCompleted, "Wrong-session response did not retire the connection.");
+                    Check(failures.Any(error => error is InvalidDataException) && !client.Connected, "Wrong-session response accepted.");
+                    continue;
+                }
+                if (scenario != "fail-start")
+                {
+                    Wait(() => messages.Any(message => message.Kind == InputMessageKind.Ready), "Capture Ready missing.");
+                    client.SendAsync(InputMessageKind.Stop, 1).GetAwaiter().GetResult();
+                }
+                clock.Restart();
+                if (scenario == "cancel-transcribing" || scenario == "stall-cancel")
+                {
+                    Wait(() => messages.Any(message => message.Kind == InputMessageKind.Stopped), "Capture stop not acknowledged.");
+                    client.SendAsync(InputMessageKind.Cancel, 1).GetAwaiter().GetResult();
+                }
+                if (scenario == "stall-stop" || scenario == "stall-cancel")
+                {
+                    Wait(() => running.IsCompleted, "Capture command deadline unbounded.", 9000);
+                    Check(failures.Any(error => error is TimeoutException) && clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000,
+                        "Capture command acknowledgement lost the five-second deadline.");
+                    continue;
+                }
+                InputMessageKind terminal = scenario.StartsWith("fail-") ? InputMessageKind.Failed : scenario == "cancel-transcribing" ? InputMessageKind.Cancelled : InputMessageKind.Complete;
+                Wait(() => messages.Any(message => message.Kind == terminal && message.Generation == 1), "Capture terminal status missing.", 10000);
+                Check(messages.All(message => message.Session == client.Session && message.Peer == child.Id) && failures.IsEmpty && client.Connected,
+                    "Capture lifecycle lost peer/session or reported a spurious timeout.");
+                Check(messages.Count(message => message.Kind == terminal && message.Generation == 1) == 1, "Capture terminal accepted more than once.");
+                if (scenario == "delayed") Check(clock.ElapsedMilliseconds >= 6000, "Capture completion incorrectly retained the offline five-second budget.");
+                if (scenario == "future") Check(messages.Any(message => message.Kind == InputMessageKind.Failed && message.Generation == 101), "Future generation fixture did not execute.");
+            }
+            finally { client.Dispose(); Finish(child); }
+        }
+    }
+
+    private sealed class HarnessSessionViewModel { }
+    private sealed class HarnessToolPicker : Button { }
+    private sealed class ChatSessionList : Border { }
+    private sealed class WpfTextViewHost : TextBox { }
+
+    private static void Extension(string path)
+    {
+        Assembly assembly = Assembly.LoadFrom(Path.GetFullPath(path));
+        Type wiringType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatInputWiring", true)!;
+        MethodInfo gate = wiringType.GetMethod("IsCaptureEnabled", BindingFlags.NonPublic | BindingFlags.Static)!;
+        foreach (string suffix in new[] { "Exp", "exp", "Main", "ExpOther" })
+        foreach (string value in new[] { "1", "0", "", "true", "01", "1 " })
+            Check((bool)gate.Invoke(null, new object[] { new[] { "devenv", "/RootSuffix", suffix }, value })! ==
+                (suffix.Equals("Exp", StringComparison.OrdinalIgnoreCase) && value == "1"), "Capture gate escaped Debug/Exp/exact opt-in.");
+        Check(!(bool)gate.Invoke(null, new object[] { new[] { "devenv" }, "1" })!, "Capture gate accepted the main instance.");
+        Check(!assembly.GetReferencedAssemblies().Any(reference => new[] { "Capture", "NAudio", "VoiceRunner", "InputController", "Pill", "Launcher", "System.Speech" }
+            .Any(name => reference.Name.IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)), "Capture frontend added forbidden assembly references.");
+        Application application = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+        Type toolbarType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatToolbarIntegration", true)!;
+        Type keyType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureKey", true)!;
+        foreach (string scenario in new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session" })
+        {
+            using Process child = Start(scenario);
+            var picker = new HarnessToolPicker(); var input = new WpfTextViewHost { Text = "" };
+            var panel = new StackPanel { DataContext = new HarnessSessionViewModel() };
+            var tools = new StackPanel { Orientation = Orientation.Horizontal }; tools.Children.Add(picker);
+            panel.Children.Add(new ChatSessionList()); panel.Children.Add(input); panel.Children.Add(tools);
+            var window = new Window { Content = panel, Left = -10000, Top = -10000, ShowInTaskbar = false, ShowActivated = false, Width = 400, Height = 150 };
+            var reports = new ConcurrentQueue<string>(); var errors = new ConcurrentQueue<Exception>();
+            object toolbar = Activator.CreateInstance(toolbarType, Flags, null,
+                new object[] { new Action<FrameworkElement>(element => { }), new Action<string>(text => { }), new Action<Exception>(errors.Enqueue) }, null)!;
+            object? wiring = null;
+            try
+            {
+                window.Show(); Pump();
+                Call(toolbar, "Refresh", new object[] { new[] { window } });
+                ((DispatcherTimer)Field(toolbar, "timer")).Stop();
+                wiring = Activator.CreateInstance(wiringType, Flags, null, new object[] { toolbar, Enum.Parse(keyType, "LeftCtrl"),
+                    new Action<string>(reports.Enqueue), new Action<Exception>(errors.Enqueue), true }, null)!;
+                ((DispatcherTimer)Field(wiring, "timer")).Stop();
+                object model = Field(wiring, "coordinator"), observer = Field(wiring, "observer");
+                Button mic = (Button)Property(toolbar, "MicrophoneButton")!;
+                string State() => Property(model, "State")!.ToString()!;
+                Wait(() => reports.Any(report => report.StartsWith("Capture input controller connected;")), "Actual DLL capture client did not bind.", dispatcher: true);
+                Check(mic.IsEnabled && AutomationProperties.GetName(mic).Contains("Capture backend") && !AutomationProperties.GetName(mic).Contains("Offline"),
+                    "Loaded fake chat did not enable a distinctly labeled capture mic.");
+                object key = Enum.Parse(keyType, "LeftCtrl");
+                if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
+                else Call(observer, "InputMouseDown");
+                if (scenario == "early") Call(observer, "InputMouseUp", false);
+                bool immediate = new[] { "early", "fail-start", "fail-listening", "cancel-listening", "ceiling", "bad-complete", "wrong-session" }.Contains(scenario);
+                if (!immediate)
+                {
+                    Wait(() => State() == "Listening", "Capture DLL did not reach Listening.", dispatcher: true);
+                    if (scenario == "future") Check(errors.IsEmpty && !AutomationProperties.GetName(mic).Contains("failed"), "Future failure retired the active generation.");
+                    if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
+                    else Call(observer, "InputMouseUp", true);
+                    if (scenario == "cancel-transcribing" || scenario == "cancel-complete")
+                    {
+                        Wait(() => State() == "Transcribing", "DLL did not acknowledge capture retirement.", dispatcher: true);
+                        Call(observer, "InputCaptureLost");
+                    }
+                }
+                Wait(() => State() == "Idle", "Capture terminal left a stale active gesture state.", dispatcher: true);
+                bool failed = scenario.StartsWith("fail-") || scenario == "bad-complete" || scenario == "wrong-session";
+                if (failed)
+                {
+                    Check(!errors.IsEmpty && (AutomationProperties.GetName(mic).Contains("failed") || !mic.IsEnabled), "Failure had no visible notice or unavailable state.");
+                    Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Failed operation accepted a result.");
+                }
+                else Check(errors.IsEmpty, "Valid capture terminal reported a failure.");
+                if (scenario == "success" || scenario == "keyboard" || scenario == "early" || scenario == "ceiling" || scenario == "future")
+                    Check(reports.Count(report => report.Contains("action=AcceptResult")) == 1, "Capture completion was not accepted exactly once.");
+                if (scenario == "cancel-listening" || scenario == "cancel-transcribing" || scenario == "cancel-complete")
+                    Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Cancelled generation accepted a result.");
+                Check(input.Text.Length == 0 && reports.Where(report => report.StartsWith("Capture input: decision=")).All(report => report.EndsWith("reviewOnly=True.")),
+                    "Capture wiring changed the fake draft or enabled delivery intent.");
+                Check(!reports.Any(report => report.Contains("model.bin") || report.Contains("transcript=")), "Content/path leaked into capture lifecycle reports.");
+                if (scenario == "fail-transcribing")
+                {
+                    Call(observer, "InputMouseDown");
+                    Wait(() => State() == "Listening", "Failed capture could not be deliberately retried.", dispatcher: true);
+                    Check(!AutomationProperties.GetName(mic).Contains("failed"), "A deliberate new gesture kept the previous failure notice.");
+                    Call(observer, "InputCaptureLost");
+                    Wait(() => State() == "Idle", "Retried operation did not cancel.", dispatcher: true);
+                }
+            }
+            finally { if (wiring != null) ((IDisposable)wiring).Dispose(); ((IDisposable)toolbar).Dispose(); window.Close(); Finish(child); }
+        }
+    }
+
+    internal static int Run(string extension)
+    {
+        try
+        {
+            Client(); Extension(extension);
+            Console.WriteLine("PASS: capture-backend frontend wiring, " + assertions + " assertions; fake status-only controllers, no microphone or delivery");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+    }
+}

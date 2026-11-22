@@ -1,9 +1,48 @@
 # Project state
 
-Updated: 2026-11-22; HEAD e7f8aba. Mixed uncommitted Phase 5 and other-agent changes remain; nothing staged or committed here.
+Updated: 2026-11-22; HEAD 601bbdc at this snapshot. Mixed uncommitted Phase 5 and other-agent changes remain; nothing staged or committed here.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Slice3 capture frontend implemented offline: separate exact INPUT_CAPTURE=1 plus Debug/Exp opt-in,
+  strict CaptureBackend selection, saved-key/mic status-only Start/Stop/Cancel, distinct accessible mic,
+  bounded terminal completion and visible Failed retirement/retry. Default offline mode unchanged.
+	Independent fresh isolated no-deploy build/all19 serial routes pass4,087 assertions: capture-wiring219,
+  backend426/offline-wiring219/foundation203/input-capture213/commit198/target55/recovery324/helper66/
+  clipboard43/surface33/runner193/capture250/transcription96/settings432/gesture209/toolbar62/native626/
+  playback220. No scoped runtime findings; VSIX0.5.14 forbidden payloads/references zero; manifests BOM-free.
+  Only existing toolbar VSTHRD010 warning. Existing packaging bundles default-bin Reader, not fresh isolated
+  Reader (different hashes; no bundled equivalence claim). Candidate0.5.14 uninstalled;
+  user reports Exp0.5.13. Acknowledged read-aloud stop and delivery/recovery remain unwired; checklist113
+  partial and four live acceptance rows blocked. No hardware, real engine/chat/clipboard/send, Exp/install,
+  stage/commit/push. AudioPolicy.cs, ReaderSpeechBackend.cs, graphs/instructions/speech artifacts untouched.
+  Changed this slice: Shared InputControllerClient, ChatInputWiring, VoicePackage, manifest, new capture-wiring
+  fake tests/Main routes and additive README/checklist/dashboard/CODE_SUMMARY/KEY_FLOWS/design/state notes.
+	All owned validation roots removed; no owned fixture children remain. Earlier readiness snapshots below
+  are historical. Graph symbol lookup failed; source fallback used, protected graphs left untouched.
+
+- Approved slice2 audit fixes implemented: compatible bounded test PID reads and PillRunnerBridge.Record terminal
+	publication after shared WAV cleanup, with cleanup failure overriding earlier results. Independent fresh
+  isolated no-deploy build/all18 serial routes pass3,868 assertions (backend426/wiring219/runner193), no remaining
+  scoped findings. VSIX0.5.11 forbidden payloads/references zero; source/package manifests BOM-free. Initial parent
+  status timeout did not recur; cause unestablished. Candidate0.5.11 not installed here. User reports Exp0.5.10 from
+  HEAD6364e04. AudioPolicy.cs untouched. Checklist113 partial; four live gates remain blocked, no manual action now.
+  No Exp/live mic/engine/chat/clipboard/install/stage/commit/push. New changes: PillRunnerBridge.Record/outcome helper,
+  Program.Record/report boundary, marker/terminal regressions, manifest and additive docs/dashboard.
+  All owned validation roots removed. Final status shows separate AudioPolicy.cs edits; this task did not edit
+  or revert them. Protected graphs/instructions/speech artifacts and other-agent SCRIPTS.md edits left untouched.
+
+- Phase5 slice2 (2026-11-22; approved offline-only decomposition): shared external RecordingOperation/hygiene
+  and separate gated InputController capture/transcription backend implemented; fake-only backend330 passes,
+	wiring219 retains prior215 and runner193 remains. Independent audit blocked: fresh backend PID-marker read
+  sharing violation; remaining17 routes unrun. Source-confirmed VoiceRunner terminal-before-WAV-cleanup gap;
+  both fixes await approval. Fresh VSIX forbidden payloads/references zero. Candidate0.5.10 not
+  installed; Exp remains0.5.9. Actual extension capture activation/read-aloud-stop and delivery/recovery remain
+	unwired; checklist113 audit-blocked, four live gates still blocked. No live mic/engine/chat/clipboard, install, stage/commit/push.
+  Changed: Capture core/hygiene/ownership flag/project, VoiceRunner Record delegation, controller options/connection/
+  real backend/entrypoint/project, Shared protocol status kinds, manifest, additive test routes/links/fake engine/
+  backend tests and Phase5 docs/dashboard. Protected graphs/instructions/speech artifacts and pill code untouched.
 
 - Latest (2026-11-22): slice 1 committed as `743f950`; live Exp check passed (no microphone). Small fixes after it: 0.5.9
   (idle reconnect log noise removed in `ChatInputWiring.Availability`; installed into Exp only) plus VoiceRunner
@@ -171,8 +210,8 @@ This file is overwritten at the end of each working session.
 
 ## Remaining blockers (for the user)
 
-1. Phase 3 manual gates (0.5.7 Exp installation and package load now verified): audible Preview,
-   live duck/suppress restoration and theme/DPI/High Contrast/accessibility checks. Automated Settings/runtime work is committed as 8915abb; remaining manual acceptance is unconfirmed.
+1. Phase 3 manual gates (0.5.7 Exp installation and package load, audible Preview and theme/DPI/High Contrast/accessibility verified by the user; Phase 3 committed as 8915abb): remaining is
+   live duck/suppress restoration (the `AudioPolicy` restore-failure fix is committed, 6364e04, but not yet installed or manually checked).
 2. Real-chat integration: automatic reader reopen for a new live reply and live Concise/Detailed acceptance;
    these are deferred to Phase 6 and do not block Phase 3.
 3. (Historical; Phase 4a was implemented, see above.) Phase 4: local Phase 3 commit is complete, but recorded manual gates remain unconfirmed. The current request is Phase 4; confirm the remaining acceptance boundary before implementing its capture probe. No capture/model work ran during Bootstrap.

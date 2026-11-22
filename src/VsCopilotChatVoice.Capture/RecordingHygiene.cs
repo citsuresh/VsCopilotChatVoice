@@ -2,7 +2,7 @@
 using System;
 using System.IO;
 
-namespace VsCopilotChatVoice.VoiceRunner
+namespace VsCopilotChatVoice.Capture
 {
     // Housekeeping for the controller's temporary recordings. The recording is deleted in a finally block, but a
     // hard-killed or console-closed controller never runs it, so the next recording sweeps up old leftovers.

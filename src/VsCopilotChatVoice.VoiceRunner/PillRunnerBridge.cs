@@ -96,6 +96,33 @@ namespace VsCopilotChatVoice.VoiceRunner
             return End("fail", failure.ToString());
         }
 
+        internal TranscriptionResult Record(RecordingOperation recording, Func<string, CancellationToken, TranscriptionResult> run,
+            Action<RecordingProgress> progress, CancellationToken cancel)
+        {
+            if (recording == null) throw new ArgumentNullException(nameof(recording));
+            if (run == null) throw new ArgumentNullException(nameof(run));
+            if (progress == null) throw new ArgumentNullException(nameof(progress));
+            if (active == Guid.Empty) throw new InvalidOperationException("No recording request is active.");
+            try
+            {
+                TranscriptionResult result = recording.Run((wave, token) =>
+                {
+                    Transcribing();
+                    return run(wave, token);
+                }, progress, cancel);
+                cancel.ThrowIfCancellationRequested();
+                ReportOutcome(result);
+                if (result.Status == TranscriptionStatus.Succeeded) Complete();
+                return result;
+            }
+            catch (OperationCanceledException) { Cancel(); throw; }
+            catch (Exception error) when (RecordingHygiene.IsDeviceFailure(error) || error is UnauthorizedAccessException || error is AggregateException)
+            {
+                Fail(error is AggregateException ? PillFailure.WorkerFailure : PillFailure.DeviceLost);
+                throw;
+            }
+        }
+
         // Runs one transcription for the active request and reports the outcome. Success moves the pill to Committing and
         // leaves the request open for the caller to finish with Complete, Clipboard or Fail; every other outcome ends it.
         internal TranscriptionResult Transcribe(Func<string, CancellationToken, TranscriptionResult> run, string wavPath, CancellationToken cancel)
@@ -113,10 +140,15 @@ namespace VsCopilotChatVoice.VoiceRunner
                 result = new TranscriptionResult(TranscriptionStatus.Failed, string.Empty, "The transcription runner failed.", -1);
             }
 
+            ReportOutcome(result);
+            return result;
+        }
+
+        private void ReportOutcome(TranscriptionResult result)
+        {
             if (result.Status == TranscriptionStatus.Succeeded) Committing();
             else if (result.Status == TranscriptionStatus.Cancelled) Cancel();
             else Fail(FailureFor(result.Status));
-            return result;
         }
 
         private bool Step(string verb)

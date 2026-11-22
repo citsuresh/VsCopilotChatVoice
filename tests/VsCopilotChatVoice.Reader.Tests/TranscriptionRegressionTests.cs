@@ -305,6 +305,7 @@ internal static class TranscriptionRegressionTests
         }
         switch (mode)
         {
+            case "delay-ok": Thread.Sleep(6500); Console.Out.WriteLine("synthetic delayed result"); return 0;
             case "ok": Console.Out.WriteLine("  hello transcription  "); return 0;
             case "unicode": Console.Out.WriteLine("caf\u00e9 \u65e5\u672c"); return 0;
             case "arguments":

@@ -1320,17 +1320,60 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
 - **Verification:** voice-runner probe 193 and wiring probe 215 assertions; other input probes unchanged; VSIX payload
   unchanged apart from the version (0.5.9, Exp only).
 
+## 2026-11-22 - Phase 5 slice 2: shared external recording and truthful backend capability
+
+- **Decision:** Extract RecordingOperation and move RecordingHygiene into the existing external Capture library.
+  VoiceRunner and InputController reuse one recording/ownership/hygiene/cleanup implementation; InputController
+  reuses pure RunnerOptions source and TranscriptionRunner, never the runner assembly or pill. An owned worker
+  preserves thread-affine recording mutex acquire/release, waits for native retirement and releases ownership
+  before transcription. CreateNew ownership is explicit so failure cannot delete a pre-existing foreign file.
+- **Decision:** Keep explicit offline mode unchanged. Separate capture mode requires user-supplied configuration
+  and exact hardware gate plus fresh operational approval. Advertise CaptureBackend rather than impersonating
+  Offline; the existing VSIX client refuses it. Status-only IPC reports retired capture promptly as Stopped, then
+  bounded transcription and WAV cleanup before a terminal status. Cancel/owner/disconnect retire owned work;
+  cancellation-versus-terminal commitment is fenced and cleanup failures cannot become Complete or Cancelled.
+- **Alternatives rejected:** Copying VoiceRunner's capture loop/hygiene; referencing its executable; switching
+  mutex ownership across async threads; releasing ownership before native cleanup; carrying transcripts/paths
+  over the status pipe; applying the offline five-second completion budget to transcription; silently enabling
+  physical recording through the existing offline extension gate. No model search/download or live operations.
+- **Verification:** Shared core/backend fake-only probe330, existing wiring219 (215 retained) and VoiceRunner193;
+  6.5-second delayed fake transcription and actual synthetic owner exit included. Isolated no-deploy build has
+  only the pre-existing toolbar VSTHRD010 warning. Independent audit pending; candidate0.5.10 not installed.
+  Acknowledged read-aloud stop, real-backend frontend activation and guarded insertion/send/recovery remain open.
+- **Independent audit outcome:** Fresh no-deploy build succeeds and VSIX0.5.10 excludes every forbidden payload/
+  assembly reference. First backend route fails on an immediately-read PID marker sharing violation; the other
+  17 routes are not run. Source review confirms VoiceRunner ends its pill request within transcription before
+  owned-WAV cleanup, so a later cleanup failure cannot replace the earlier terminal notice. Both fixes await
+  approval; parent330/219/193 passes are not independent closure. No audit fixes or live actions performed.
+
 ## 2026-11-22 - AudioPolicy reports a failed restore instead of swallowing it
 
 - **Decision:** when applying a duck/mute fails part-way, the already-captured session is restored and untracked only if the restore succeeds. If the restore itself fails (COM, invalid cast or Win32 error) the session stays tracked so `Dispose` retries it, and an `IOException` carrying both errors (`AggregateException`) is thrown. Any other restore error rethrows the original apply error.
 - **Why:** the old `catch { }` removed the session from tracking first and ignored the restore failure, so other applications could stay ducked or muted with no report and no retry. `IOException` is used because the callers already map COM, invalid cast and Win32 errors to it; an `AggregateException` would have escaped them.
 - **Verification:** extension project builds with no errors in the isolated copy; there is no offline test for `AudioPolicy` (needs real audio sessions), so manual duck/suppress acceptance (checklist, Phase 3) stays open. Ships with the next VSIX version (0.5.10, Exp only).
 
-## 2026-11-22 - AudioPolicy COM layout: IAudioSessionControl2 must include the base notification slots
-- **Context:** In the native reader, paragraph 1 ducked only other apps, but paragraph 2 ducked the reader's own voice.
-- **Cause:** The hand-declared `IAudioSessionControl2` skipped `RegisterAudioSessionNotification` and `UnregisterAudioSessionNotification` (the last two `IAudioSessionControl` methods), shifting every later vtable slot, so `GetProcessId` returned garbage (read-only probe: pids like 1563900336). The pid 0, VS-process and worker exclusions never matched once the worker's session existed (it does not yet exist on paragraph 1).
-- **Decision:** Declare the two slots. Confirmed with the read-only `scripts\agent\Watch-AudioSessions.ps1`, which then shows real pids. User-verified in Exp 0.5.12.
-- **Alternatives rejected:** Excluding by executable name or process tree (hides the layout bug); skipping Begin/Release between paragraphs (not the cause).
+## 2026-11-22 - Approved slice 2 audit fixes: marker sharing and terminal-after-cleanup
+
+- **Decision:** Keep production PID publication unchanged. The test-only marker consumer opens with FileShare.ReadWrite
+  and briefly retries sharing/incomplete-content errors within a fixed deadline; positive invariant PID parsing is
+  mandatory. Regressions hold shared/exclusive writers open and publish partial content; invalid markers fail explicitly.
+- **Decision:** PillRunnerBridge.Record owns the recording outcome boundary: run the shared RecordingOperation and
+  non-terminal engine callback, finish owned WAV cleanup, then publish success/cancel/failure. Cleanup aggregates emit
+  WorkerFailure before rethrow, overriding even an otherwise successful/cancelled/failed engine result. Check cancellation
+  after cleanup; Program logs/holds the final outcome without trying to replace an already-ended request. Existing
+  file-mode Transcribe retains its semantics and shares only the outcome mapper. No duplicated capture or engine code.
+- **Alternatives rejected:** File.Exists as proof a marker is readable; unbounded retry; changing production PID writing;
+  ending the pill request inside the recording transcription callback; reactivating an ended request after cleanup fails.
+- **Verification:** Parent backend426 (new marker/terminal-order/failure-override/cancellation regressions) and runner193
+  pass. Initial backend status timeout did not reproduce unchanged; cause unestablished. Fresh independent sweep pending.
+  Candidate0.5.11 is BOM-free because slice2 changes the VSIX status protocol; user reports installed Exp0.5.10 from
+  HEAD6364e04. AudioPolicy.cs unchanged. No Exp, install, microphone, real engine, draft/send/clipboard, staging/commit/push.
+- **Independent closure:** Fresh isolated no-deploy build and one serial18-route sweep pass3,868 assertions:
+  backend426/wiring219/foundation203/input-capture213/input-commit198/input-target55/input-recovery324/
+  input-helper66/input-clipboard43/input-surface33/runner193/capture250/transcription96/settings432/gesture209/
+  toolbar62/native626/playback220. No remaining high-confidence scoped findings. VSIX0.5.11 forbidden payloads/
+  assembly references zero; source/package manifests BOM-free. Prior parent status timeout did not recur; cause
+  remains unknown. No new warnings or live actions. This closes offline slice2 verification, not frontend/live acceptance.
 
 ## 2026-11-22 - Reader keeps the audio policy across consecutive paragraphs
 - **Context:** User-verified in Exp 0.5.12: between paragraphs other audio briefly returned to full volume, then ducked again.
@@ -1338,3 +1381,39 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
 - **Decision:** On `Completed`, release after a 2 s grace delay; `SpeakAsync` cancels the pending release (ticket check) and reuses the live scope. Fault, Cancel, Stop and Dispose still release immediately; the last paragraph releases after the grace delay.
 - **Alternatives rejected:** Holding the scope for the whole controller lifetime (would keep other audio ducked after playback finishes); releasing in the controller (the audio policy belongs to the speech backend). Settings changes made mid-playback apply on the next Play, not the next paragraph.
 - **Verification:** Builds clean; reader playback probe 220 assertions pass; 0.5.13 (HEAD plus this and the COM-layout fix) installed in Exp only. Manual check pending.
+## 2026-11-22 - AudioPolicy COM layout: IAudioSessionControl2 must include the base notification slots
+- **Context:** In the native reader, paragraph 1 ducked only other apps, but paragraph 2 ducked the reader's own voice.
+- **Cause:** The hand-declared `IAudioSessionControl2` skipped `RegisterAudioSessionNotification` and `UnregisterAudioSessionNotification` (the last two `IAudioSessionControl` methods), shifting every later vtable slot, so `GetProcessId` returned garbage (read-only probe: pids like 1563900336). The pid 0, VS-process and worker exclusions never matched once the worker's session existed (it does not yet exist on paragraph 1).
+- **Decision:** Declare the two slots. Confirmed with the read-only `scripts\agent\Watch-AudioSessions.ps1`, which then shows real pids. User-verified in Exp 0.5.12.
+- **Alternatives rejected:** Excluding by executable name or process tree (hides the layout bug); skipping Begin/Release between paragraphs (not the cause).
+
+## 2026-11-22 - Phase 5 slice 3: independent capture frontend opt-in and terminal retirement
+
+- **Decision:** Keep the existing offline gate and Offline-only client behavior unchanged. Add exact
+  VSCOPILOTCHATVOICE_INPUT_CAPTURE=1, additionally requiring Debug and RootSuffix Exp; capture selection
+  takes precedence when both opt-ins are present. Require CaptureBackend capability in that mode, never
+  downgrade silently. The controller is separately started and hardware still requires fresh approval/exact
+  external hardware gate. The VSIX contains only presentation, pure gestures and status-only IPC.
+- **Decision:** Separate five-second command acknowledgements from terminal capture/transcription deadlines
+  (640 seconds after Ready, 610 after Stopped, covering external 30/600-second maxima plus cleanup).
+  Failed visibly retires the current coordinator generation to Idle with a notice retained until deliberate
+  retry; spontaneous Cancelled and Complete racing cancellation retire without accepting a result. Automatic
+  Stopped first advances Listening to Stopping without redundantly dispatching Stop. Terminal retirement
+  similarly does not dispatch Cancel back to an already-retired external operation.
+- **Alternatives rejected:** Reusing the offline gate to permit hardware capability; sharing the offline
+  five-second result deadline with transcription; treating Failed as success or leaving Listening stale;
+  sending transcript/audio/path data over the lifecycle pipe; wiring acknowledged reader stop without a
+  verified acknowledgement path. Read-aloud stop and guarded insertion/send/recovery remain separate slices.
+- **Verification:** Fresh independent isolated no-deploy build and all19 serial routes pass4,087 assertions
+  (capture-wiring219; existing18 unchanged at3,868), no high-confidence scoped runtime findings. New route
+  includes command deadlines, cancellation-racing-Complete and clean fake-controller exit. VSIX0.5.14
+  forbidden payloads/references zero; manifests BOM-free; only existing toolbar VSTHRD010 remains.
+  Pre-existing packaging bundles default-bin Reader, whose hash differs from isolated Reader; equivalence
+  is not claimed and that unrelated packaging rule is unchanged. All validation roots removed.
+  Candidate0.5.14 is uninstalled; user reports Exp0.5.13. AudioPolicy.cs and ReaderSpeechBackend.cs untouched;
+  no mic, real engine/chat/clipboard/send, Exp launch/install, stage/commit/push.
+- **Supervisor re-verification (2026-11-22):** Separate isolated build of the working tree (all four projects exit 0,
+  zero warnings, including the VSTHRD110 discard fix in ReaderSpeechBackend.cs) and a full 19-route sweep all pass,
+  including capture-wiring 219 and wiring 219; the VSIX payload is the manifest, DLL, pkgdef and Reader only, with no
+  forbidden references. No live use: the capture-mode controller requires the hardware gate, so the Exp check of
+  this slice stays blocked on fresh microphone approval.

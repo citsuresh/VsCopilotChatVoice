@@ -1092,6 +1092,27 @@ commit not cancellable). The window itself (non-focus-stealing WPF, external onl
 
 ### Phase 5 continuation: insertion/recovery contract foundation (pure, fakes only)
 
+**2026-11-22 production wiring slice 2 (four-part decomposition approved; offline implementation):** shared
+recording audit fixes are now user-approved and implemented: compatible/bounded test PID reads, and VoiceRunner
+terminal reporting only after WAV cleanup with cleanup-failure override. Independent fresh isolated no-deploy
+build and all18 serial routes pass3,868 assertions (backend426/wiring219/runner193); no remaining scoped findings,
+forbidden VSIX payloads/references zero. Initial parent timeout did not recur; cause unestablished. Candidate
+0.5.11 (BOM-free) not installed here; user reports Exp0.5.10 from HEAD6364e04. AudioPolicy.cs stays untouched.
+The following original slice2 audit blockage is historical; both fixes and offline verification are now closed.
+
+Shared RecordingOperation/RecordingHygiene in external Capture serves VoiceRunner and a separate InputController
+capture backend. Explicit --capture configuration and exact hardware gate are required; --offline remains
+unchanged and VSIX still accepts only Offline capability. Native retirement precedes ownership release and
+transcription; Stopped is separate from bounded transcription completion, owned-WAV cleanup precedes terminal
+status, and Cancel/owner/disconnect retire the owned engine and WAV. Status-only IPC remains text/audio/path-free.
+Parent fake-only backend330, wiring219 and runner193 pass. Independent audit blocked on a PID-marker sharing
+race; remaining17 routes unrun. Source review also found VoiceRunner ends its pill request before WAV cleanup;
+both fixes await approval. Fresh VSIX payload/reference exclusions pass. Candidate0.5.10 not installed,
+current Exp0.5.9 unchanged. Next: acknowledged read-aloud stop and explicitly gated real-backend frontend;
+guarded insertion/send and originating-instance recovery follow separately. Four live gates stay blocked and
+fresh live approval is required. Earlier slice 1 installation statements below describe its offline closure,
+not current installed readiness. No microphone, real engine, clipboard, live chat, installation, stage/commit/push.
+
 **2026-11-22 production wiring slice 1 (code-only authorization):** connect the saved Hold key and gated mic
 press/release to the existing coordinator and a separately started offline external endpoint. Debug/Exp plus exact
 `VSCOPILOTCHATVOICE_INPUT_OFFLINE=1` is required; disabled-by-default mic becomes explicitly offline only after

@@ -22,7 +22,9 @@
     <Compile Include="..\..\src\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />
     <Compile Include="..\..\src\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\..\src\Shared\InputControllerClient.cs" Link="Shared\InputControllerClient.cs" />
-    <Compile Include="..\..\src\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InputControllerOptions.cs" Link="InputController\InputControllerOptions.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InputControllerConnection.cs" Link="InputController\InputControllerConnection.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\CaptureControllerServer.cs" Link="InputController\CaptureControllerServer.cs" />
     <Compile Include="..\..\src\Shared\ExternalCaptureDriver.cs" Link="Shared\ExternalCaptureDriver.cs" />
     <Compile Include="..\..\src\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
     <Compile Include="..\..\src\Shared\BridgeCommitMapper.cs" Link="Shared\BridgeCommitMapper.cs" />
@@ -42,7 +44,6 @@
     <Compile Include="..\..\src\VsCopilotChatVoice.Pill\PillWindow.cs" Link="Pill\PillWindow.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\PillRunnerBridge.cs" Link="VoiceRunner\PillRunnerBridge.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\RunnerOptions.cs" Link="VoiceRunner\RunnerOptions.cs" />
-    <Compile Include="..\..\src\VsCopilotChatVoice.VoiceRunner\RecordingHygiene.cs" Link="VoiceRunner\RecordingHygiene.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
     <Compile Include="..\..\src\Shared\SpeechWorkerHost.cs" Link="Shared\SpeechWorkerHost.cs" />
   </ItemGroup>

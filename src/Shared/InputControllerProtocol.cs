@@ -9,14 +9,14 @@ using System.Threading.Tasks;
 
 namespace VsCopilotChatVoice.Input;
 
-internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored }
+internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored, CaptureBackend, Failed }
 
 internal readonly struct InputMessage
 {
     internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer)
     {
         if (!Enum.IsDefined(typeof(InputMessageKind), kind) || peer <= 0 || generation < 0 ||
-            (kind == InputMessageKind.Offline ? session != Guid.Empty || generation != 0 :
+            (kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend ? session != Guid.Empty || generation != 0 :
                 session == Guid.Empty || ((kind == InputMessageKind.Bind || kind == InputMessageKind.Bound) ? generation != 0 : generation == 0)))
             throw new ArgumentException("Invalid input-controller message.");
         Kind = kind; Session = session; Generation = generation; Peer = peer;

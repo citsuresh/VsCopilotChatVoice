@@ -9,5 +9,7 @@
     <PackageReference Include="NAudio" Version="2.1.0" />
     <InternalsVisibleTo Include="VsCopilotChatVoice.Reader.Tests" />
     <InternalsVisibleTo Include="VsCopilotChatVoice.VoiceRunner" />
+    <InternalsVisibleTo Include="VsCopilotChatVoice.InputController" />
+    <Compile Include="..\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
   </ItemGroup>
 </Project> 

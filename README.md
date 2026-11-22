@@ -62,7 +62,10 @@ current 0.5.7 build is installed in Exp (installed DLL hash matches the build) a
 control look there; light/pink-theme and Settings accent checks are in progress. The Settings view is built in the pane
 constructor and its store is created lazily, because VS restores a persisted floating tool window before package
 initialization finishes.
-package-load verification, audible/audio, theme/DPI/High Contrast/accessibility and final local commit gates remain.
+Phase 3 implementation is committed locally as `8915abb`. Package-load verification, audible/audio and
+theme/DPI/High Contrast/accessibility acceptance remain unconfirmed in the recorded evidence; the commit
+does not prove those gates. Phase 4a now has an external-use capture core and isolated probes;
+its independent audit remains pending. Phase 3 final work continues separately in parallel.
 
 
 The in-memory captured-reply history foundation from plan section 3 is implemented and reviewed but unused,
@@ -75,8 +78,9 @@ The solution contains:
 
 | Project | Responsibility |
 |---|---|
-| `src\VsCopilotChatVoice.VisualStudio` | Thin VSIX (0.5.7 source, uninstalled) with Settings wired through scoped speech/audio/appearance runtime settings, Mic/Speaker disabled, preserved reader PoC, gated native paired-fixture view/frame, independent gesture/metadata gates and bundled external speech worker. |
+| `src\VsCopilotChatVoice.VisualStudio` | Thin VSIX (0.5.7 source; recorded Exp installation, remaining manual acceptance unconfirmed) with Settings wired through scoped speech/audio/appearance runtime settings, Mic/Speaker disabled, preserved reader PoC, gated native paired-fixture view/frame, independent gesture/metadata gates and bundled external speech worker. |
 | `src\VsCopilotChatVoice.Reader` | Independent x64 WPF reader with Windows speech, word highlighting, sentence/paragraph navigation, pause/resume, Stop, Follow and Concise/Detailed selection; also runs headless as `--speech-worker <pipe>` or read-only `--speech-capabilities`. |
+| `src\VsCopilotChatVoice.Capture` | x64 net48 capture library used only by the external regression executable; NAudio 2.1.0 default-device capture, bounded single-use lifecycle, WAV and PCM levels. Not referenced or bundled by the VSIX. |
 | `src\Shared` | Speech-free reader model/pure block validation, speech framing/options, capability contracts/query and unused scoped-storage/captured-history foundations compiled into their consumers. Not a separate assembly. |
 | `tests\VsCopilotChatVoice.Reader.Tests` | Executable reader, toolbar, bridge, speech-worker/capability/options, gesture, metadata-contract, shared-reader-model, actual-DLL playback/native-presentation, scoped-settings and captured-history regression routes; not a Test Explorer adapter project. |
 
@@ -84,8 +88,10 @@ The reader and tests were migrated from the audited session prototype, not from
 VoiceType's dictation engine. The `ReadAlongTrial` namespace and sample labels are
 intentionally retained during this foundation migration to preserve behavior.
 Preliminary read-only VoiceType capture/runner/gesture/pill/clipboard comparison is recorded in
-IMPLEMENTATION_PLAN.md section 6. Source permission/notices are unresolved before selective copying;
-this is not runtime parity proof and no VoiceType source, capture or models are included.
+IMPLEMENTATION_PLAN.md section 6. Selective source reuse permission is recorded in
+DESIGN_DECISIONS.md; provenance must accompany copying. This is not runtime parity proof,
+and Phase 4a selectively adapts its capture, WAV and level logic only. No VoiceType app,
+transcription runner, personal configuration, Whisper binaries or models are included.
 The standalone reader still uses the prototype's pale-yellow palette. The gated native view uses
  dynamic owning VS/system resources; native reader controls and radio labels inherit the resolved
  Light/Dark/VS/High Contrast text and background brushes.
@@ -591,9 +597,61 @@ restores only unchanged sessions after completion/cancellation/failure, and surf
 appearance follows VS resources by default, supports Light/Dark/font-size overrides, and High Contrast retains
 system-color precedence. This remains a preview: no Mic/Speaker activation or real-chat reply delivery is added.
 
-The actual-DLL settings route passes 271 assertions, toolbar 62 and native reader 560 after the increment. These
-are synthetic/isolated checks; Exp installation, audible Preview, audio restoration perception, live theme/DPI and
-accessibility acceptance remain manual gates. Phase 4 remains paused until those Phase 3 gates and the local commit.
+The latest recorded actual-DLL routes pass settings271, toolbar62, native626 and speech-options422. These
+are synthetic/isolated checks. Exp installation is recorded and implementation is committed as `8915abb`,
+but package-load, audible Preview, audio restoration, live theme/DPI and accessibility acceptance remain
+unconfirmed. The Phase 4a plan remains bounded and unwired; its hardware probe requires explicit go-ahead.
+
+### Phase 4a external capture core (unwired; audit findings R1/R2 and re-audit F1-F9 fixed)
+
+The fourth solution project, `VsCopilotChatVoice.Capture`, is an x64 net48 library consumed only
+by the external test executable. It has no VSIX/Reader reference or deployment wiring. NAudio 2.1.0
+is its only direct package. Source permission is recorded in DESIGN_DECISIONS.md; `AudioSource.cs`
+and `PcmWaveWriter.cs` adapt VoiceType's committed `7c0b6f8` capture, WAV writer and level-meter logic.
+The local VoiceType working tree is not copied or changed.
+
+`CaptureSession` owns one source on a dedicated driver thread and exposes explicit
+Idle/Starting/Recording/Stopping/Completed/Cancelled/Failed states. Ready means the first audio buffer
+was delivered by the recorder's loop (`WaveInAudioSource.Start` blocks for it, bounded by a two-second
+startup limit), not merely that native start returned: NAudio's `StartRecording` only queues the loop,
+which later overwrites an earlier stop. Stop before readiness, duplicate Stop,
+late callbacks and cancellation are fenced. Cancel yields no result and deletes the owned WAV;
+success leaves the caller-owned result until the caller deletes it. Existing files are never overwritten.
+Cleanup failures fault completion and preserve earlier causes rather than reporting cancellation/success.
+
+Capture uses 16 kHz, 16-bit mono PCM, exclusive WAV creation, exact tick-derived sample and byte
+ceilings, RIFF/data-size finalization and aggregate RMS/peak normalized by 32768. Constructor bounds
+are positive duration up to five minutes and even byte limits up to 9,600,000; incoming buffers are
+at most 65,536 bytes. The recording watchdog includes startup; a stop acknowledgement has a two-second
+wait and Dispose a four-second driver wait. A failed microphone startup reports its own timeout after the
+two-second startup limit; the source acknowledges that stop itself so no second wait is added. Native Start/Stop/Dispose/file calls cannot be forcibly
+interrupted, so these are not unconditional whole-call deadlines.
+
+```powershell
+& .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --capture-probe
+# Only after explicit hardware approval; the probe caps captured PCM at three seconds and deletes its WAV.
+$env:VSCOPILOTCHATVOICE_CAPTURE_HW = '1'
+try { & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --capture-hardware-probe }
+finally { Remove-Item Env:VSCOPILOTCHATVOICE_CAPTURE_HW -ErrorAction SilentlyContinue }
+```
+
+Synthetic capture passes 218 assertions, including a model of NAudio's deferred recording loop (early
+Stop/Cancel and a loop that never starts), the exact 100 ms/3,200-byte and three-second/96,000-byte
+ceilings, WAV contents, RMS/peak, all cancellation phases, source faults and cleanup. The disabled
+hardware gate refuses without opening the microphone. The approved default-device probe returned
+1.65 seconds/52,800 bytes with valid levels (measured before the R1 Ready change; not re-probed); its temporary WAV was deleted. Only duration/bytes/levels
+are printed, never audio/transcripts. All fourteen existing routes passed serially against a frozen
+Phase 3 DLL and isolated binaries (routes last run before the capture-only F1 fix); Phase 3 acceptance is not inferred from those results.
+
+For parallel work, give the existing MSBuild command `/p:OutDir='<absolute isolated directory>\'`
+when building the test project, then run its executable from that directory. This avoids replacing
+binaries held by another test process. Do not stop somebody else's test process or reuse their results.
+
+VoiceType comparison: keep its WaveInEvent/PCM/WAV approach, but wait for stop acknowledgement instead
+of unsubscribing before Stop, surface source/write/cleanup errors instead of swallowing them, and use
+the default input mapper rather than assuming device0 is the Windows default. Per-buffer UI amplitude,
+device/model discovery, transcription, pill, gestures, recording-ownership integration, VSIX bundling
+and insert/send remain later work. No engine/model download or microphone activation in devenv occurs.
 
 ### PoC 1 bridge research and fallback proof (historical native increments)
 
@@ -831,10 +889,10 @@ single-child wrapper branch and competing toolbar IDs on every refresh; supporte
 recovers when an unsupported layout or competing toolbar is removed. Copilot's internal layout is not a public API;
 future VS changes may make placement unavailable rather than justify unsafe layout edits.
 
-No VoiceType source, Whisper binaries/models, personal settings or session replies
-are included. The new implementation plan proposes selectively reusing VoiceType microphone
-code in our own external host, not requiring the standalone VoiceType app. This is not yet
-implemented; read-aloud uses the bundled reader and does not require a transcription model.
+Phase 4a selectively adapts VoiceType capture/WAV/level source for external-only probes; the
+VoiceType app, Whisper binaries/models, personal settings and session replies are not included.
+Production microphone/transcription integration remains planned. Read-aloud uses the bundled
+reader and does not require a transcription model.
 
 ## Build and verify
 
@@ -1066,14 +1124,17 @@ No automatic main-instance installation, commits or pushes.
   register the per-solution graph/dependencies files. Open `docs\graph-viewer.html` and
   select or drag in the slug-named graph pair; its automatic loader uses legacy filenames.
 - Initial graph Bootstrap analyzed all three projects: 119 nodes and 1,115 edges.
-  The latest incremental border-height update analyzed two changed files: 154 nodes and
+	The historical incremental border-height update analyzed two changed files: 154 nodes and
   1,417 edges in 4.74 seconds. Graph metadata identifies the commit at generation, not clean
   or committed worktree status.
   See `docs\PROJECT_STATE.md` for current validation results, including the intermittent
   preference-persistence harness failure observed before the first foundation commit.
-	The latest diagnostic incremental update analyzed five changed C# files across two projects:
+  The historical diagnostic incremental update analyzed five changed C# files across two projects:
   410 nodes and 2,551 edges in 11.57 seconds. Metadata describes the analyzed working tree,
   not a new commit.
+- Full Bootstrap on 2026-11-22 analyzed the three-project root solution: 2,697 nodes and
+  13,297 edges in 11.04 seconds, stamped at `8915abb`. The slug-named dependencies file
+  was refreshed; no capture project was added. Graph regeneration does not prove runtime acceptance.
 - Independent pre-commit review passed the solution build and both executable checks on
   their first audit runs. Its one viewer-wording finding was corrected in the upstream
   skill template and refreshed here; no application behavior changed for that correction.

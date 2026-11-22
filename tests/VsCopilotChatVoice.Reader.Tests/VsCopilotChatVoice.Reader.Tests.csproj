@@ -25,6 +25,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\VsCopilotChatVoice.Reader\VsCopilotChatVoice.Reader.csproj" />
+    <ProjectReference Include="..\..\src\VsCopilotChatVoice.Capture\VsCopilotChatVoice.Capture.csproj" />
     <Reference Include="System.Speech" />
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="UIAutomationClient" />

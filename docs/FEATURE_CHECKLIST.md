@@ -49,14 +49,15 @@ bar and fraction whenever an item changes state.
 
 ## Phase 4a - External capture probe
 
-- [ ] External net48 capture project; no microphone capture in devenv.exe.
-- [ ] Synthetic capture lifecycle and bounded cleanup probe.
-- [ ] WAV writing plus PCM RMS/peak statistics.
-- [ ] Hardware probe gated by `VSCOPILOTCHATVOICE_CAPTURE_HW=1`.
-- [ ] Maximum three-second hardware capture; print only duration, bytes and levels.
-- [ ] Delete temporary recording after the probe.
-- [ ] No model downloads, bundled Whisper binaries or bundled models.
-- [ ] Defer transcription until a user-provided engine and model path are explicitly available.
+- [x] External net48 capture project; no microphone capture in devenv.exe.
+- [x] Synthetic capture lifecycle and bounded cleanup probe (218 assertions).
+- [x] WAV writing plus PCM RMS/peak statistics.
+- [x] Hardware probe gated by `VSCOPILOTCHATVOICE_CAPTURE_HW=1`.
+- [x] Maximum three-second hardware capture; print only duration, bytes and levels.
+- [x] Delete temporary recording after the probe.
+- [x] No model downloads, bundled Whisper binaries or bundled models.
+- [x] Defer transcription until a user-provided engine and model path are explicitly available.
+- [ ] Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready); the recorded 1.65 s result predates them.
 
 ## Phase 5 - Input gestures and safe insertion
 

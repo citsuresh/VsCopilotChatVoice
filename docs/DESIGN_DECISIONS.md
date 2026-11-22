@@ -904,3 +904,33 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
   as the single accent, also for the selected Concise/Detailed segment, hover/press borders and text highlight. Inherited
   tri-state checkboxes show the inherited value dimmed. Rejected: VS's public VsResourceKeys control styles (they render the
   classic tool-window look, not the modern Options controls).
+
+## 2026-11-22 - Bounded external capture reuse while Phase 3 finishes separately
+
+- **Decision:** Adapt the authorized committed VoiceType7c0b6f8 WaveInEvent capture, PCM RMS and RIFF
+  writer into a net48 Capture library referenced only by the external regression executable. Do not
+  copy local VoiceType edits, logging/tray/configuration/transcription or engine/model assets; no VSIX
+  reference/bundling/runtime activation is added. The user confirmed the single review increment and
+  allowed a gated maximum-three-second hardware probe while Phase3 final work remains separate.
+- **Rationale/learnings:** Keep the existing 16kHz PCM16 mono/WAV approach but retain stop acknowledgement
+  until capture ends, preserve failures instead of swallowed catches, never overwrite caller files,
+  delete cancelled/failed owned files and publish only after cleanup. Use the WinMM default-input mapper,
+  not an assumption that device0 is the Windows default. Source Ready proves native start success only
+  (superseded below by the R1 correction).
+- **Precision:** Integer ticks determine whole sample ceilings; floating-point100ms conversion otherwise
+  lost one sample. Aggregate RMS/peak normalize by32768 to represent the full negative PCM endpoint.
+- **Limits/alternatives:** Dedicated driver ownership avoids source lifecycle overlap without UI/global
+  hooks. The two-second stop-ack and four-second Dispose waits cannot forcibly interrupt synchronous
+  native/file calls; do not advertise unconditional whole-call deadlines. Production source settings,
+  live amplitude/pill, transcription and cross-instance ownership wiring remain later phases.
+- **Evidence (as first recorded; counts and audit status superseded by the R1 and re-audit notes below):**
+  Synthetic187 and fourteen preserved routes pass in isolated output; the gated default-device
+  probe returned1.65seconds/52,800bytes and deleted its WAV. Independent final audit remains pending;
+  these results do not close Phase3 manual gates or fullPhase4 acceptance.
+- **Audit correction (R1 and re-audit F1, approved/autopilot-authorized):** NAudio 2.1.0 `StartRecording` queues the recording loop, which then
+  unconditionally sets Capturing, so a Stop/Cancel issued before loop entry is lost and stalls to the
+  two-second acknowledgement timeout. `WaveInAudioSource` now publishes Ready from the first delivered
+  buffer and `Start` waits for it (two-second startup limit; early stop/failure before audio fails startup).
+  Stop then only reaches a running loop. A synthetic NAudio-loop model covers early Stop/Cancel and a
+  loop that never starts (218 assertions after the re-audit F1 fix: a failed startup now reports its own timeout and the source acknowledges that stop itself instead of adding a second two-second wait). The real-device behaviour was not re-probed. The earlier
+  statement that Ready proves native start success only is superseded.

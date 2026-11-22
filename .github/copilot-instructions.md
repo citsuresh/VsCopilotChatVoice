@@ -41,8 +41,8 @@
 <!-- project-memory-management-graph: skill-version=28 -->
 ## Persistent Project Memory
 
-Regenerate this entire section, including the version marker, on every graph-memory Bootstrap.
-The Project Guidelines and Response Guidelines sections remain merge-safe/additive-only.
+This entire section, including the version marker, is regenerated on every graph-memory Bootstrap.
+Project Guidelines and Response Guidelines remain merge-safe/additive-only.
 
 - Read `docs/CODE_SUMMARY.md` and `docs/DESIGN_DECISIONS.md`, when present, before exploring
   the codebase with search tools for a new task. If absent, use normal exploration.

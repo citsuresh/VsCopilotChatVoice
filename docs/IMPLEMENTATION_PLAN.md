@@ -1055,6 +1055,21 @@ Prove the capture lifecycle independent of any UI, VSIX wiring, model or transcr
   then deletes the file. It is run only with the user's go-ahead; audio and transcripts are never stored or logged.
 - Not in this increment: transcription, model/engine discovery, pill UI, gestures, VSIX bundling or wiring, insert/send.
 
+**2026-11-22 implementation:** The user confirmed one Phase4a review increment and authorized a gated
+hardware probe after synthetic checks, while Phase3 final/manual work continues separately in parallel.
+The external-use Capture library and two existing-harness routes are implemented; synthetic 218 (after
+the R1/F1 fixes) and all fourteen preserved routes pass serially from isolated output (routes last run before the capture-only F1 fix). The disabled hardware gate refuses;
+the approved default-device run returned1.65seconds/52,800bytes and deleted its WAV. This is bounded
+capture proof only (measured before R1; not re-probed), not transcription/pill/production ownership or
+fullPhase4 acceptance. Audit R1/R2 and re-audit F1-F5 are fixed. Source comparison reuses VoiceType's committed7c0b6f8 capture/WAV/RMS, adds
+acknowledged stop and explicit failure/ownership cleanup, and leaves its dirty working tree untouched.
+Exact tick/sample ceilings replace floating-point duration conversion; normalized RMS/peak use32768.
+Stop acknowledgement waits2seconds and Dispose waits4seconds; synchronous native/file calls remain
+nonpreemptible. Phase3 files, deployment, commit/push and curated checklist acceptance are not changed
+by the capture increment. The independent audit's approved R1 fix makes Ready mean the first delivered
+buffer (startup-bounded) because NAudio queues its recording loop; synthetic coverage is now 218
+assertions and the real device was not re-probed.
+
 ### Independent Phase 6 captured-history data foundation (0.5.3; unused, bounded review passed)
 
 Under the user's park-and-continue instruction, active Settings/appearance depends on the parked

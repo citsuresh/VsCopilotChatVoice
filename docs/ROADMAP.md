@@ -113,17 +113,22 @@ reply, Deny outcome, second chat, very long transcript.
   accessible theme/font/color overrides, including distinct voices for same-solution instances.
   The 0.5.7 Settings increment now wires the Settings button, scoped speech/audio/appearance persistence,
   external Preview, worker-aware audio restoration and native reader runtime settings. Automated actual-DLL
-  settings271/toolbar62/native560 pass; Exp, audible, audio-restoration, theme/DPI/accessibility and final
-  local commit gates remain.
+	settings271/toolbar62/native626 pass in the latest recorded checks. Implementation is committed as
+  8915abb; recorded Exp installation does not establish remaining manual acceptance.
   The 0.5.7 increment completes the automated Settings surface: scoped speech, Concise/Detailed, audio
   policy and appearance values; external Preview/Stop; worker-aware session exclusion/restoration; and native
   reader runtime application. Actual-DLL settings271, toolbar62, native560, playback220, integration320 and
   the remaining documented routes pass after the final compatibility and audit fixes. Mic and Speaker remain
-  disabled. Remaining Phase3 gates are official isolated Exp installation, audible Preview, live duck/suppress
-  restoration, theme/DPI/High Contrast/accessibility checks and local commit review. Phase4 remains paused
-  until those gates are completed; real-chat reopen and live-reply Concise/Detailed acceptance remain Phase6.
+	disabled. Remaining recorded Phase3 gates are package-load verification, audible Preview, live duck/suppress
+  restoration and theme/DPI/High Contrast/accessibility acceptance. The local commit is complete, not proof
+	those gates passed. The user authorized independent Phase4a while Phase3 final gates continue in parallel.
+  Real-chat reopen and live-reply Concise/Detailed acceptance remain Phase6.
 - [ ] Phase 4: external VoiceType-derived capture/transcription/pill, model discovery and
   atomic recording ownership. Engine/models are external; no model downloads.
+  Phase4a capture library and external synthetic/hardware probes are implemented, unbundled and unwired.
+  Synthetic 218 (after approved audit fixes R1/F1)/all fourteen preserved routes pass; the approved hardware probe (before R1; not re-probed) returned1.65seconds/
+  52,800bytes and deleted its WAV. Audit findings R1/R2 and re-audit findings F1-F5 fixed. Full Phase4 remains unchecked:
+  transcription/model discovery/pill and production ownership integration are not implemented.
 - [ ] Phase 5: mouse/optional Ctrl modes, cancellation and safe originating-chat insert/send.
 - [ ] Phase 6: verified reply delivery, remembered Speaker, queue policies and captured history.
   Independent0.5.3 speech-free immutable in-memory captured-history catalog passes651 and bounded

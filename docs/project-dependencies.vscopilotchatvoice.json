@@ -1,9 +1,14 @@
 {
   "schemaVersion": "1.0",
-  "generatedAt": "2026-11-21T03:41:14.911212Z",
+  "generatedAt": "2026-11-22T03:36:18.5686389Z",
   "solutionPath": "C:\\MyFiles\\Git\\VsCopilotChatVoice\\VsCopilotChatVoice.slnx",
-  "commitSha": "ed28de34b884622d1e4019aa9a594819bff05900",
+  "commitSha": "c17487afb4710b08d456acd70037579cbc079a23",
   "projects": [
+    {
+      "name": "VsCopilotChatVoice.Capture",
+      "path": "C:\\MyFiles\\Git\\VsCopilotChatVoice\\src\\VsCopilotChatVoice.Capture\\VsCopilotChatVoice.Capture.csproj",
+      "references": []
+    },
     {
       "name": "VsCopilotChatVoice.Reader",
       "path": "C:\\MyFiles\\Git\\VsCopilotChatVoice\\src\\VsCopilotChatVoice.Reader\\VsCopilotChatVoice.Reader.csproj",
@@ -13,6 +18,7 @@
       "name": "VsCopilotChatVoice.Reader.Tests",
       "path": "C:\\MyFiles\\Git\\VsCopilotChatVoice\\tests\\VsCopilotChatVoice.Reader.Tests\\VsCopilotChatVoice.Reader.Tests.csproj",
       "references": [
+        "VsCopilotChatVoice.Capture",
         "VsCopilotChatVoice.Reader"
       ]
     },

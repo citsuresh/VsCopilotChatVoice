@@ -1,11 +1,28 @@
-﻿# Project state
+# Project state
 
-Updated: 2026-11-22. Source/manifest 0.5.7 Settings UI/runtime increment is implemented and targeted actual-DLL routes pass. The 0.5.7 VSIX is installed in the isolated Exp hive and launched. The Settings dialog uses the Visual Studio SDK dialog surface, is modal like Tools > Options, is compact, follows dynamic theme resources, places Preview beside voice selection, and Preview resolves inherited or engine-default voices. The native reader preview now uses the approved POC control grouping/glyphs and reapplies theme brushes to recreated button/radio content. Package-load verification, audible/audio, theme/DPI/High Contrast/accessibility checks and final local commit remain before Phase 4.
+Updated: 2026-11-22 Bootstrap. Current HEAD is 8915abb (Phase 3 Settings tool window, apply-on-change, reader Settings gear and theme-switch fixes); the working tree was clean before Bootstrap. Settings is a floating-by-default dockable tool window, not a modal dialog. Earlier recorded targeted routes pass, but manual acceptance is not established by the commit. Phase 4a external capture was subsequently implemented uncommitted (see the Phase 4a continuation section); Phase 3 working-tree edits belong to a parallel conversation.
 This file is overwritten at the end of each working session.
+
+## Phase 4a continuation (current; Phase 3 work remains separate)
+
+- The user confirmed the bounded capture increment and up-to-three-second hardware probe after synthetic checks; Phase3 final/manual work is continuing in parallel. Do not alter its changes or claim its acceptance.
+- Added external-use Capture net48/NAudio2.1.0 library, its solution entry, test-only reference and two CLI routes. Nothing references/bundles capture in VSIX/Reader. Selectively adapted committed VoiceType7c0b6f8 capture/WAV/RMS; its local edits were not copied or changed.
+- Capture synthetic 187 (218 after the R1/F1 fixes below) and all fourteen existing routes passed serially against frozen Phase 3 DLL SHA256 E5CAFC0369886886D345BFF731AC3C676CAAC719E9A3AF99FE059F14CAE9BE08 in isolated output. IDE capture build passed. Shared-output compilation hit a running Phase3 test's Reader file lock; that process was not stopped.
+- Hardware gate refusal passed; the approved run returned1.65seconds/52,800bytes with valid levels and deleted its WAV. A failed synthetic run's inspected leftover was removed. Exact integer-tick duration ceilings now preserve100ms/3,200bytes; synthetic cancellation/fault cleanup is covered. No recordings/transcripts/models are retained.
+- Changed: capture project/source, CaptureRegressionTests, two test dispatch lines/reference, solution entry and Phase4-only README/memory/plan additions. Bootstrap changes above were already present. Parallel VSIX settings/theme edits are not this increment's changes.
+- Independent audit findings R1 (Ready/early-stop with NAudio's queued loop) and R2 (stale CODE_SUMMARY sentence) were approved and fixed, and the independent re-audit's F1 (failed startup took ~4 s and lost its cause), F2-F4 (stale doc wording) and F5 (slnx folder placement) were then fixed under the user's autopilot authorization. Ready is the first delivered buffer; capture synthetic is now 218 assertions (NAudio-loop model); the 14 routes were run after R1, not after F1 (capture-only change). Hardware not re-probed (needs fresh approval). Out-of-scope V1: the audit's `--settings-probe` hit a DirectoryNotFoundException on a 281-character path in its own fixture; Phase 3 Settings was not investigated and ten routes in that audit run were unexecuted. Graph structural refresh (Capture symbols) remains pending. FullPhase4, transcription/model/pill/ownership integration, main installation and push are not completed or authorized. No new reusable script was written; the user-curated checklist is left unchanged.
+
+## Bootstrap readiness (historical snapshot before capture work)
+
+- Phase 3 implementation is committed locally as 8915abb; push status was not checked. Remaining recorded manual gates are package-load, voice/audio restoration, theme/DPI/High Contrast/focus/accessibility acceptance. Do not infer those gates passed from a commit or graph rebuild.
+- The user requested Phase 4, then Begin Session and Bootstrap. The bounded Phase 4a plan is in IMPLEMENTATION_PLAN.md; its hardware probe still requires explicit go-ahead. The empty capture directory is not a solution project. No recording, source copying, models or transcription ran during Bootstrap.
+- Full graph rebuild for the root solution: 2,697 nodes, 13,297 edges, 11.04 seconds, commit stamp 8915abb. All three existing projects were analyzed; the generated dependencies file was renamed to the registered slug name. The generated .vs solution copy is not a tracked solution.
+- Core memory files, feature checklist, graph pair and 11-script index are present. Optional domain patterns/open findings are absent. Installed memory skill v28 and GraphTools are up to date; viewer matches the installed template.
+- Bootstrap changes only graph/dependencies and directly related memory/README/instructions documentation. No installation, commit, push or hardware probe is authorized by Bootstrap.
 
 ## Latest session summary (read first)
 
-- Current HEAD is 05e409b; working tree was clean before this increment. The earlier 556fdd9/two-local-commit state below is historical, not current branch evidence. This increment is still uncommitted.
+- Historical pre-8915abb summary: HEAD was 05e409b and the Settings increment was then uncommitted. The entries below preserve prior validation evidence, not current branch or acceptance status.
 - Independent baseline review ran build/settings253/native560/integration298 once; all exited0. It found R1 (a retry could start after expiry) and R2 (legacy cleanup could mask a save failure). The user explicitly approved both corrections and their tests.
 - Implemented0.5.6: cap retry sleeps to remaining time and refuse another attempt after expiry; preserve both operational save/cleanup causes in a caller-compatible IOException. Private retry/cleanup boundaries support deterministic tests; no public API, preference path, token or paused-switch behavior changes.
 - Once-serial validation passed: integration320/seven live mappings, settings253, native560, model379 and Reader self1868; VS MSBuild/DeployExtension=false and IDE build pass. Only existing toolbar VSTHRD010 warning. Independent closure separately rebuilt and ran integration320/settings253/native560 once; all exit0, R1/R2 closed, no new in-scope findings. These are isolated/synthetic checks, not new native Exp or full Phase3 acceptance. Full Save double-failure wiring is source-reviewed; tests exercise its real cleanup path with a locked file and injected original failure.
@@ -19,21 +36,21 @@ This file is overwritten at the end of each working session.
 - 0.5.5: shared AtomicFileReplace.Publish (ReaderDocument.cs) retries Win32 1175/32/33 for 1s; used by ReplyVersionPreference.Save and ScopedSettingsStore.Save. New VerifyAtomicPublish in ReaderRegressionTests (integration 298). Evidence and limits are in DESIGN_DECISIONS 2026-11-21. After the fix: settings route 5/5 pass (253), native route 3/3 pass (560), integration 298 pass. Other routes were NOT rerun after 0.5.5 (user asked for targeted runs only). Not yet independently reviewed; a fresh reviewer should run settings and native once.
 - Standalone stress showed %TEMP% fails 1.5-12% vs 0% in the repo bin folder. Real settings folder (%LOCALAPPDATA%\VsCopilotChatVoice) was NOT yet measured; process of the locker unidentified (needs admin tooling, e.g. Procmon, or a Defender exclusion experiment by the user).
 - VoiceType source reuse permission granted by the user (DESIGN_DECISIONS). VoiceType repo is at C:\MyFiles\Git\VoiceType (rev 7c0b6f8, net8.0-windows, NAudio 2.1.0). A microphone (Realtek array) is present.
-- Phase 4a plan subsection added to IMPLEMENTATION_PLAN (net48 external capture core, synthetic probe, gated hardware probe). Delegated agent f4a99ac2-6376-42b5-9443-b214d424173c stopped idle with NO files added or changed (an empty src\VsCopilotChatVoice.Capture directory was removed). Phase 4a has not started; do not reuse that agent, start a fresh one when approved.
+- Phase 4a plan subsection added to IMPLEMENTATION_PLAN (net48 external capture core, synthetic probe, gated hardware probe). Delegated agent f4a99ac2-6376-42b5-9443-b214d424173c stopped idle with NO files added or changed (an empty src\VsCopilotChatVoice.Capture directory was removed). (Historical: Phase 4a later started and was implemented separately.) Do not reuse that agent.
 - Docs not yet updated for 0.5.5: README (assertion counts, AtomicFileReplace), CODE_SUMMARY, KEY_FLOWS, ROADMAP, and the parked-blocker entries in IMPLEMENTATION_PLAN. Do that when the user confirms blocker closure.
 
 ## Remaining blockers (for the user)
 
 1. Phase 3 manual gates: package-load verification for the isolated 0.5.7 Exp installation, audible Preview,
-   live duck/suppress restoration, theme/DPI/High Contrast/accessibility checks and manual commit review. Automated Settings/runtime work is complete.
+   live duck/suppress restoration and theme/DPI/High Contrast/accessibility checks. Automated Settings/runtime work is committed as 8915abb; remaining manual acceptance is unconfirmed.
 2. Real-chat integration: automatic reader reopen for a new live reply and live Concise/Detailed acceptance;
    these are deferred to Phase 6 and do not block Phase 3.
-3. Phase 4: explicitly paused until Phase 3 manual gates and local commit are complete; no capture/model work here.
+3. (Historical; Phase 4a was implemented, see above.) Phase 4: local Phase 3 commit is complete, but recorded manual gates remain unconfirmed. The current request is Phase 4; confirm the remaining acceptance boundary before implementing its capture probe. No capture/model work ran during Bootstrap.
 4. Main-instance installation and push remain separately unauthorized.
 
 ## Current focus and authorization
 
-- Bounded PoCs1/2/3 and metadata-only Phase1 are complete/pushed. Shared extraction da8fd78 is pushed. Last verified HEAD556fdd9258dcbc203b5a00783bd586bdf56249f6; local transport bdb1328 and owner556fdd9 are two ahead/zero behind, not pushed.
+- Bounded PoCs1/2/3 and metadata-only Phase1 are complete/pushed. Shared extraction da8fd78 is pushed. Current verified HEAD is 8915abb; earlier ahead/behind and checkpoint statements are historical. Push status was not checked during Bootstrap.
 - User authorizes autonomous remaining-phase work, relevant audit fixes and local commits when required. Park blockers and continue truly independent work; user will revisit blockers on return. Push/main-instance installation still require separate approval.
 - Native0.4.8 and scoped-storage0.5.0 are implemented but reliable closure is PARKED. Do not commit/install an unaccepted aggregate, weaken assertions, retry-to-green or speculate about a common IO cause.
 - External read-only capability0.5.2 scheduling correction is independently CLOSED. Phase 2 manual Exp checks for docking, keyboard navigation, themes, DPI and two-instance independence passed; live-reply reopen and Concise/Detailed checks remain deferred to Phase 6. Phase 3 automated work is complete pending manual gates; Phase 4/5/6/7 and the requested combined cross-phase review remain incomplete.
@@ -96,7 +113,7 @@ Implementer74a831e7-1e74-4e8e-9863-0a2bd2742067 and fresh reviewer97693598-59c7-
 ## Next steps for the new chat
 
 - Complete the remaining Phase 3 manual/official Exp gates and perform the local commit review; do not install into main VS or push.
-- After Phase 3 commit, begin Phase 4a capture only: external net48 lifecycle probe, bounded WAV/PCM statistics and hardware probe gated by VSCOPILOTCHATVOICE_CAPTURE_HW=1; no transcription/model work.
+- (Historical; Phase 4a was implemented, see above.) After Phase 3 commit, begin Phase 4a capture only: external net48 lifecycle probe, bounded WAV/PCM statistics and hardware probe gated by VSCOPILOTCHATVOICE_CAPTURE_HW=1; no transcription/model work.
 - Phase 2 real-reply reopen and live Concise/Detailed acceptance remain deferred to Phase 6. Phase 5 input modes, Phase 6 delivery and Phase 7 hardening remain future work.
 - Phase status: 1 done/pushed; 2 shared extraction done with native/live-reply caveats; 3 automated Settings work complete pending manual gates; 4 paused; 5/6/7 not started for production behavior.
 

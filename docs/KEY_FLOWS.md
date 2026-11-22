@@ -1,5 +1,9 @@
 # Key flows
 
+- `ReadAlongNavigationTests.Main(--capture-hardware-probe) -> CaptureRegressionTests.Hardware -> CaptureSession.Start -> CaptureSession.RunDriver -> WaveInAudioSource.Start -> NAudio queued recording loop -> WaveInAudioSource.OnData (first buffer publishes Ready and releases Start; none within the startup limit -> TimeoutException; early RecordingStopped -> startup failure) -> CaptureSession.OnReady -> CaptureSession.OnData -> PcmWaveWriter.Append`
+- `CaptureSession.Stop / Cancel / duration-byte ceiling -> stopRequested -> CaptureSession.RunDriver -> WaveInAudioSource.Stop (running loop acknowledges; recorder absent or no audio ever delivered -> source raises Stopped itself) -> CaptureSession.OnStopped -> source.Dispose -> WAV finalize or cancelled-failed deletion -> Completion`
+- `ReadAlongNavigationTests.Main(--capture-probe) -> CaptureRegressionTests.Run -> synthetic IAudioSource -> CaptureSession -> exact WAV/PCM/lifetime/cancellation assertions -> isolated test-file cleanup`
+
 - `Program.Main -> Program.ParseOwner -> ReaderWindow.ReaderWindow -> DocumentBuilder.LoadReply -> DocumentBuilder.ValidateVersions -> ReplyVersionPreference.Load`
 - `ReaderWindow.SwitchVersion -> ReaderWindow.CancelSpeech -> ReaderWindow.ClearHighlight -> ReplyVersionPreference.Save -> ReaderWindow.WriteStatus`
 - `ReaderModelRegressionTests -> actual VSIX DocumentBuilder.LoadReply / Sample -> shared Segment/WordAnchor -> ReadingNavigation.Move / FromTextPointer -> expected position; ReplyVersionPreference.Save / Load -> isolated preference file (no speech or native VS)`

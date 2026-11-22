@@ -481,6 +481,8 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--capture-probe") return CaptureRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--capture-hardware-probe") return CaptureRegressionTests.Hardware();
         if (args.Length >= 1 && args[0] == "--reply-history-probe") return ReplyHistoryRegressionTests.Run(args);
         if (args.Length >= 1 && args[0] == "--speech-options-probe") return SpeechOptionsRegressionTests.Run(args);
         if (args.Length >= 1 && args[0] == "--speech-capabilities-probe") return SpeechCapabilityRegressionTests.Run(args);

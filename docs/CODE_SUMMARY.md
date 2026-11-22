@@ -2,7 +2,7 @@
 
 VsCopilotChatVoice is an independent Visual Studio Copilot Chat voice integration under
 development. Its .NET Framework 4.8 solution contains a thin AsyncPackage VSIX, a separate
-x64 WPF/System.Speech reader, and an executable reader regression harness.
+x64 WPF/System.Speech reader, an external-use net48 capture library, and an executable regression harness.
 
 ## Components
 
@@ -10,15 +10,17 @@ x64 WPF/System.Speech reader, and an executable reader regression harness.
 graph LR
 	VSIX[VisualStudio VSIX shell] -->|build order and bundled executable only| Reader[Reader WPF process]
 	Tests[Reader.Tests executable harness] -->|project reference| Reader
+	Tests -->|project reference, external tests only| Capture[Capture net48 library / NAudio]
 	Future[Planned toolkit and companion skill] -.->|not implemented| VSIX
 ```
 
-The 0.2.3 VSIX previews three disabled, flat toolbar icons beside Customize AI inside one
-themed border, using conservative WPF discovery. It does not launch the reader or provide a
-command bridge. Initial 0.2.0 attachment was verified; the user confirmed grouped icons look
-fine and approved the tighter 24-DIP group-height correction in Exp. The full native
-theme/DPI/accessibility and chat-recreation matrix remains pending.
-No VoiceType source or engine/model assets have been copied.
+The 0.5.7 VSIX retains the compact grouped toolbar shell beside Customize AI with conservative
+WPF discovery. Settings now opens its scoped dockable tool window; Mic and Speaker remain disabled.
+The native prepared-fixture reader uses an external speech worker, while metadata/probe bridges
+remain independently gated and do not provide production insertion or reply delivery. The user
+approved the earlier 24-DIP group-height correction in Exp; full runtime acceptance remains separate.
+Phase 4a adapts VoiceType capture/WAV/level logic at revision7c0b6f8 with recorded permission.
+The capture project is not referenced or bundled by VSIX/Reader; no engine/model assets are copied.
 The reader retains prototype branding and a pale-yellow palette.
 Phase 2 part 1 moves its speech-free document/navigation/preference types into
 `src\Shared\ReaderDocument.cs`, compiled into Reader and VSIX. Their public names/behavior and
@@ -54,8 +56,9 @@ an additional launch gate accepts insertion-capability requests through `ChatDra
 refuses unproved native atomic editing. The unfenced draft getter/setter transaction was removed.
 It cannot send or deliver replies. Production plans in
 IMPLEMENTATION_PLAN.md supersede optional-VoiceType-app discovery with selective external-host
-source reuse and native reader presentation. Capture source reuse and full reader-feature migration
-are still planned; the native presentation preview is implemented below.
+source reuse and native reader presentation. Capture source reuse is implemented for external probes only
+(Phase 4a); production capture integration and full reader-feature migration remain planned. The native
+presentation preview is implemented below.
 
 The 0.3.0 PoC 2 build adds a native floating tool window (View > Other Windows > Copilot Voice
 Reader (Preview)) with an external headless speech worker. devenv hosts presentation only; the worker
@@ -170,11 +173,20 @@ ReaderPrototype locations below apply only to Program/ReaderWindow.
 | `SpeechWorker` | `src\VsCopilotChatVoice.Reader\SpeechWorker.cs` | Headless pipe client (`--speech-worker <pipe> [--silent]`): owns synthesis, real prompt-preserving pause/resume and correlated state acknowledgements; reports progress and ignores superseded prompts. |
 | `SpeechCapabilityDiscovery` | `src\VsCopilotChatVoice.Reader\SpeechCapabilityDiscovery.cs` | Reader-only headless `--speech-capabilities` collection/output before window construction; owns/disposes System.Speech, returns actual installed/default metadata, no Speak/selection/preference writes. Not linked into Tests/VSIX. |
 
+### VsCopilotChatVoice.Capture (external-use library; no VSIX wiring)
+
+| Symbol | File | Responsibility |
+| --- | --- | --- |
+| `CaptureSession` / `CaptureResult` / `CaptureState` / `CaptureStopReason` | `src\VsCopilotChatVoice.Capture\CaptureSession.cs` | Single-use source driver, explicit ready/stop/cancel/failure states, exact sample/byte ceilings, WAV ownership, result statistics and observed cleanup failures. Completion publishes only after resource retirement. |
+| `IAudioSource` / `WaveInAudioSource` | `src\VsCopilotChatVoice.Capture\AudioSource.cs` | External NAudio default-device adapter; 16 kHz PCM16 mono, source-ready/data/stopped events (Ready = first delivered buffer; Start waits for it within a two-second limit), serialized driver-owned Start/Stop/Dispose. Adapted VoiceType source provenance is in the file. |
+| `PcmWaveWriter` | `src\VsCopilotChatVoice.Capture\PcmWaveWriter.cs` | Adapted RIFF/data header writer, PCM sample statistics, aggregate RMS/peak and finalized sizes; stream/file ownership stays with CaptureSession. |
+
 ### VsCopilotChatVoice.Reader.Tests
 
 | Symbol | File | Responsibility |
 | --- | --- | --- |
 | `ReadAlongNavigationTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderRegressionTests.cs` | Executable WPF/navigation/preference/ownership and child-process regression checks; no Test Explorer adapter. |
+| `CaptureRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\CaptureRegressionTests.cs` | `--capture-probe`: 218 synthetic assertions without microphone access. `--capture-hardware-probe`: explicit environment/user gate, maximum three-second PCM result, only duration/bytes/levels output and temporary WAV deletion. Capture is referenced only by this external executable. |
 | `ToolbarRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ToolbarRegressionTests.cs` | Optional reflection-based checks against the actual VSIX toolbar class using offscreen synthetic WPF chat controls; no speech/preferences. |
 | `BridgePocRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\BridgePocRegressionTests.cs` | Optional actual-VSIX checks for gating, metadata, public/interface identity fields, private/content getter exclusion and hidden windows, plus isolated real-listener timeout/recovery/shutdown checks. No VS input/speech/preferences. |
 | `SpeechWorkerRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SpeechWorkerRegressionTests.cs` | `--speech-worker-probe`: 110 protocol/model/fake-peer/real silent-worker assertions, correlated state, explicit natural-completion outcome, raw pause silence/resume, deadlines, cancelled/late startup, queued-start cancellation, legacy timeout compatibility and disposal. Transport and completion-outcome audit closure pass. |
@@ -182,9 +194,9 @@ ReaderPrototype locations below apply only to Program/ReaderWindow.
 | `ContractRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ContractRegressionTests.cs` | `--contracts-probe [VSIX-DLL]`: schema/framing, lifetime/target/order/replay guards, real peer/process isolation, cancellation/late-provider, ambiguity recovery, capacity and acknowledgement tests plus DLL gates; 131 / 136 assertions. `--metadata-inspect` and exact-target `--metadata-status` are read-only. |
 | `ReaderModelRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderModelRegressionTests.cs` | `--reader-model-probe <VSIX-DLL>`: 379 actual shared type ownership/dependency, document parity, step/word/sentence navigation, malformed-variant and isolated interoperable-preference assertions. |
 | `ReaderPlaybackRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderPlaybackRegressionTests.cs` | `--reader-playback-probe <VSIX-DLL>`: 220 actual controller/internal typed RealProxy seam and real silent external-worker adapter assertions; suffix/step offsets, variant mapping, completion/state-outcome orders, bounded early events, cancellation/late resources, dispatcher affinity without SynchronizationContext, independent owners and operational-vs-programmer exception boundaries. No Compile-linked controller or VS UI. |
-| `NativeReaderRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\NativeReaderRegressionTests.cs` | `--native-reader-probe <VSIX-DLL>`: 560 synthetic checks with reused typed fakes/isolated preferences; prior presentation/Name/Follow/lifetime plus superseded Click, matching-mode/round-trip peers, per-event origins, same-version saves and owned-control Esc. Original 0.4.7 newer-choice/Esc failures reproduced; radio fixtures call actual OnClick. Isolated560 passed, but final serial native verification failed saved-choice/radio assertions and is blocked. No native acceptance claim. |
+| `NativeReaderRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\NativeReaderRegressionTests.cs` | `--native-reader-probe <VSIX-DLL>`: latest recorded native626 covers synthetic presentation/Name/Follow/lifetime, version-selection/persistence, owned-control Esc, settings/theme integration and Preview with isolated preferences. Earlier 0.4.8 failures are historical; persistence corrections passed independent closure. Full manual native/live-reply acceptance remains separate. |
 | `DraftPocRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\DraftPocRegressionTests.cs` | Actual-VSIX mutation-surface removal, capability refusal, validation, cancellation, deduplication/conflicts/capacity and immutable-slot checks; no live VS input. |
-| `SettingsRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SettingsRegressionTests.cs` | `--settings-probe [VSIX-DLL]`: 126 linked/253 combined actual-DLL assertions, isolated inheritance/migration/schema/access/atomic-failure/watcher cases, real merged-update/owner-release/crash child processes and five-second lock deadline. Private child route refuses non-test roots. No production files, VS or audio touched. |
+| `SettingsRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SettingsRegressionTests.cs` | `--settings-probe [VSIX-DLL]`: latest recorded combined actual-DLL route271; isolated inheritance/migration/schema/access/atomic-failure/watcher cases, real merged-update/owner-release/crash child processes and five-second lock deadline. Private child route refuses non-test roots. No production files, VS or audio touched. |
 | `SpeechCapabilityRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SpeechCapabilityRegressionTests.cs` | `--speech-capabilities-probe <VSIX-DLL>`: 152 actual-DLL/schema/availability/process/real external no-speech assertions, isolated child overflow/backpressure/cancellation/timeout/cleanup and pool-starvation/expired-entry negatives. Targeted independent scheduling closure passes. |
 | `SpeechOptionsRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SpeechOptionsRegressionTests.cs` | `--speech-options-probe [VSIX-DLL]`: 422 checks (186linked/187actual-DLL/49shared real-worker/dependency) for profile/framing/configuration/default/lifetime; independent once-baseline review passed. No UI/global-settings/audible acceptance. |
 | `ReplyHistoryRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReplyHistoryRegressionTests.cs` | `--reply-history-probe [VSIX-DLL]`: 651 linked/actual-DLL/legacy checks for immutable data, identity/completion/pairs/dedup/conflicts, exact capacity/atomicity, navigation/flags and lifetime/concurrency. Independent once-baseline/source review passes; no feed/UI/audio acceptance. |

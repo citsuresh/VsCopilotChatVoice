@@ -11,7 +11,8 @@ namespace VsCopilotChatVoice.PillHost;
 
 // Read-only measurer of the originating Visual Studio chat window: it finds the prompt textbox through UI Automation and
 // reads geometry only. It never clicks, types, focuses, scrolls or changes anything, and it keeps no draft text (one
-// character is read to learn whether the draft is empty, then discarded). Call it from one background thread only.
+// character is read to learn whether the draft is empty, then discarded). Capture-lifecycle mode skips all text patterns
+// and places the pill outside the textbox using geometry only. Call it from one background thread only.
 //
 // Real layout (Visual Studio Insiders chat, 150% scale): the Edit named "Ask Copilot" (AutomationId WpfTextView) sits inside
 // a Custom element with AutomationId WpfTextViewHost. The host is the prompt textbox (full width and text-row height); the
@@ -25,15 +26,17 @@ internal sealed class PillChatReader
 
     private readonly IntPtr window;
     private readonly int ownProcessId;
+    private readonly bool captureLifecycle;
     private readonly Stopwatch clock = Stopwatch.StartNew();
     private AutomationElement? edit;
     private AutomationElement? host;
     private long nextFindAt;
 
-    internal PillChatReader(IntPtr window, int ownProcessId)
+    internal PillChatReader(IntPtr window, int ownProcessId, bool captureLifecycle = false)
     {
         this.window = window;
         this.ownProcessId = ownProcessId;
+        this.captureLifecycle = captureLifecycle;
     }
 
     // True once the chat window no longer exists; the host exits instead of lingering.
@@ -101,7 +104,8 @@ internal sealed class PillChatReader
                 return null;
             }
             reading.Textbox = textbox;
-            ReadDraft(reading);
+            if (captureLifecycle) reading.OutsideTextbox = true;
+            else ReadDraft(reading);
         }
         catch (Exception)
         {

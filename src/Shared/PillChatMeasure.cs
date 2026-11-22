@@ -18,6 +18,7 @@ internal sealed class PillChatReading
 {
     internal PillRect? Textbox { get; set; }
     internal PillDraftKind Draft { get; set; }
+    internal bool OutsideTextbox { get; set; }
     // Bounding rectangles of the visible draft text lines (read-only UI Automation text ranges).
     internal IReadOnlyList<PillRect> DraftLines { get; set; } = Array.Empty<PillRect>();
     internal PillRect Owner { get; set; }
@@ -64,6 +65,7 @@ internal static class PillChatMeasure
             ControlsTop = null,
             DraftKnown = draftKnown,
             DraftBottom = draftBottom,
+            OutsideTextbox = reading.OutsideTextbox,
             OwnerBounds = reading.Owner,
             MonitorWorkArea = reading.WorkArea,
             DpiScale = reading.DpiScale,
@@ -117,7 +119,7 @@ internal static class PillChatMeasure
     {
         if (a == null || b == null) return a == null && b == null;
         return SameRect(a.TextboxBounds, b.TextboxBounds) && a.ControlsTop == b.ControlsTop && a.DraftKnown == b.DraftKnown &&
-            a.DraftBottom == b.DraftBottom && SameRect(a.OwnerBounds, b.OwnerBounds) && SameRect(a.MonitorWorkArea, b.MonitorWorkArea) &&
+            a.DraftBottom == b.DraftBottom && a.OutsideTextbox == b.OutsideTextbox && SameRect(a.OwnerBounds, b.OwnerBounds) && SameRect(a.MonitorWorkArea, b.MonitorWorkArea) &&
             a.DpiScale.Equals(b.DpiScale) && a.OwnerMinimized == b.OwnerMinimized && a.CoveredByAnotherWindow == b.CoveredByAnotherWindow;
     }
 

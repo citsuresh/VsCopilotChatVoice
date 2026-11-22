@@ -20,6 +20,7 @@ using VsCopilotChatVoice.VoiceRunner;
 internal static class InputBackendRegressionTests
 {
     private static int assertions;
+    internal static int Assertions => assertions;
     private const string EnginePid = "VSCOPILOTCHATVOICE_FAKE_ENGINE_PID_FILE";
     private static string Executable => Assembly.GetExecutingAssembly().Location;
     private static int Pid => Process.GetCurrentProcess().Id;
@@ -39,7 +40,7 @@ internal static class InputBackendRegressionTests
     private static T Finish<T>(Task<T> task)
     { Wait(() => task.IsCompleted, "Recording worker did not retire."); return task.GetAwaiter().GetResult(); }
 
-    private sealed class Source : IAudioSource
+    internal sealed class Source : IAudioSource
     {
         public event EventHandler? Ready;
         public event EventHandler<PcmDataEventArgs>? DataAvailable;
@@ -67,7 +68,7 @@ internal static class InputBackendRegressionTests
         { Interlocked.Increment(ref Disposals); if (DisposeError != null) throw DisposeError; }
     }
 
-    private static TranscriptionRunner Engine(string root, string mode, double timeout = 12) => new TranscriptionRunner(
+    internal static TranscriptionRunner Engine(string root, string mode, double timeout = 12) => new TranscriptionRunner(
         new EngineConfiguration(Executable, Path.Combine(root, "model.bin"), "en") { LeadingArguments = "--fake-engine " + mode },
         TimeSpan.FromSeconds(timeout));
 
@@ -129,7 +130,7 @@ internal static class InputBackendRegressionTests
         }
     }
 
-    private static NamedPipeClientStream ConnectPipe(int owner, int server, Guid session)
+    internal static NamedPipeClientStream ConnectPipe(int owner, int server, Guid session, InputMessageKind capability = InputMessageKind.CaptureBackend)
     {
         var pipe = new NamedPipeClientStream(".", InputControllerProtocol.PipeName(owner), PipeDirection.InOut, PipeOptions.Asynchronous);
         try
@@ -138,7 +139,7 @@ internal static class InputBackendRegressionTests
             Check(PipePeerIdentity.Server(pipe) == (uint)server, "Fake controller kernel peer mismatch.");
             using var deadline = new CancellationTokenSource(4000);
             InputMessage hello = InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult();
-            Check(hello.Kind == InputMessageKind.CaptureBackend && hello.Session == Guid.Empty && hello.Generation == 0 && hello.Peer == server,
+            Check(hello.Kind == capability && hello.Session == Guid.Empty && hello.Generation == 0 && hello.Peer == server,
                 "Real-backend capability was mislabeled offline.");
             InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Bind, session, 0, owner), deadline.Token).GetAwaiter().GetResult();
             InputMessage bound = InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult();
@@ -320,7 +321,7 @@ internal static class InputBackendRegressionTests
         }
     }
 
-    private static bool Exited(int pid)
+    internal static bool Exited(int pid)
     {
         try { using var process = Process.GetProcessById(pid); return process.HasExited; }
         catch (ArgumentException) { return true; }
@@ -332,7 +333,7 @@ internal static class InputBackendRegressionTests
         return pid;
     }
 
-    private static int ReadPidMarker(string path, int timeoutMilliseconds = 6000)
+    internal static int ReadPidMarker(string path, int timeoutMilliseconds = 6000)
     {
         var clock = Stopwatch.StartNew();
         Exception? lastError = null;
@@ -486,31 +487,33 @@ internal static class InputBackendRegressionTests
         File.Delete(Path.Combine(root, "engine.pid"));
     }
 
-    internal static int HostChild(int owner, string root, string mode, string ownership)
+    internal static int HostChild(int owner, string root, string mode, string ownership, bool pill = false)
     {
         using var cancel = new CancellationTokenSource();
         using var process = Process.GetProcessById(owner);
         process.EnableRaisingEvents = true; process.Exited += (sender, args) => cancel.Cancel();
         if (process.HasExited) cancel.Cancel();
+        using var presentation = pill ? new CapturePill(Executable, owner, reason => Console.Error.WriteLine("fake-pill-unavailable:" + reason), handle => handle == 1) : null;
         try
         {
             CaptureControllerServer.RunAsync(owner, () => new RecordingOperation(() => new Source(), 30, root, ownership), Engine(root, mode), cancel.Token,
-                () => Console.WriteLine("fake-backend-ready"), error => Console.Error.WriteLine("fake-backend-failure:" + error.GetType().Name)).GetAwaiter().GetResult();
+                () => Console.WriteLine("fake-backend-ready"), error => Console.Error.WriteLine("fake-backend-failure:" + error.GetType().Name), presentation).GetAwaiter().GetResult();
             return 0;
         }
         catch (OperationCanceledException) { return 1; }
         catch (EndOfStreamException) { return 0; }
         catch (IOException) { return 3; }
     }
-    internal static int OwnerChild(string root)
+    internal static int OwnerChild(string root, bool pill = false)
     {
-        using var backend = Process.Start(new ProcessStartInfo(Executable, "--input-backend-host " + Pid + " \"" + root + "\" sleep " + Ownership())
+        using var backend = Process.Start(new ProcessStartInfo(Executable, (pill ? "--input-pill-backend-host " : "--input-backend-host ") + Pid + " \"" + root + "\" sleep " + Ownership())
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true }) ?? throw new InvalidOperationException("Fake backend child did not start.");
         File.WriteAllText(Path.Combine(root, "backend.pid"), backend.Id.ToString());
         Task<string> ready = backend.StandardOutput.ReadLineAsync(); Check(ready.Wait(4000) && ready.Result == "fake-backend-ready", "Child backend not ready.");
-        Guid session = Guid.NewGuid(); using var pipe = ConnectPipe(Pid, backend.Id, session);
+        Guid session = Guid.NewGuid(); using var pipe = ConnectPipe(Pid, backend.Id, session,
+            pill ? InputMessageKind.CaptureWindowMetadata : InputMessageKind.CaptureBackend);
         using var deadline = new CancellationTokenSource(6000);
-        InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Start, session, 1, Pid), deadline.Token).GetAwaiter().GetResult();
+        InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Start, session, 1, Pid, pill ? 1 : (long?)null), deadline.Token).GetAwaiter().GetResult();
         Check(InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult().Kind == InputMessageKind.Ready, "Child backend capture not ready.");
         InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Stop, session, 1, Pid), deadline.Token).GetAwaiter().GetResult();
         Check(InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult().Kind == InputMessageKind.Stopped, "Child backend capture not stopped.");
@@ -519,9 +522,9 @@ internal static class InputBackendRegressionTests
         Environment.Exit(0);
         return 0;
     }
-    private static void OwnerExit(string root)
+    internal static void OwnerExit(string root, bool pill = false)
     {
-        var start = new ProcessStartInfo(Executable, "--input-backend-owner \"" + root + "\"")
+        var start = new ProcessStartInfo(Executable, (pill ? "--input-pill-owner \"" : "--input-backend-owner \"") + root + "\"")
         { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true };
         using var owner = Process.Start(start) ?? throw new InvalidOperationException("Fake owner did not start.");
         int backend = 0, engine = 0;

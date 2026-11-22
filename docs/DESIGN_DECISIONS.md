@@ -1455,3 +1455,50 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
   repository-publishing actions by this task.
 
 - **Supervisor verification (2026-11-22):** isolated fresh rebuild of the four projects; 21 routes pass (19 earlier routes plus input-read-aloud 61 and speech-worker 110, 4,259 assertions in total). VSIX 0.5.15 payload is the manifest, DLL, pkgdef and bundled Reader only; manifest is BOM-free. Diff review: the pause and kill apply only to speech hosts this process owns, are gated by the capture frontend opt-in, and report an unconfirmed exit as a failure. My build shows one VSTHRD010 warning in ChatToolbarIntegration.cs line 55; it also appears when HEAD is built in a clean worktree, so slice 4 did not introduce it.
+
+## 2026-11-22 - Phase 5 slice 5: optional external capture pill (closure pending)
+
+- **Decision:** Source-link the existing pure PillRunnerBridge and PillHostProtocol/model into the external
+  controller, not a pill/runner assembly or the VSIX. Launch only the explicit --pill-host executable and only
+  for a usable same-owner HWND. Missing/crashed/blocked hosts are content-free optional diagnostics, not
+  capture/transcription failures. Bounded queues and a flushed 500 ms write deadline isolate presentation.
+- **Decision:** Negotiate CaptureWindowMetadata only for the optional controller; extend Start alone with
+  a strictly positive decimal HWND. Default/offline traffic and all responses retain five status-only fields.
+  Malformed metadata is a protocol refusal; a missing/stale/wrong-owner handle is a no-pill operation.
+  Snapshot the originating handle before the unchanged acknowledged reader-stop barrier; no chat text.
+- **Decision:** Add host --capture-lifecycle mode that never requests a draft/text pattern and maps geometry
+  wholly above the textbox, hiding when containment/visibility is unsafe. Existing standalone placement
+  keeps its prior behavior. Complete in this mode shows a three-second transcription-complete/non-inserted
+  notice directly from Transcribing; existing cancel/error notices expire after three/ten seconds. Terminal
+  transitions end Listening/levels, and owner exit/disconnect shuts down all presentation immediately.
+- **Alternatives rejected:** Reading even one draft character in the new capture path; silently discovering
+  hosts; adding pill/Capture/runner/model code to the VSIX; using Committing/Inserting to claim a transcription
+  succeeded; changing existing standalone Complete semantics; synchronously blocking capture on host writes.
+- **Verification so far:** Fake-only input-pill route passes274 assertions, including actual-DLL HWND metadata,
+  lifecycle/levels, optional-host loss, cancel/failure/owner/engine/WAV cleanup, geometry and timed notices.
+  First probe found buffered raw stdin; explicit per-frame flushing fixed delivery. Isolated solution compiles
+  but new ChatInputWiring thread-affinity warnings remain after the attempted guards. Paused for focused fix;
+  zero-warning changed-file build, final full sweep, independent audit and package checks are not complete.
+  0.5.16 candidate uninstalled; protected audio files unchanged; no live or publishing actions.
+
+## 2026-11-22 - Slice 5 dispatcher fix and offline closure
+
+- **Decision:** Remove the conditional coordinator VerifyAccess and the new getter-call pragma. Enforce
+  CheckAccess explicitly at the owning ChatGesturePoc dispatcher before reading the HWND, throwing on a
+  wrong-thread read. This preserves actual WPF instance affinity without introducing an inferred global
+  main-thread contract through Publish/retirement/read-aloud continuations. Existing slice4 stop/generation
+  fencing is unchanged. The actual-DLL regression verifies correct originating HWND and worker-thread refusal.
+- **Alternatives rejected:** Broad threading-warning suppression; replacing the instance dispatcher with
+  an assumed global VS thread; unrelated toolbar, protected reader-backend or audio-policy changes.
+- **Verification:** Independent read-only regression audit found no scoped issues. Fresh isolated no-deploy
+  VS MSBuild Rebuild has zero warnings in changed files; only known HEAD toolbar VSTHRD010:55 remains.
+  One full final serial sweep passes37 routes /9,411 assertions; counts per route are in README (pill-input275,
+  offline-wiring221, pill-model155; voice-runner193/capture-backend426 unchanged). Hardware/visible-pill/live
+  routes excluded; existing synthesis tests use suppressed/null output. New pill test uses fake hosts/PCM/
+  engines. VSIX0.5.16:484,078 bytes, zero forbidden payloads/references, known external source types absent
+  from packaged DLL/Reader, packaged DLL equals fresh rebuild, source/package manifests BOM-free.
+  Existing default-bin Reader differs from isolated Reader; equivalence not claimed. Protected audio hashes
+  match; graphs/instructions/speech artifacts and other-agent notes preserved. Candidate uninstalled; no live,
+  installation, staging, commit or push. This closes the prior offline build blocker, not live acceptance.
+
+- **Supervisor verification, slice 5 (2026-11-22):** isolated fresh rebuild of the VisualStudio, InputController, VoiceRunner, PillHost and Reader.Tests projects; only the pre-existing ChatToolbarIntegration.cs VSTHRD010 warning appears. All 35 probe routes I ran pass (including input-pill 275, input-wiring 221, speech-options 422, reply-history 651). VSIX 0.5.16 payload is unchanged in shape (manifest, DLL, pkgdef, bundled Reader) with no Capture, NAudio, Pill, runner or controller reference. Review: the window handle is a negotiated, positive, Start-only metadata field; the controller needs an absolute .exe path to launch the pill host, checks that the window belongs to the owner process, and a missing or crashed host never fails capture. No live pill painting yet; that is the next Exp check.

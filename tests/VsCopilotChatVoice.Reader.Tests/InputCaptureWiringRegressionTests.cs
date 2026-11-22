@@ -49,7 +49,7 @@ internal static class InputCaptureWiringRegressionTests
             new InputMessage(kind, session, generation, Pid), CancellationToken.None).GetAwaiter().GetResult();
         try
         {
-            Send(scenario == "offline" ? InputMessageKind.Offline : InputMessageKind.CaptureBackend, Guid.Empty, 0);
+            Send(scenario == "offline" ? InputMessageKind.Offline : scenario == "window-metadata" ? InputMessageKind.CaptureWindowMetadata : InputMessageKind.CaptureBackend, Guid.Empty, 0);
             InputMessage bind = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
             Check(bind.Kind == InputMessageKind.Bind && bind.Peer == owner, "Fake capture binding malformed.");
             Send(InputMessageKind.Bound, bind.Session, 0);
@@ -58,9 +58,12 @@ internal static class InputCaptureWiringRegressionTests
             {
                 InputMessage command = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
                 Check(command.Session == bind.Session && command.Peer == owner, "Capture command lost its origin.");
-                Check(InputControllerProtocol.Format(command).Split('|').Length == 5, "Capture command contains data beyond status fields.");
+                Check(InputControllerProtocol.Format(command).Split('|').Length ==
+                    (scenario == "window-metadata" && command.Kind == InputMessageKind.Start ? 6 : 5), "Capture command contains data beyond negotiated status/metadata fields.");
                 if (command.Kind == InputMessageKind.Start && active == 0 && command.Generation > last)
                 {
+                    if (scenario == "window-metadata")
+                        File.WriteAllText(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE")!, command.WindowHandle!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     active = last = command.Generation;
                     if (scenario == "fail-start") { Send(InputMessageKind.Failed, bind.Session, active); active = 0; continue; }
                     if (scenario == "stall-start") continue;
@@ -179,7 +182,14 @@ internal static class InputCaptureWiringRegressionTests
     private sealed class ChatSessionList : Border { }
     private sealed class WpfTextViewHost : TextBox { }
 
-    private static void Extension(string path)
+    internal static int MetadataExtension(string path)
+    {
+        int before = assertions;
+        Extension(path, metadata: true);
+        return assertions - before;
+    }
+
+    private static void Extension(string path, bool metadata = false)
     {
         Assembly assembly = Assembly.LoadFrom(Path.GetFullPath(path));
         Type wiringType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatInputWiring", true)!;
@@ -194,7 +204,7 @@ internal static class InputCaptureWiringRegressionTests
         Application application = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Type toolbarType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatToolbarIntegration", true)!;
         Type keyType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureKey", true)!;
-        foreach (string scenario in new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session" })
+        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session" })
         {
             using Process child = Start(scenario);
             var picker = new HarnessToolPicker(); var input = new WpfTextViewHost { Text = "" };
@@ -238,6 +248,16 @@ internal static class InputCaptureWiringRegressionTests
                     }
                 }
                 Wait(() => State() == "Idle", "Capture terminal left a stale active gesture state.", dispatcher: true);
+                if (metadata)
+                {
+                    Check(InputBackendRegressionTests.ReadPidMarker(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE")!) ==
+                        new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64(), "Actual DLL sent a different originating window handle.");
+                    Check(Task.Run(() =>
+                    {
+                        try { Property(observer, "InputWindowHandle"); return false; }
+                        catch (TargetInvocationException error) { return error.InnerException is InvalidOperationException; }
+                    }).GetAwaiter().GetResult(), "HWND metadata getter accepted a non-owning dispatcher thread.");
+                }
                 bool failed = scenario.StartsWith("fail-") || scenario == "bad-complete" || scenario == "wrong-session";
                 if (failed)
                 {

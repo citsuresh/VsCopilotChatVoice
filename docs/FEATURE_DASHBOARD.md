@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-22 22:16 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-22 22:54 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 76% (84 of 110 complete, 3 in progress (Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟥
+**Overall: 76% (85 of 111 complete, 3 in progress (Phase 5, Phase 7), 6 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟥
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -28,7 +28,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | ✅ | Phase 3 - Settings | 22/22 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔴 | Phase 4b - Transcription, pill and model discovery (done except blocked/deferred items) | 28/31 (2 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟥 90% |
-| 🔴 | Phase 5 - Input gestures and safe insertion | 14/21 (+2 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟦🟥🟥 66% |
+| 🔴 | Phase 5 - Input gestures and safe insertion | 15/22 (+2 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟩🟦🟥🟥 68% |
 | 🔵 | Phase 6 - Reply delivery and playback policy | 1/9 | 🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜ 11% |
 | 🔵 | Phase 7 - Hardening and release acceptance | 0/8 (+1 in progress) | 🟦🟦⬜⬜⬜⬜⬜⬜⬜⬜ 0% |
 
@@ -119,7 +119,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Manual live-microphone capture acceptance with an experimental VS instance open. Approved by the user 2026-11-22 and run once through the gated `VoiceRunner --record-seconds 8` (needs `VSCOPILOTCHATVOICE_CAPTURE_HW=1`): the default microphone recorded 6.80 s (217,600 bytes, RMS 0.053, peak 0.31, stopped by the duration limit), the user's real whisper engine and `ggml-base.en.bin` returned a 63-character result with exit 0, the temporary WAV was deleted and no host or engine process was left. The slow wait came from the older engine build used (about 28 s for a 4.8 s clip); the newer build took 1.3 s alone and 1.96 s through the controller. The transcript was never printed or kept. Not covered: the pill appearance during the recording was not sampled in that run (it was checked earlier with the fake engine), and the extension itself does not use the microphone, so the gesture-driven path stays Phase 5.
 - ✅ Transcription acceptance with the user's engine and model (VoiceType `whisper-cli.exe` + `ggml-base.en.bin`, used in place): `--transcription-live-probe` 9 assertions - success, cancel mid-transcription, timeout, missing and invalid model, no leftover process (synthesized audio, 2026-11-22). Live-microphone acceptance stays under the Phase 4b manual gate.
 
-## 🔴 Phase 5 - Input gestures and safe insertion - 14/21
+## 🔴 Phase 5 - Input gestures and safe insertion - 15/22
 
 - 🟥 Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.
 - 🟥 Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.
@@ -140,6 +140,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Offline guarded clipboard adapter Part 4 (`--input-clipboard-probe` 43; independent isolated build/seven routes 1,101 assertions, no scoped findings; four types test-only; fake revision-guarded backend/STA adapter, no real clipboard use).
 - ✅ Offline originating-instance Copy surface and native unsupported contract Part 5 (`--input-surface-probe` 33; approved F1 exclusion condition verified; final independent build/23-route serial sweep 7,019 assertions, no scoped findings; all 13 continuation types test-only and excluded from Reader/VSIX/package; no real UI host or live validation).
 - ✅ Offline Phase 5 wiring slice 1: gated mic/saved Hold-key coordinator to a separately started status-only external controller, with bounded peer/session/generation IPC and acknowledgement deadlines; no audio or delivery. Independent isolated no-deploy build and 14 serial routes pass 2,897 assertions (wiring213), no scoped findings; all external payloads excluded. Live check in Exp-only 0.5.8 (2026-11-22, no microphone): mic enabled with the offline label, Left Ctrl hold and mic press each logged Starting/Listening/Stopping/Transcribing/Idle, draft unchanged, no package errors, graceful Exp close ended the controller and removed its pipe; open: direct Esc and hand-run confirmation unverified. 0.5.9 (Exp-only) fixes the idle reconnect log noise (a failed connect while idle no longer logs lifecycle decisions; wiring probe 215 assertions includes a 6.5 s no-controller run needing one timeout error and no idle entries); the missed first Ctrl hold is a documented limitation (toolbar/observer/wiring poll every 2 s, so re-attach after a chat UI rebuild can take 2 to 4 s).
+- ✅ Offline Phase 5 slice5 optional external capture pill wiring: explicit pill-host option, negotiated Start-only positive HWND, geometry-only above-textbox anchoring, Listening/live levels -> Transcribing -> non-inserting completion/failure notices; cancellation/owner cleanup and missing/crashed/blocked-host isolation. `--input-pill-probe` passes275, including actual-DLL wrong-thread HWND refusal. Focused dispatcher fix removes the new pragma; fresh isolated no-deploy rebuild has zero changed-file warnings (only the known HEAD toolbar warning). Independent read-only review has no scoped findings; final37 serial routes pass9,411 assertions. VSIX0.5.16 payloads/references are clean, rebuilt DLL hash matches package and manifests are BOM-free; existing default-bin Reader caveat retained. Candidate uninstalled; no live acceptance or delivery/recovery claimed.
 - ✅ Fake-adapter contract refuses changed drafts/wrong origins and gates a single never-retried send (`--input-commit-probe` 198; not live insertion proof).
 - ✅ Fake-adapter unreachable-chat recovery retains text on failed Copy, gives content-free notices and clears on explicit cancel/dismiss (`--input-recovery-probe` 324).
 

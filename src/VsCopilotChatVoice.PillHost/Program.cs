@@ -26,7 +26,8 @@ namespace VsCopilotChatVoice.PillHost;
 // The last two may be followed by `--solution <path>`; they then also follow the saved pill colour/transparency (global, plus
 // that solution) read-only once a second, and apply them as `style` commands.
 // The last two paint on screen and are refused unless VSCOPILOTCHATVOICE_PILL_UI=1 is set, so the pill cannot be painted by
-// accident. <hwnd> is hexadecimal (0x optional) and must be a devenv.exe window.
+// accident. <hwnd> is hexadecimal (0x optional) and must be a devenv.exe window. Optional trailing --capture-lifecycle
+// on --chat-hwnd skips draft/text-pattern reads, places above the textbox and shows a non-inserting completion notice.
 internal static class Program
 {
     private const double LevelFloor = 0;
@@ -41,6 +42,12 @@ internal static class Program
         PillChatMeasurement? fixedAnchor = null;
         IntPtr chatWindow = IntPtr.Zero;
         string? solutionPath = null;
+        bool captureLifecycle = args.Length > 0 && args[args.Length - 1] == "--capture-lifecycle";
+        if (captureLifecycle)
+        {
+            Array.Resize(ref args, args.Length - 1);
+            if (args.Length < 2 || args[0] != "--chat-hwnd") return 4;
+        }
         if (args.Length != 0)
         {
             if (args.Length == 2 && args[0] == "--measure-once") return MeasureOnce(args[1]);
@@ -124,7 +131,7 @@ internal static class Program
                         dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
-                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast);
+                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast, captureLifecycle);
                             if (!running) Finish(0);
                             else if (controller.Faulted) Finish(2);
                         }));
@@ -165,7 +172,7 @@ internal static class Program
 
             if (chatWindow != IntPtr.Zero)
             {
-                PillChatReader chat = new PillChatReader(chatWindow, Process.GetCurrentProcess().Id);
+                PillChatReader chat = new PillChatReader(chatWindow, Process.GetCurrentProcess().Id, captureLifecycle);
                 coverReader = chat;
                 PillChatPoller poller = new PillChatPoller(chat.Read, measurements);
                 Thread measurer = new Thread(() =>

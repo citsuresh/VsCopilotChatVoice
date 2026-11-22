@@ -44,7 +44,7 @@ internal static class InputWiringRegressionTests
         Guid session = Guid.NewGuid();
         foreach (InputMessageKind kind in Enum.GetValues(typeof(InputMessageKind)))
         {
-            bool capability = kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend;
+            bool capability = kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata;
             bool handshake = capability || kind == InputMessageKind.Bind || kind == InputMessageKind.Bound;
             var original = new InputMessage(kind, capability ? Guid.Empty : session, handshake ? 0 : 9, 123);
             string line = InputControllerProtocol.Format(original);

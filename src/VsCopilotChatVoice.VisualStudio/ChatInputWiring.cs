@@ -159,7 +159,11 @@ internal sealed class ChatInputWiring : IDisposable
         UpdateMic();
         if (captureBackend && dispatch && decision.Action == GestureAction.RequestCapture)
         {
-            if (client?.Connected == true) _ = StartAfterReadAloudAsync(client, decision.Generation);
+            if (client?.Connected == true)
+            {
+                long? windowHandle = observer.InputWindowHandle;
+                _ = StartAfterReadAloudAsync(client, decision.Generation, windowHandle);
+            }
             return;
         }
         if (captureBackend && decision.Action == GestureAction.CancelCapture && pendingReadAloud != null)
@@ -176,7 +180,7 @@ internal sealed class ChatInputWiring : IDisposable
         if (dispatch && command.HasValue && client?.Connected == true) _ = SendAsync(client, command.Value, decision.Generation);
     }
 
-    private async Task StartAfterReadAloudAsync(InputControllerClient destination, long generation)
+    private async Task StartAfterReadAloudAsync(InputControllerClient destination, long generation, long? windowHandle)
     {
         var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         pendingReadAloud = wait;
@@ -213,7 +217,7 @@ internal sealed class ChatInputWiring : IDisposable
                 report("Capture input: read-aloud stop acknowledged; generation=" + generation + ".");
                 UpdateMic();
                 if (!disposed && client == destination && destination.Connected && coordinator.Generation == generation &&
-                    coordinator.State == GestureState.Starting) start = SendAsync(destination, InputMessageKind.Start, generation);
+                    coordinator.State == GestureState.Starting) start = SendAsync(destination, InputMessageKind.Start, generation, windowHandle);
                 else ReleaseReadAloudPause();
             }).Task.ConfigureAwait(false);
 #pragma warning restore VSTHRD001
@@ -274,9 +278,9 @@ internal sealed class ChatInputWiring : IDisposable
         readAloudPause = null;
     }
 
-    private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation)
+    private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation, long? windowHandle = null)
     {
-        try { await destination.SendAsync(kind, generation); }
+        try { await destination.SendAsync(kind, generation, windowHandle); }
         catch (OperationCanceledException) { CommandFailed(destination, new IOException(captureBackend ? "Capture input command cancelled." : "Offline input command cancelled.")); }
         catch (IOException error) { CommandFailed(destination, error); }
         catch (InvalidOperationException error) { CommandFailed(destination, error); }

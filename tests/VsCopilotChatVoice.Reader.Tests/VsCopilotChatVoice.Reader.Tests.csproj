@@ -25,6 +25,7 @@
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InputControllerOptions.cs" Link="InputController\InputControllerOptions.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InputControllerConnection.cs" Link="InputController\InputControllerConnection.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\CaptureControllerServer.cs" Link="InputController\CaptureControllerServer.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\CapturePill.cs" Link="InputController\CapturePill.cs" />
     <Compile Include="..\..\src\Shared\ExternalCaptureDriver.cs" Link="Shared\ExternalCaptureDriver.cs" />
     <Compile Include="..\..\src\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
     <Compile Include="..\..\src\Shared\BridgeCommitMapper.cs" Link="Shared\BridgeCommitMapper.cs" />

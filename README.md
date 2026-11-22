@@ -838,6 +838,104 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
+### Phase 5 wiring slice 5 (0.5.16 candidate; offline verification complete)
+
+The external capture controller optionally drives the existing PillHost with an explicit
+`--pill-host <absolute exe>` option. It source-links the existing pure PillRunnerBridge/protocol;
+the VSIX has no pill, Capture, NAudio, runner/controller/launcher or model dependency added.
+Without that option the default capture and offline behavior stay unchanged. No host is discovered.
+Capture still requires the existing Debug/Exp frontend opt-in and separately approved external
+hardware gate; these code/tests do not authorize microphone use.
+
+Only the optional controller advertises CaptureWindowMetadata. A capture client sends the originating
+window's positive decimal HWND as a sixth Start-only field after negotiation. Other commands and all
+responses remain five-field status-only frames; no text, audio or paths travel over either pipe.
+Malformed numeric metadata is rejected; an absent, stale or wrong-owner HWND simply skips the pill.
+The host is launched with `--chat-hwnd <hex> --capture-lifecycle`: this mode skips draft/text-pattern
+reads and maps geometry through PillAnchorMapper to a position wholly above the prompt textbox,
+or hides if that position cannot fit safely. Existing standalone pill placement remains unchanged.
+
+Shared recording Ready/live levels drive Listening, recording retirement drives Transcribing and
+post-WAV-cleanup completion shows a three-second "Transcription complete / Nothing was inserted"
+notice, never a false Inserting state. Existing cancellation/error notices clear after three/ten
+seconds; terminal states end Listening/level sampling immediately. Disconnect/owner exit closes
+the owned host and clears all presentation. A bounded 64-frame writer flushes stdin within a
+500 ms deadline; missing/crashed/blocked optional hosts produce content-free diagnostics but do
+not fail capture/transcription. No delivery, clipboard or send adapter is connected.
+
+Offline route:
+`VsCopilotChatVoice.Reader.Tests.exe --input-pill-probe <isolated VSIX DLL>`.
+The route passes **275 assertions**, using fake host/PCM/engine processes and synthetic
+offscreen chat fixtures only. It covers actual-DLL HWND negotiation, strict frame/options validation,
+lifecycle order/live levels, generations/cancel/failure, owner/engine/WAV cleanup, optional-host
+loss/backpressure, geometry containment, timed non-inserting notices and worker-thread HWND refusal.
+The raw stdin buffering
+defect found by the first probe was fixed by explicitly flushing each bounded frame.
+
+The dispatcher fix removes the redundant conditional coordinator VerifyAccess and its new pragma.
+The HWND getter explicitly checks its owning dispatcher before reading WindowInteropHelper; wrong-thread
+access throws, and the actual-DLL regression verifies that refusal. This preserves the instance dispatcher
+contract without spreading a global-main-thread requirement through the asynchronous coordinator.
+
+Final fresh isolated VS MSBuild Rebuild (`DeployExtension=false`, short repository-child OutDir/TEMP/TMP)
+passes with **zero warnings in changed files**. Only the known HEAD ChatToolbarIntegration.cs:55 VSTHRD010
+remains. Independent read-only regression review found no scoped issues. One final full serial sweep after
+the source edits passes **37 routes / 9,411 assertions**. All applicable documented offline reader/input/pill
+routes are included; hardware, visible-pill, real-engine and live-chat routes are excluded. Existing speech
+tests use suppressed/null output; the new pill route uses fake processes only. Earlier counts elsewhere
+describe historical snapshots; the table below is authoritative for this working tree.
+
+| Route | Assertions |
+| --- | ---: |
+| `--input-pill-probe` | 275 |
+| `--input-read-aloud-probe` | 61 |
+| `--input-capture-wiring-probe` | 219 |
+| `--input-backend-probe` | 426 |
+| `--input-wiring-probe` | 221 |
+| `--input-foundation-probe` | 203 |
+| `--input-capture-probe` | 214 |
+| `--input-commit-probe` | 198 |
+| `--input-target-probe` | 55 |
+| `--input-recovery-probe` | 324 |
+| `--input-helper-probe` | 66 |
+| `--input-clipboard-probe` | 43 |
+| `--input-surface-probe` | 33 |
+| `--voice-runner-probe` | 193 |
+| `--capture-probe` | 250 |
+| `--transcription-probe` | 96 |
+| `--settings-probe` | 432 |
+| `--gesture-probe` | 209 |
+| `--toolbar` | 62 |
+| `--native-reader-probe` | 626 |
+| `--reader-playback-probe` | 220 |
+| `--speech-worker-probe` | 110 |
+| `--pill-probe` | 155 |
+| `--pill-window-probe` | 108 |
+| `--pill-host-probe` | 88 |
+| `--pill-host-protocol-probe` | 264 |
+| `--pill-anchor-probe` | 35 |
+| `--pill-measure-probe` | 63 |
+| `--pill-style-probe` | 25 |
+| `--speech-options-probe` | 422 |
+| `--reply-history-probe` | 651 |
+| `--speech-capabilities-probe` | 152 |
+| `--bridge-probe` | 209 |
+| `--contracts-probe` | 136 |
+| `--reader-model-probe` | 379 |
+| Reader `--self-test` | 1,868 |
+| Reader.Tests (no arguments; suppressed-output integration) | 320 |
+
+Fresh VSIX0.5.16 is 484,078 bytes: forbidden Capture/NAudio/runner/pill/launcher/controller/model payloads
+and assembly references are zero; known external source-linked types are absent from both packaged DLL
+and Reader. The packaged extension DLL equals the fresh rebuilt DLL; source/package manifests are BOM-free.
+The existing package rule still bundles default-bin Reader bytes, which differ from isolated Reader;
+bundled Reader equivalence is not claimed. Protected audio hashes match; graphs/instructions/speech
+artifacts and existing backlog notes were not changed by this work. Temporary validation roots are removed
+after verification. Delivery/recovery and live lifecycle/visual acceptance remain separate pending work.
+Candidate0.5.16 is not installed. No live microphone, real pill painting, Exp launch/install, draft/clipboard/
+send, DPI, stage, commit or push occurred. No manual live check is authorized now; installation/Exp and
+microphone acceptance need fresh approval after offline closure.
+
 ### Phase 5 wiring slice 4 (0.5.15 candidate; acknowledged read-aloud stop, offline only)
 
 Behind the unchanged Debug/Exp + exact `VSCOPILOTCHATVOICE_INPUT_CAPTURE=1` gate, a capture request

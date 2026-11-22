@@ -95,7 +95,7 @@ internal static class PillHostProtocol
     // for example a stale request id, which the model already ignores).
     // A level command only stores the latest value through setLevel; the controller's poller reads it on its 50 ms cadence.
     internal static bool Dispatch(PillHostController controller, PillHostCommand command, long now, Action<double>? setLevel = null,
-        Func<bool>? highContrast = null)
+        Func<bool>? highContrast = null, bool captureLifecycle = false)
     {
         if (controller == null) throw new ArgumentNullException(nameof(controller));
         switch (command.Kind)
@@ -104,7 +104,10 @@ internal static class PillHostProtocol
             case PillHostCommandKind.Ready: controller.Ready(command.RequestId); break;
             case PillHostCommandKind.Transcribing: controller.Transcribing(command.RequestId); break;
             case PillHostCommandKind.Committing: controller.Committing(command.RequestId); break;
-            case PillHostCommandKind.Complete: controller.Complete(command.RequestId); break;
+            case PillHostCommandKind.Complete:
+                if (captureLifecycle) controller.TranscriptionComplete(command.RequestId, now);
+                else controller.Complete(command.RequestId);
+                break;
             case PillHostCommandKind.Cancel: controller.Cancel(command.RequestId, now); break;
             case PillHostCommandKind.Fail: controller.Fail(command.RequestId, command.Failure, now); break;
             case PillHostCommandKind.Clipboard: controller.ClipboardCopied(command.RequestId, now); break;

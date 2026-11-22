@@ -1,9 +1,31 @@
 # Project state
 
-Updated: 2026-11-22; HEAD fcc8f13 at this snapshot (concurrent docs-only backlog commit, preserved). Slice2/3 are committed468b33a; slice4 and pre-existing graph/instruction/artifact changes remain unstaged.
+Updated: 2026-11-22; HEAD563b02f includes committed slice4. Slice5 is uncommitted/unstaged; pre-existing graph/instruction/speech artifacts and prior backlog notes are preserved.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Slice5 optional capture pill wiring offline-verified. Explicit --pill-host controller
+  option + negotiated Start-only positive HWND; shared external bridge/protocol, bounded/flushed writer,
+  same-owner handle checks and optional-host failure isolation. Capture-mode host skips all draft/text
+  patterns and stays wholly above the textbox; Listening/live levels -> Transcribing -> timed non-inserting
+  completion/failure/cancel notices, with owner exit/engine/WAV cleanup. Default/offline modes unchanged.
+	--input-pill-probe passes275, including actual-DLL HWND metadata/worker-thread refusal and fake host/
+  PCM/engine processes. Stdin buffering fixed by flushing each bounded frame. Dispatcher fix removes the
+  conditional coordinator VerifyAccess/new pragma; getter explicitly validates its owning dispatcher.
+  Independent read-only regression review found no scoped issues. Fresh isolated no-deploy Rebuild has
+  zero changed-file warnings; only known HEAD toolbar VSTHRD010:55 remains. One final serial sweep passes
+  all37 applicable offline routes /9,411 assertions; per-route counts in README. New pill route275,
+  offline-wiring221, pill-model155; all other prior21 measured counts unchanged. VSIX0.5.16 is484,078 bytes:
+  forbidden payloads/references zero, known external source types absent from packaged DLL/Reader, extension
+  DLL equals fresh rebuild and manifests BOM-free. Existing default-bin Reader differs from isolated Reader;
+  bundled equivalence not claimed. Build blocker closed; live lifecycle/visual acceptance remains pending.
+  Candidate0.5.16 uninstalled. No microphone, real pill painting, Exp launch/install, real draft/clipboard/
+  send, DPI, stage/commit/push. Protected audio hashes match. Changed: Shared input protocol/client and
+  pure pill model/protocol/geometry, controller options/server/entrypoint/new CapturePill/source links,
+  PillHost geometry-only mode, VSIX HWND snapshot/manifest, fake host/backend/frontend tests and docs.
+	New offline wiring checklist row completed; dashboard regenerated. Registered graph symbol queries
+  failed and source fallback was used; protected graph files were not edited by this task.
 
 - Slice4 acknowledged reader stop implemented offline behind existing capture gate: native Stop reused,
   legacy/Preview stops registered, owned-worker exit required before capture Start, five-second visible

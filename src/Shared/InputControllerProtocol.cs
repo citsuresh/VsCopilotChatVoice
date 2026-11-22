@@ -9,22 +9,26 @@ using System.Threading.Tasks;
 
 namespace VsCopilotChatVoice.Input;
 
-internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored, CaptureBackend, Failed }
+internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored, CaptureBackend, Failed, CaptureWindowMetadata }
 
 internal readonly struct InputMessage
 {
-    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer)
+    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer) : this(kind, session, generation, peer, null) { }
+
+    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer, long? windowHandle)
     {
         if (!Enum.IsDefined(typeof(InputMessageKind), kind) || peer <= 0 || generation < 0 ||
-            (kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend ? session != Guid.Empty || generation != 0 :
+            (windowHandle.HasValue && (kind != InputMessageKind.Start || windowHandle.Value <= 0)) ||
+            (kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata ? session != Guid.Empty || generation != 0 :
                 session == Guid.Empty || ((kind == InputMessageKind.Bind || kind == InputMessageKind.Bound) ? generation != 0 : generation == 0)))
             throw new ArgumentException("Invalid input-controller message.");
-        Kind = kind; Session = session; Generation = generation; Peer = peer;
+        Kind = kind; Session = session; Generation = generation; Peer = peer; WindowHandle = windowHandle;
     }
     internal InputMessageKind Kind { get; }
     internal Guid Session { get; }
     internal long Generation { get; }
     internal int Peer { get; }
+    internal long? WindowHandle { get; }
 }
 
 // Status-only protocol: no audio, engine paths, transcript or draft content can be represented.
@@ -37,20 +41,29 @@ internal static class InputControllerProtocol
         return "VsCopilotChatVoice.Input.1." + owner.ToString(CultureInfo.InvariantCulture);
     }
     internal static string Format(InputMessage value) => "1|" + value.Kind + "|" + value.Session.ToString("N") + "|" +
-        value.Generation.ToString(CultureInfo.InvariantCulture) + "|" + value.Peer.ToString(CultureInfo.InvariantCulture);
+        value.Generation.ToString(CultureInfo.InvariantCulture) + "|" + value.Peer.ToString(CultureInfo.InvariantCulture) +
+        (value.WindowHandle.HasValue ? "|" + value.WindowHandle.Value.ToString(CultureInfo.InvariantCulture) : "");
 
     internal static InputMessage Parse(string line)
     {
         if (line.Length > MaximumFrameBytes || line.IndexOf('\r') >= 0 || line.IndexOf('\n') >= 0)
             throw new InvalidDataException("Invalid input-controller frame.");
         string[] fields = line.Split('|');
-        if (fields.Length != 5 || fields[0] != "1" ||
+        if ((fields.Length != 5 && fields.Length != 6) || fields[0] != "1" ||
             !Enum.TryParse(fields[1], false, out InputMessageKind kind) || kind.ToString() != fields[1] ||
             !Guid.TryParseExact(fields[2], "N", out Guid session) ||
             !long.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out long generation) ||
             !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out int peer))
             throw new InvalidDataException("Invalid input-controller frame.");
-        try { return new InputMessage(kind, session, generation, peer); }
+        long? windowHandle = null;
+        if (fields.Length == 6)
+        {
+            if (!long.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out long handle) ||
+                handle <= 0 || fields[5] != handle.ToString(CultureInfo.InvariantCulture))
+                throw new InvalidDataException("Invalid input-controller window metadata.");
+            windowHandle = handle;
+        }
+        try { return new InputMessage(kind, session, generation, peer, windowHandle); }
         catch (ArgumentException error) { throw new InvalidDataException("Invalid input-controller frame.", error); }
     }
 

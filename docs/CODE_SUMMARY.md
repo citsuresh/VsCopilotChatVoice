@@ -137,7 +137,7 @@ bounded speech/framing, capability contracts/query and shared reader model sourc
 | --- | --- | --- |
 | `CtrlGestureDetector` / `GestureDecision` | `src\Shared\CtrlGestureDetector.cs` | Serialized pure Hold/Toggle state machine, configurable Ctrl side, tentative gestures, startup races and cancellation/late-result fencing. |
 | `InputGestureCoordinator` / `InputGestureDecision` | `src\Shared\InputGestureCoordinator.cs` | Phase5 speech-free mouse/keyboard intent over the Ctrl detector, backend/read-aloud-stop gates, physical press fencing, review-only intent and generation-correlated lifecycle. Consumed only by gated offline input wiring; linked into VSIX/Tests, not Reader; no capture/mutation/send. |
-| `InputControllerProtocol` / `InputMessage` / `InputControllerClient` | `src\Shared\InputControllerProtocol.cs`, `InputControllerClient.cs` | Source-linked status-only IPC, default Offline capability fence or explicit CaptureBackend selection, strict 128-byte framing, current-user kernel peer/session/generation checks and bounded queues. Five-second commands; separate bounded capture/transcription terminal tracking; owned-pipe cancellation. No text/audio/path payload. |
+| `InputControllerProtocol` / `InputMessage` / `InputControllerClient` | `src\Shared\InputControllerProtocol.cs`, `InputControllerClient.cs` | Source-linked status-only IPC, default Offline fence or explicit capture selection, strict 128-byte framing, current-user kernel peer/session/generation checks and bounded queues. Optional CaptureWindowMetadata negotiation permits a positive HWND on Start only; default traffic/responses remain five fields. Five-second commands; bounded terminal tracking; owned-pipe cancellation. No text/audio/path payload. |
 | `ExternalCaptureDriver` / `CaptureOutcome` | `src\Shared\ExternalCaptureDriver.cs` | External-process-only Phase5 adapter: coordinator decisions to ownership + `CaptureSession`, release after retirement, ceiling review-only. Linked only into Reader.Tests; never into the VSIX (statically checked). Synthetic sources only. |
 | `GuardedCommitPolicy` / `SingleThreadGuard` / `CommitDecision` / `ICommitTarget` / `ICommitClipboard` | `src\Shared\GuardedCommitPolicy.cs` | Pure Phase5 commit/recovery policy: lazy dispatcher binding, 4,096-id cap without replay eviction, exact-origin/revision append, verify before one never-retried send, retained recovery and explicit cancellation refusal reasons. Append failure statuses guarantee no mutation; uncertainty is throw/null. Linked only into Reader.Tests, no production consumer/native insertion. |
 | `BridgeCommitMapper` / `DraftTextKnowledge` | `src\Shared\BridgeCommitMapper.cs` | Pure fail-closed mapping of the passive bridge's `BridgeTarget` to `CommitOrigin`/`CommitTargetState` (unknown trust/busy/emptiness resolve to the safer answer; no content read). Linked only into Reader.Tests. |
@@ -174,9 +174,19 @@ model configuration and exact hardware gate. `Program` monitors owner exit and s
 (unchanged offline acknowledgements) or `CaptureControllerServer` (shared recording worker and bounded engine).
 `InputControllerConnection` owns current-user ACL/kernel peer validation, fresh session binding and bounded
 serialized status writes. The capture backend references Capture externally, source-links pure RunnerOptions
-and sends truthful CaptureBackend/Failed statuses without text/audio/path payload. VoiceRunner, pill and launcher
-assemblies are not dependencies. The VSIX client intentionally remains Offline-only; live frontend activation,
-acknowledged read-aloud stop and delivery/recovery are not connected.
+and, for optional pill presentation, the existing PillRunnerBridge and pure pill protocol/model/controller.
+VoiceRunner, pill-window and launcher assemblies are not dependencies. CapturePill owns a separately launched
+explicit PillHost, validates HWND ownership and queues bounded/flushed status-only writes; host loss is a
+content-free optional diagnostic, not capture failure. CaptureControllerServer maps shared recording Ready/
+levels/Stopped and post-cleanup terminal outcomes to the bridge. No host is launched without the option and
+a usable originating HWND. The VSIX capture frontend/read-aloud stop remain explicitly Debug/Exp gated;
+delivery/recovery are not connected. The HWND getter explicitly checks its owning dispatcher before native
+handle access; the coordinator needs no new affinity pragma. Slice5 is offline-verified; live acceptance
+remains separate.
+
+PillHost's optional trailing --capture-lifecycle mode uses PillChatReader geometry only (no draft/text-pattern
+reads), PillAnchorMapper/OutsideTextbox containment and a timed, non-inserting TranscriptionComplete notice.
+Standalone pill behavior is unchanged; the VSIX does not contain these pill sources. See KEY_FLOWS.md.
 
 ### VsCopilotChatVoice.Reader
 

@@ -44,6 +44,16 @@ internal sealed class ChatGesturePoc : IDisposable
     internal void InputMouseUp(bool overMic) => inputDecision!(input!.MouseUp(overMic));
     internal void InputCaptureLost() => inputDecision!(input!.CaptureLost());
     internal bool InputAttached => root != null && root.IsVisible && root.IsLoaded;
+    internal long? InputWindowHandle
+    {
+        get
+        {
+            if (!timer.Dispatcher.CheckAccess())
+                throw new InvalidOperationException("Input window metadata must be read on its owning dispatcher.");
+            long handle = window == null ? 0 : new System.Windows.Interop.WindowInteropHelper(window).Handle.ToInt64();
+            return handle > 0 ? handle : (long?)null;
+        }
+    }
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null)
     {

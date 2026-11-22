@@ -17,6 +17,7 @@ internal sealed class InputControllerConnection : IDisposable
     private readonly int peer = Process.GetCurrentProcess().Id;
     private int pending;
     private Guid session;
+    private bool windowMetadata;
 
     internal InputControllerConnection(int owner)
     {
@@ -27,7 +28,9 @@ internal sealed class InputControllerConnection : IDisposable
 
     internal async Task BindAsync(InputMessageKind capability, CancellationToken cancel, Action ready)
     {
-        if (capability != InputMessageKind.Offline && capability != InputMessageKind.CaptureBackend) throw new ArgumentException("Invalid controller capability.");
+        if (capability != InputMessageKind.Offline && capability != InputMessageKind.CaptureBackend &&
+            capability != InputMessageKind.CaptureWindowMetadata) throw new ArgumentException("Invalid controller capability.");
+        windowMetadata = capability == InputMessageKind.CaptureWindowMetadata;
         ready();
         using (cancel.Register(pipe.Dispose)) await pipe.WaitForConnectionAsync(cancel).ConfigureAwait(false);
         if (PipePeerIdentity.Client(pipe) != (uint)owner) throw new InvalidDataException("Input controller peer does not match its selected owner.");
@@ -46,7 +49,7 @@ internal sealed class InputControllerConnection : IDisposable
     internal async Task<InputMessage> ReadAsync(CancellationToken cancel)
     {
         InputMessage command = await InputControllerProtocol.ReadAsync(pipe, cancel).ConfigureAwait(false);
-        if (command.Peer != owner || command.Session != session ||
+        if (command.Peer != owner || command.Session != session || (command.WindowHandle.HasValue && !windowMetadata) ||
             (command.Kind != InputMessageKind.Start && command.Kind != InputMessageKind.Stop && command.Kind != InputMessageKind.Cancel))
             throw new InvalidDataException("Input controller command or origin is invalid.");
         return command;

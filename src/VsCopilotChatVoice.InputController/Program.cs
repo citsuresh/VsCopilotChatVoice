@@ -37,10 +37,12 @@ internal static class Program
                 EngineValidation validation = EngineValidator.Validate(configuration);
                 if (!validation.IsOk) { Console.Error.WriteLine("Capture controller engine configuration refused: " + validation.Status); return 2; }
                 var engine = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(recording.TimeoutSeconds));
+                using var pill = options.PillHost == null ? null : new CapturePill(options.PillHost, options.Owner,
+                    reason => Console.Error.WriteLine("Optional capture pill unavailable: " + reason + "."));
                 CaptureControllerServer.RunAsync(options.Owner,
                     () => new RecordingOperation(() => new WaveInAudioSource(), recording.RecordSeconds, Path.GetTempPath()), engine, cancel.Token,
                     () => Console.WriteLine("Capture controller ready; explicit hardware gate enabled, no delivery."),
-                    error => Console.Error.WriteLine("Capture controller operation failed: " + error.GetType().Name)).GetAwaiter().GetResult();
+                    error => Console.Error.WriteLine("Capture controller operation failed: " + error.GetType().Name), pill).GetAwaiter().GetResult();
             }
             return 0;
         }

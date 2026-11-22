@@ -29,6 +29,7 @@ internal static class PillMessages
             case PillState.Starting: return new PillText("Starting microphone...", null);
             case PillState.Listening: return new PillText("Listening", Hint(presentation.Hint));
             case PillState.Transcribing: return new PillText("Transcribing...", null);
+            case PillState.TranscriptionComplete: return new PillText("Transcription complete", "Nothing was inserted.");
             case PillState.Committing: return new PillText("Inserting...", null);
             case PillState.Cancelled: return new PillText("Cancelled", null);
             case PillState.ClipboardFallback:

@@ -1,0 +1,297 @@
+#nullable enable
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
+using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Input;
+using VsCopilotChatVoice.InputController;
+using VsCopilotChatVoice.Pill;
+
+internal static class InputPillRegressionTests
+{
+    private const string LogVariable = "VSCOPILOTCHATVOICE_FAKE_PILL_LOG", ModeVariable = "VSCOPILOTCHATVOICE_FAKE_PILL_MODE";
+    private static int assertions;
+    private static int Pid => Process.GetCurrentProcess().Id;
+    private static string Executable => Assembly.GetExecutingAssembly().Location;
+    private static void Check(bool condition, string reason)
+    { assertions++; if (!condition) throw new InvalidOperationException(reason); }
+    private static void Wait(Func<bool> condition, string reason) => Check(SpinWait.SpinUntil(condition, 7000), reason);
+    private static void Reject<T>(Action action, string reason) where T : Exception
+    { try { action(); } catch (T) { Check(true, reason); return; } throw new InvalidOperationException(reason); }
+    private static string[] Lines(string root)
+    {
+        string path = Path.Combine(root, "pill.log");
+        if (!File.Exists(path)) return Array.Empty<string>();
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(file);
+        string text = reader.ReadToEnd();
+        int end = text.LastIndexOf('\n');
+        return end < 0 ? Array.Empty<string>() : text.Substring(0, end).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+    }
+    private static void Has(string root, string verb) => Wait(() => Lines(root).Any(line => line.StartsWith(verb + " ") || line == verb), "Fake host did not receive " + verb + ".");
+
+    private sealed class Fixture : IDisposable
+    {
+        private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+        internal readonly ConcurrentQueue<Exception> Failures = new ConcurrentQueue<Exception>();
+        internal readonly ConcurrentQueue<string> Notices = new ConcurrentQueue<string>();
+        internal readonly ConcurrentQueue<InputMessage> Messages = new ConcurrentQueue<InputMessage>();
+        internal readonly CapturePill? Pill;
+        internal readonly InputControllerClient Client;
+        internal readonly Task Server, ClientTask;
+        internal RecordingOperation? Recording;
+        internal Fixture(string root, string mode = "ok", string? host = null, bool enabled = true, Exception? sourceError = null)
+        {
+            Pill = enabled ? new CapturePill(host ?? Executable, Pid, Notices.Enqueue, handle => handle == 1) : null;
+            var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Server = Task.Run(() => CaptureControllerServer.RunAsync(Pid, () => Recording = new RecordingOperation(
+                () => new InputBackendRegressionTests.Source { StartError = sourceError }, 30, root,
+                @"Local\VsCopilotChatVoice.Recording.test." + Guid.NewGuid().ToString("N")),
+                InputBackendRegressionTests.Engine(root, mode, mode == "sleep" ? 20 : 12), lifetime.Token, () => ready.TrySetResult(true), Failures.Enqueue, Pill));
+            Check(ready.Task.Wait(4000), "Pill backend did not create its pipe.");
+            Client = new InputControllerClient(Pid, Messages.Enqueue, connected => { }, Failures.Enqueue, captureBackend: true);
+            ClientTask = Client.RunAsync();
+            Wait(() => Client.Connected, "Capture client did not negotiate optional metadata.");
+        }
+        internal void Send(InputMessageKind kind, long generation = 1, long? handle = null) => Client.SendAsync(kind, generation, handle).GetAwaiter().GetResult();
+        internal void Expect(InputMessageKind kind, long generation = 1)
+        {
+            Wait(() => !Messages.IsEmpty, "Missing capture status.");
+            Check(Messages.TryDequeue(out InputMessage message) && message.Kind == kind && message.Generation == generation &&
+                InputControllerProtocol.Format(message).Split('|').Length == 5 && !message.WindowHandle.HasValue,
+                "Capture response changed status-only shape/order/generation; expected " + kind + ".");
+        }
+        public void Dispose()
+        {
+            Client.Dispose(); lifetime.Cancel();
+            Wait(() => Server.IsCompleted && ClientTask.IsCompleted, "Capture/pill owner did not retire.");
+            try { Server.GetAwaiter().GetResult(); }
+            catch (Exception error) when (error is IOException || error is OperationCanceledException || error is ObjectDisposedException) { }
+            Pill?.Dispose(); lifetime.Dispose();
+            Check(Recording == null || !File.Exists(Recording.WavePath), "Optional pill left an owned recording.");
+        }
+    }
+
+    internal static int FakeHost()
+    {
+        string? path = Environment.GetEnvironmentVariable(LogVariable);
+        if (path == null) return 2;
+        string? mode = Environment.GetEnvironmentVariable(ModeVariable);
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(path)!, "pill.pid"), Pid.ToString(CultureInfo.InvariantCulture));
+        using var file = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite);
+        using var log = new StreamWriter(file) { AutoFlush = true };
+        string? line;
+        while ((line = Console.ReadLine()) != null)
+        {
+            if (!PillHostProtocol.TryParse(line, out _)) return 3;
+            log.WriteLine(line);
+            if (mode == "crash") return 17;
+            if (mode == "stall") Thread.Sleep(60000);
+            if (line == "quit") return 0;
+        }
+        return 0;
+    }
+
+    private static void Protocol()
+    {
+        var start = new InputMessage(InputMessageKind.Start, Guid.NewGuid(), 1, Pid);
+        string frame = InputControllerProtocol.Format(start);
+        Check(InputControllerProtocol.Parse(frame).WindowHandle == null && frame.Split('|').Length == 5, "Default Start shape changed.");
+        foreach (long handle in new[] { 1L, int.MaxValue, long.MaxValue })
+        {
+            string extended = InputControllerProtocol.Format(new InputMessage(start.Kind, start.Session, start.Generation, Pid, handle));
+            Check(extended.Length <= 128 && extended.Split('|').Length == 6 && InputControllerProtocol.Parse(extended).WindowHandle == handle,
+                "Positive metadata did not round-trip within the frame bound.");
+        }
+        foreach (string handle in new[] { "", "0", "-1", "+1", "01", "1 ", " 1", "0x1", "1.0", "9223372036854775808", "transcript", @"C:\model.bin", "1|2" })
+            Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame + "|" + handle), "Invalid HWND metadata was accepted.");
+        foreach (InputMessageKind kind in Enum.GetValues(typeof(InputMessageKind)))
+            if (kind != InputMessageKind.Start)
+                Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame.Replace("|Start|", "|" + kind + "|") + "|1"), "Metadata escaped Start-only validation.");
+        foreach (long value in new[] { 0L, -1L })
+            Reject<ArgumentException>(() => new InputMessage(start.Kind, start.Session, 1, Pid, value), "Invalid numeric metadata was constructed.");
+    }
+
+    private static void Options(string root)
+    {
+        string[] args = { "--capture", "--owner-pid", Pid.ToString(), "--engine", Executable, "--model", Path.Combine(root, "model.bin") };
+        Check(InputControllerOptions.TryParse(args, out var defaults) && defaults!.PillHost == null, "Default capture gained a pill.");
+        string missing = Path.Combine(root, "missing.exe");
+        Check(InputControllerOptions.TryParse(args.Concat(new[] { "--pill-host", missing }).ToArray(), out var selected) &&
+            selected!.PillHost == missing && !selected.HardwareAllowed(null), "Optional host weakened capture gating or rejected a missing host.");
+        foreach (string path in new[] { "relative.exe", @"\\server\pill.exe", Path.Combine(root, "host.bin"), "\"" + Executable + "\"" })
+            Check(!InputControllerOptions.TryParse(args.Concat(new[] { "--pill-host", path }).ToArray(), out _), "Unsafe pill path accepted.");
+        Check(!InputControllerOptions.TryParse(args.Concat(new[] { "--pill-host" }).ToArray(), out _) &&
+            !InputControllerOptions.TryParse(args.Concat(new[] { "--pill-host", Executable, "--pill-host", Executable }).ToArray(), out _), "Malformed/duplicate pill options accepted.");
+        Check(!InputControllerOptions.TryParse(new[] { "--offline", "--owner-pid", Pid.ToString(), "--pill-host", Executable }, out _), "Offline mode gained a pill option.");
+    }
+
+    private sealed class Surface : IPillSurface
+    {
+        public void Apply(PillPresentation presentation, PillPlacementResult placement, PillAppearanceResult appearance, bool advanceWaveform) { }
+        public void Hide() { }
+    }
+    private static void Presentation()
+    {
+        foreach (double scale in new[] { 1.0, 1.5, 2.0 })
+        foreach (int height in new[] { 1, 39, 300 })
+        {
+            var reading = new PillChatReading { Textbox = new PillRect(100, 200, 900, 200 + height), OutsideTextbox = true,
+                Draft = PillDraftKind.Unknown, Owner = new PillRect(0, 0, 1200, 900), WorkArea = new PillRect(0, 0, 1200, 900), DpiScale = scale };
+            PillPlacementInput input = PillAnchorMapper.ToPlacementInput(PillChatMeasure.Build(reading))!;
+            input.PillWidthDip = 300; input.PillHeightDip = 32;
+            PillPlacementResult result = PillPlacement.Compute(input);
+            Check(result.Visible && result.Bounds.Bottom <= input.Anchor.Top - (int)Math.Round(PillPlacement.GapDip * scale) && !input.DraftKnown,
+                "Geometry-only placement covered the textbox or invented draft knowledge.");
+            input.VisibleArea = input.Anchor;
+            Check(!PillPlacement.Compute(input).Visible, "Geometry-only placement escaped visible-area containment.");
+            input.OutsideTextbox = false;
+            Check(PillPlacement.Compute(input).Reason == PillHideReason.DraftUnknown, "Default draft-unknown policy changed.");
+        }
+        var controller = new PillHostController(new Surface(), () => null, () => 0.5, PillAppearance.Resolve(null, 0.7, false), state => 300, 32);
+        Guid id = Guid.NewGuid();
+        void Dispatch(string line, long now = 0, bool capture = true)
+        { Check(PillHostProtocol.TryParse(line, out var command), "Invalid bridge protocol."); PillHostProtocol.Dispatch(controller, command, now, captureLifecycle: capture); }
+        Dispatch("start " + id); Dispatch("ready " + id); Dispatch("transcribing " + id); Dispatch("complete " + id, capture: false);
+        Check(controller.Current.State == PillState.Transcribing, "Default Complete falsely succeeded without commit.");
+        Dispatch("complete " + Guid.NewGuid());
+        Check(controller.Current.State == PillState.Transcribing, "Stale success changed the active pill.");
+        Dispatch("complete " + id);
+        Check(controller.Current.State == PillState.TranscriptionComplete && controller.Level == 0 && !controller.Current.IsActive &&
+            PillMessages.For(controller.Current).Primary == "Transcription complete" && PillMessages.For(controller.Current).Secondary == "Nothing was inserted.",
+            "Capture success claimed insertion or retained Listening.");
+        controller.Tick(PillModel.TranscriptionNoticeMilliseconds - 1);
+        Check(controller.Current.IsVisible, "Success notice expired too early.");
+        controller.Tick(PillModel.TranscriptionNoticeMilliseconds);
+        Check(!controller.Current.IsVisible, "Success notice did not clear.");
+        foreach (bool failed in new[] { false, true })
+        {
+            id = Guid.NewGuid(); Dispatch("start " + id); Dispatch("ready " + id);
+            Dispatch((failed ? "fail " : "cancel ") + id + (failed ? " WorkerFailure" : ""));
+            Check(controller.Level == 0 && !controller.Current.IsActive && controller.Current.IsNotice, "Terminal notice left Listening active.");
+            controller.Tick(failed ? PillModel.ErrorNoticeMilliseconds : PillModel.CancelNoticeMilliseconds);
+            Check(!controller.Current.IsVisible, "Failure/cancel notice did not clear.");
+        }
+        Dispatch("quit"); Check(!controller.Current.IsVisible, "Owner exit did not clear presentation.");
+    }
+
+    private static void Lifecycle(string root)
+    {
+        using (var fixture = new Fixture(root))
+        {
+            fixture.Send(InputMessageKind.Start, handle: 1); fixture.Expect(InputMessageKind.Ready);
+            Has(root, "level");
+            Check(Lines(root).Where(line => line.StartsWith("level ")).Any(line => double.Parse(line.Substring(6), CultureInfo.InvariantCulture) > 0), "Live fake PCM level was not forwarded.");
+            fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped); fixture.Expect(InputMessageKind.Complete); Has(root, "complete");
+            Check(!File.Exists(fixture.Recording!.WavePath) && fixture.Failures.IsEmpty, "Pill terminal preceded cleanup or failed capture.");
+            string[] lines = Lines(root); Guid id = Guid.Parse(lines[0].Split(' ')[1]);
+            Check(lines[0] == "start " + id && Array.IndexOf(lines, "ready " + id) < Array.IndexOf(lines, "transcribing " + id) &&
+                Array.IndexOf(lines, "transcribing " + id) < Array.IndexOf(lines, "complete " + id) && !lines.Any(line => line.StartsWith("committing ")),
+                "Pill order claimed insertion or reordered capture/transcription/result.");
+            fixture.Send(InputMessageKind.Start, 2, 1); fixture.Expect(InputMessageKind.Ready, 2);
+            fixture.Send(InputMessageKind.Cancel, 2); fixture.Expect(InputMessageKind.Cancelled, 2); Has(root, "cancel");
+            Check(Lines(root).Count(line => line.StartsWith("start ")) == 2 && Lines(root).Count(line => line.StartsWith("cancel ")) == 1,
+                "New generation/cancel did not end exactly one pill request.");
+        }
+        Has(root, "quit");
+        Check(InputBackendRegressionTests.Exited(InputBackendRegressionTests.ReadPidMarker(Path.Combine(root, "pill.pid"))), "Owned pill survived disconnect.");
+    }
+
+    private static void Fallbacks(string root)
+    {
+        foreach (long? handle in new long?[] { null, 999, long.MaxValue })
+        {
+            File.Delete(Path.Combine(root, "pill.log"));
+            using var fixture = new Fixture(root);
+            fixture.Send(InputMessageKind.Start, handle: handle); fixture.Expect(InputMessageKind.Ready);
+            fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped); fixture.Expect(InputMessageKind.Complete);
+            Check(!File.Exists(Path.Combine(root, "pill.log")) && fixture.Failures.IsEmpty, "Missing/unusable handle launched a pill or failed capture.");
+        }
+        using (var native = new CapturePill(Executable, Pid, reason => throw new InvalidOperationException("Invalid handle attempted host startup.")))
+        { native.Begin(null); native.Begin(0); native.Begin(-1); native.Begin(long.MaxValue); }
+        foreach (string mode in new[] { "missing", "crash", "stall", "default" })
+        {
+            Environment.SetEnvironmentVariable(ModeVariable, mode);
+            File.Delete(Path.Combine(root, "pill.log"));
+            using var fixture = new Fixture(root, host: mode == "missing" ? Path.Combine(root, "missing.exe") : null, enabled: mode != "default");
+            fixture.Send(InputMessageKind.Start, handle: 1); fixture.Expect(InputMessageKind.Ready);
+            if (mode == "stall")
+            {
+                Has(root, "start"); var watch = Stopwatch.StartNew();
+                for (int i = 0; i < 10000; i++) fixture.Pill!.Level(0.5);
+                Check(watch.ElapsedMilliseconds < 2000, "Optional host backpressure blocked capture progress.");
+            }
+            if (mode != "default") Wait(() => !fixture.Notices.IsEmpty, "Optional host loss had no content-free diagnostic.");
+            fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped); fixture.Expect(InputMessageKind.Complete);
+            Check(fixture.Failures.IsEmpty, "Optional host loss failed capture/transcription.");
+            if (mode == "default") Check(!File.Exists(Path.Combine(root, "pill.log")), "Ungated capture launched a pill.");
+        }
+        Environment.SetEnvironmentVariable(ModeVariable, null);
+    }
+
+    private static void FailuresAndRetirement(string root)
+    {
+        foreach (bool device in new[] { false, true })
+        {
+            File.Delete(Path.Combine(root, "pill.log"));
+            File.Delete(Path.Combine(root, "engine.pid"));
+            using var fixture = new Fixture(root, mode: "empty", sourceError: device ? new IOException("synthetic capture failure") : null);
+            fixture.Send(InputMessageKind.Start, handle: 1);
+            if (!device) { fixture.Expect(InputMessageKind.Ready); fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped); }
+            fixture.Expect(InputMessageKind.Failed); Has(root, "fail");
+            Check(Lines(root).Any(line => line.EndsWith(device ? " DeviceLost" : " NoRecognizedText")) && !Lines(root).Any(line => line.StartsWith("complete ")),
+                "Failed capture/transcription showed success or lost the mapped failure.");
+        }
+        File.Delete(Path.Combine(root, "pill.log"));
+        File.Delete(Path.Combine(root, "engine.pid"));
+        using (var fixture = new Fixture(root, "sleep"))
+        {
+            fixture.Send(InputMessageKind.Start, handle: 1); fixture.Expect(InputMessageKind.Ready);
+            fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped);
+            int engine = InputBackendRegressionTests.ReadPidMarker(Path.Combine(root, "engine.pid"));
+            fixture.Send(InputMessageKind.Cancel); fixture.Expect(InputMessageKind.Cancelled); Has(root, "cancel");
+            Wait(() => InputBackendRegressionTests.Exited(engine), "Cancel left the fake engine alive.");
+            Check(!File.Exists(fixture.Recording!.WavePath), "Cancel left its WAV.");
+        }
+        File.Delete(Path.Combine(root, "engine.pid"));
+        File.Delete(Path.Combine(root, "pill.log"));
+        InputBackendRegressionTests.OwnerExit(root, pill: true); Has(root, "quit");
+        Check(InputBackendRegressionTests.Exited(InputBackendRegressionTests.ReadPidMarker(Path.Combine(root, "pill.pid"))), "Owner exit left its pill alive.");
+        Check(Directory.GetFiles(root, "vcv-record-*.wav").Length == 0, "Owner exit left its WAV.");
+    }
+
+    internal static int Run(string extension)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ip-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(root);
+        string[] names = { LogVariable, ModeVariable, "VSCOPILOTCHATVOICE_FAKE_ENGINE_PID_FILE", "VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE" };
+        string?[] previous = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        int reused = InputBackendRegressionTests.Assertions;
+        try
+        {
+            Environment.SetEnvironmentVariable(LogVariable, Path.Combine(root, "pill.log"));
+            Environment.SetEnvironmentVariable(ModeVariable, null);
+            Environment.SetEnvironmentVariable(names[3], Path.Combine(root, "window.pid"));
+            File.WriteAllBytes(Path.Combine(root, "model.bin"), new byte[] { 0x6c, 0x6d, 0x67, 0x67, 1, 2, 3, 4 });
+            Protocol(); Options(root); Presentation();
+            assertions += InputCaptureWiringRegressionTests.MetadataExtension(extension);
+            Lifecycle(root); Fallbacks(root);
+            Environment.SetEnvironmentVariable(names[2], Path.Combine(root, "engine.pid"));
+            FailuresAndRetirement(root);
+            Console.WriteLine("PASS: external capture pill wiring, " + (assertions + InputBackendRegressionTests.Assertions - reused) + " assertions; fake host/PCM/engine only, no painting or delivery");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally
+        {
+            for (int i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], previous[i]);
+            Directory.Delete(root, true);
+        }
+    }
+}

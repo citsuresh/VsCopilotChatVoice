@@ -71,6 +71,7 @@ internal sealed class PillHostController
     internal bool Transcribing(Guid requestId) => Leave(model.Transcribing(requestId));
     internal bool Committing(Guid requestId) => Leave(model.Committing(requestId));
     internal bool Complete(Guid requestId) => Leave(model.Complete(requestId));
+    internal bool TranscriptionComplete(Guid requestId, long now) => Leave(model.TranscriptionComplete(requestId, now));
     internal bool Cancel(Guid requestId, long now) => Leave(model.Cancel(requestId, now));
     internal bool Fail(Guid requestId, PillFailure failure, long now) => Leave(model.Fail(requestId, failure, now));
     internal bool ClipboardCopied(Guid requestId, long now) => Leave(model.ClipboardCopied(requestId, now));

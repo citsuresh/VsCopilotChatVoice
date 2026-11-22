@@ -9,6 +9,12 @@
   <ItemGroup>
     <ProjectReference Include="..\VsCopilotChatVoice.Capture\VsCopilotChatVoice.Capture.csproj" />
     <Compile Include="..\VsCopilotChatVoice.VoiceRunner\RunnerOptions.cs" Link="Configuration\RunnerOptions.cs" />
+    <Compile Include="..\VsCopilotChatVoice.VoiceRunner\PillRunnerBridge.cs" Link="Shared\PillRunnerBridge.cs" />
+    <Compile Include="..\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />
+    <Compile Include="..\Shared\PillContent.cs" Link="Shared\PillContent.cs" />
+    <Compile Include="..\Shared\PillHostProtocol.cs" Link="Shared\PillHostProtocol.cs" />
+    <Compile Include="..\Shared\PillHostController.cs" Link="Shared\PillHostController.cs" />
+    <Compile Include="..\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />
     <Compile Include="..\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
   </ItemGroup>

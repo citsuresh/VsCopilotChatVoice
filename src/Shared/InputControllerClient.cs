@@ -28,6 +28,7 @@ internal sealed class InputControllerClient : IDisposable
     private int server;
     private volatile bool disposed;
     private volatile bool connected;
+    private bool windowMetadata;
     private readonly object pendingLock = new object();
     private readonly Dictionary<(InputMessageKind, long), long> awaiting = new Dictionary<(InputMessageKind, long), long>();
     private CancellationTokenSource? responses;
@@ -59,8 +60,10 @@ internal sealed class InputControllerClient : IDisposable
             {
                 handshake.CancelAfter(TimeSpan.FromSeconds(5));
                 InputMessage hello = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
-                if (hello.Kind != (captureBackend ? InputMessageKind.CaptureBackend : InputMessageKind.Offline) || hello.Peer != server)
+                if (!(captureBackend ? hello.Kind == InputMessageKind.CaptureBackend || hello.Kind == InputMessageKind.CaptureWindowMetadata :
+                    hello.Kind == InputMessageKind.Offline) || hello.Peer != server)
                     throw new InvalidDataException(captureBackend ? "An explicit capture input controller is required." : "An explicit offline input controller is required.");
+                windowMetadata = hello.Kind == InputMessageKind.CaptureWindowMetadata;
                 await InputControllerProtocol.WriteAsync(current, new InputMessage(InputMessageKind.Bind, Session, 0, owner), handshake.Token).ConfigureAwait(false);
                 InputMessage bound = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
                 if (bound.Kind != InputMessageKind.Bound || bound.Session != Session || bound.Peer != server)
@@ -133,11 +136,15 @@ internal sealed class InputControllerClient : IDisposable
         }
     }
 
-    internal async Task SendAsync(InputMessageKind kind, long generation)
+    internal Task SendAsync(InputMessageKind kind, long generation) => SendAsync(kind, generation, null);
+
+    internal async Task SendAsync(InputMessageKind kind, long generation, long? windowHandle)
     {
         if (kind != InputMessageKind.Start && kind != InputMessageKind.Stop && kind != InputMessageKind.Cancel)
             throw new ArgumentException("Only lifecycle commands may be sent.", nameof(kind));
-        var message = new InputMessage(kind, Session, generation, owner);
+        if (windowHandle.HasValue && (kind != InputMessageKind.Start || windowHandle.Value <= 0))
+            throw new ArgumentException("Window metadata requires a positive Start handle.", nameof(windowHandle));
+        var message = new InputMessage(kind, Session, generation, owner, windowMetadata ? windowHandle : null);
         if (Interlocked.Increment(ref pendingWrites) > 16)
         {
             Interlocked.Decrement(ref pendingWrites);

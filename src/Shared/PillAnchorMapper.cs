@@ -14,6 +14,7 @@ internal sealed class PillChatMeasurement
     internal bool DraftKnown { get; set; }
     // Bottom edge of the last draft line; null with DraftKnown true means the textbox holds no draft text.
     internal int? DraftBottom { get; set; }
+    internal bool OutsideTextbox { get; set; }
     internal PillRect OwnerBounds { get; set; }
     internal PillRect MonitorWorkArea { get; set; }
     internal double DpiScale { get; set; } = 1.0;
@@ -38,6 +39,7 @@ internal static class PillAnchorMapper
             ControlsTop = measurement.ControlsTop,
             DraftKnown = measurement.DraftKnown,
             DraftBottom = measurement.DraftBottom,
+            OutsideTextbox = measurement.OutsideTextbox,
             VisibleArea = visible,
             AnchorVisible = visible.IsValid && visible.Contains(textbox),
             OwnerMinimized = measurement.OwnerMinimized,

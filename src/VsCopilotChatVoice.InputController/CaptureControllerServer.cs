@@ -5,6 +5,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Input;
+using VsCopilotChatVoice.Pill;
+using VsCopilotChatVoice.VoiceRunner;
 
 namespace VsCopilotChatVoice.InputController;
 
@@ -37,11 +39,12 @@ internal static class CaptureControllerServer
     }
 
     internal static async Task RunAsync(int owner, Func<RecordingOperation> recordingFactory, TranscriptionRunner engine,
-        CancellationToken cancel, Action ready, Action<Exception> failed)
+        CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
-        await connection.BindAsync(InputMessageKind.CaptureBackend, lifetime.Token, ready).ConfigureAwait(false);
+        await connection.BindAsync(pill == null ? InputMessageKind.CaptureBackend : InputMessageKind.CaptureWindowMetadata,
+            lifetime.Token, ready).ConfigureAwait(false);
         Request? active = null;
         long last = 0;
         try
@@ -59,16 +62,19 @@ internal static class CaptureControllerServer
                 {
                     last = command.Generation;
                     active = new Request(last, recordingFactory(), lifetime.Token);
-                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed);
+                    pill?.Begin(command.WindowHandle);
+                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill);
                 }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce()) continue;
-                else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Cancel && active.CancelOnce()) continue;
+                else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Cancel && active.CancelOnce())
+                { pill?.Cancel(); continue; }
                 else await connection.SendAsync(InputMessageKind.Ignored, command.Generation, lifetime.Token).ConfigureAwait(false);
             }
         }
         finally
         {
             lifetime.Cancel();
+            pill?.Dispose();
             if (active != null)
             {
                 active.Cancel.Cancel();
@@ -79,27 +85,39 @@ internal static class CaptureControllerServer
     }
 
     private static async Task ExecuteAsync(Request request, InputControllerConnection connection, TranscriptionRunner engine,
-        CancellationToken lifetime, Action<Exception> failed)
+        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill)
     {
         InputMessageKind terminal;
+        PillFailure pillFailure = PillFailure.WorkerFailure;
         try
         {
             TranscriptionResult result = await Task.Factory.StartNew(() => request.Recording.Run(engine.Run, update =>
             {
                 if (request.Cancel.IsCancellationRequested) return;
                 if (update.Kind == RecordingProgressKind.Ready)
+                {
+                    pill?.Ready();
                     connection.SendAsync(InputMessageKind.Ready, request.Generation, lifetime).GetAwaiter().GetResult();
+                }
+                else if (update.Kind == RecordingProgressKind.Level) pill?.Level(update.Level);
                 else if (update.Kind == RecordingProgressKind.Stopped)
+                {
+                    pill?.Transcribing();
                     connection.SendAsync(InputMessageKind.Stopped, request.Generation, lifetime).GetAwaiter().GetResult();
+                }
             }, request.Cancel.Token), CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default).ConfigureAwait(false);
             terminal = request.Cancel.IsCancellationRequested || result.Status == TranscriptionStatus.Cancelled ? InputMessageKind.Cancelled :
                 result.Status == TranscriptionStatus.Succeeded ? InputMessageKind.Complete : InputMessageKind.Failed;
+            pillFailure = PillRunnerBridge.FailureFor(result.Status);
             if (terminal == InputMessageKind.Failed) failed(new IOException("External transcription failed: " + result.Status + "."));
         }
         catch (OperationCanceledException) when (request.Cancel.IsCancellationRequested) { terminal = InputMessageKind.Cancelled; }
         catch (Exception error) when (RecordingHygiene.IsDeviceFailure(error) || error is UnauthorizedAccessException || error is AggregateException)
-        { failed(error); terminal = InputMessageKind.Failed; }
+        { failed(error); terminal = InputMessageKind.Failed; pillFailure = error is AggregateException ? PillFailure.WorkerFailure : PillFailure.DeviceLost; }
         if (request.Seal() && terminal != InputMessageKind.Failed) terminal = InputMessageKind.Cancelled;
+        if (terminal == InputMessageKind.Complete) pill?.Complete();
+        else if (terminal == InputMessageKind.Cancelled) pill?.Cancel();
+        else pill?.Fail(pillFailure);
         request.Retired = true;
         if (!lifetime.IsCancellationRequested) await connection.SendAsync(terminal, request.Generation, lifetime).ConfigureAwait(false);
     }

@@ -10,7 +10,7 @@ namespace VsCopilotChatVoice.Pill;
 // Unlike VoiceType's compact overlay (primary-screen bottom-centre, silent color fallback), placement is relative to the
 // originating chat and a pill that cannot be placed safely is hidden, and invalid appearance settings are reported.
 
-internal enum PillState { Hidden, Starting, Listening, Transcribing, Committing, Cancelled, Error, ClipboardFallback }
+internal enum PillState { Hidden, Starting, Listening, Transcribing, Committing, Cancelled, Error, ClipboardFallback, TranscriptionComplete }
 
 internal enum PillFailure
 {
@@ -42,7 +42,7 @@ internal sealed class PillPresentation
     internal long ExpiresAtMilliseconds { get; }
     internal bool IsVisible => State != PillState.Hidden;
     internal bool IsActive => State == PillState.Starting || State == PillState.Listening || State == PillState.Transcribing || State == PillState.Committing;
-    internal bool IsNotice => State == PillState.Cancelled || State == PillState.Error || State == PillState.ClipboardFallback;
+    internal bool IsNotice => State == PillState.Cancelled || State == PillState.Error || State == PillState.ClipboardFallback || State == PillState.TranscriptionComplete;
     // Esc cancels an active operation of this instance, except while the commit is in flight (it cannot be undone, so a cancel
     // acknowledgement would be false).
     internal bool EscCancels => IsActive && State != PillState.Committing;
@@ -57,6 +57,7 @@ internal sealed class PillModel
     internal const long ErrorNoticeMilliseconds = 10_000;
     internal const long ClipboardNoticeMilliseconds = 10_000;
     internal const long CancelNoticeMilliseconds = 3_000;
+    internal const long TranscriptionNoticeMilliseconds = 3_000;
 
     private static readonly PillPresentation HiddenPresentation = new PillPresentation(PillState.Hidden, PillFailure.None, Guid.Empty, 0, PillHint.None, long.MaxValue);
     private bool shutdown;
@@ -80,6 +81,13 @@ internal sealed class PillModel
         RequireId(requestId);
         if (shutdown || Current.IsActive) return false;
         Set(PillState.Starting, PillFailure.None, requestId, 0, hint, long.MaxValue);
+        return true;
+    }
+
+    internal bool TranscriptionComplete(Guid requestId, long now)
+    {
+        if (!Matches(requestId, PillState.Transcribing)) return false;
+        Set(PillState.TranscriptionComplete, PillFailure.None, requestId, 0, PillHint.None, Expiry(now, TranscriptionNoticeMilliseconds));
         return true;
     }
 
@@ -213,6 +221,8 @@ internal sealed class PillPlacementInput
     // True with a null DraftBottom means the textbox is known to hold no draft text.
     internal bool DraftKnown { get; set; }
     internal int? DraftBottom { get; set; }
+    // Geometry-only capture presentation never draws inside the prompt textbox.
+    internal bool OutsideTextbox { get; set; }
     internal PillRect VisibleArea { get; set; }
     internal bool AnchorVisible { get; set; } = true;
     internal bool OwnerMinimized { get; set; }
@@ -261,7 +271,7 @@ internal static class PillPlacement
         if (!anchor.IsValid) return Hide(PillHideReason.AnchorInvalid);
         if (input.OwnerMinimized || !input.AnchorVisible) return Hide(PillHideReason.AnchorUnavailable);
         if (!input.VisibleArea.IsValid) return Hide(PillHideReason.OutsideVisibleArea);
-        if (!input.DraftKnown) return Hide(PillHideReason.DraftUnknown);
+        if (!input.OutsideTextbox && !input.DraftKnown) return Hide(PillHideReason.DraftUnknown);
 
         long bottomEdge = anchor.Bottom;
         if (input.ControlsTop.HasValue)
@@ -277,7 +287,8 @@ internal static class PillPlacement
         long top = bottomEdge - gap - height;
         if (width > anchor.Width) return Hide(PillHideReason.NoRoom);
         long left = anchor.Left + (anchor.Width - width) / 2;
-        if (top < anchor.Top || (input.DraftBottom.HasValue && top < input.DraftBottom.Value))
+        if (input.OutsideTextbox) top = (long)anchor.Top - gap - height;
+        else if (top < anchor.Top || (input.DraftBottom.HasValue && top < input.DraftBottom.Value))
         {
             if (input.DraftBottom.HasValue) top = (long)anchor.Top - gap - height;
             else

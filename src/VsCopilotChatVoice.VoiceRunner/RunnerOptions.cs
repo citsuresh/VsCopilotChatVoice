@@ -151,7 +151,7 @@ namespace VsCopilotChatVoice.VoiceRunner
         }
 
         // Rooted, no quotes or control characters, not a UNC or device path.
-        private static bool IsPlainAbsolutePath(string value)
+        internal static bool IsPlainAbsolutePath(string value)
         {
             if (string.IsNullOrWhiteSpace(value) || value.Length > 1024 || value.IndexOf('"') >= 0) return false;
             foreach (char c in value) if (c < ' ') return false;

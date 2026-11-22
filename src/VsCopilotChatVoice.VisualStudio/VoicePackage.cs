@@ -82,7 +82,7 @@ public sealed class VoicePackage : AsyncPackage
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     (captureInput ? "Capture input connection failed: " : "Offline input connection failed: ") + error.GetType().FullName + " (" + error.HResult + ")."), captureInput);
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), captureInput ?
-                "Exp-only capture input lifecycle opted in; external capture endpoint required, status only, no delivery; acknowledged read-aloud stop remains unwired." :
+                "Exp-only capture input lifecycle opted in; owned speech-worker stop acknowledged before recording; external endpoint required, status only, no delivery." :
                 "Exp-only offline input lifecycle enabled; external endpoint required, no microphone or delivery.");
         }
         else if (ChatGesturePoc.IsEnabled())

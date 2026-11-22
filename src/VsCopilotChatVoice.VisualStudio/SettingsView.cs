@@ -58,6 +58,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     private SpeechWorkerHost? previewHost;
     private AudioPolicyScope? previewAudio;
     private CancellationTokenSource? previewRun;
+    private readonly IDisposable captureStopRegistration;
     private SpeechCapabilityReport? capabilityReport;
     private bool loading;
     private bool capabilitiesRequested;
@@ -77,6 +78,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         this.setWindowOverrides = setWindowOverrides ?? throw new ArgumentNullException(nameof(setWindowOverrides));
         this.settingsChanged = settingsChanged ?? throw new ArgumentNullException(nameof(settingsChanged));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
+        captureStopRegistration = ReadAloudCaptureStop.Register(StopPreviewForCaptureAsync);
         MinWidth = 320;
         UseLayoutRounding = true;
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
@@ -113,6 +115,7 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     public void Dispose()
     {
+        captureStopRegistration.Dispose();
         FlushPendingSave();
         previewRun?.Cancel(); previewAudio?.Dispose(); previewAudio = null; previewHost?.Dispose(); previewHost = null;
     }
@@ -530,6 +533,20 @@ internal sealed class SettingsView : UserControl, IDisposable
         if (previewHost != null) { previewHost.Cancel(); previewHost.Dispose(); previewHost = null; }
         if (previewAudio != null) { previewAudio.Dispose(); previewAudio = null; }
         stop.IsEnabled = false; preview.IsEnabled = capabilityReport != null && capabilityReport.Voices.Any(v => v.Enabled); status.Text = "Preview stopped."; await Task.CompletedTask;
+    }
+
+    private Task StopPreviewForCaptureAsync()
+    {
+#pragma warning disable VSTHRD109 // The capture stop registry invokes this UI callback on the owning dispatcher.
+        Dispatcher.VerifyAccess();
+#pragma warning restore VSTHRD109
+        if (previewRun == null && previewHost == null && previewAudio == null) return Task.CompletedTask;
+        previewRun?.Cancel();
+        previewHost?.Dispose(); previewHost = null;
+        previewAudio?.Dispose(); previewAudio = null;
+        stop.IsEnabled = false;
+        status.Text = "Preview stopped for voice capture.";
+        return Task.CompletedTask;
     }
 
     private void UpdateAudioVisibility() => duckPercent.IsEnabled = audioPolicy.SelectedIndex == 1;

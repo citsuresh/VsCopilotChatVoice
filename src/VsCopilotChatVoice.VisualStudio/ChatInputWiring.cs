@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
@@ -28,6 +29,10 @@ internal sealed class ChatInputWiring : IDisposable
     private bool disposed;
     private string? lastError;
     private string? operationFailure;
+    private readonly Func<CancellationToken, Task<IDisposable>> stopReadAloud;
+    private CancellationTokenSource? pendingReadAloud;
+    private IDisposable? readAloudPause;
+    private long pendingReadAloudGeneration;
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null) =>
         ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_OFFLINE") ?? "");
@@ -40,13 +45,20 @@ internal sealed class ChatInputWiring : IDisposable
         : this(toolbar, control, report, reportError, false) { }
 #pragma warning restore VSTHRD010
 
+#pragma warning disable VSTHRD010 // The delegated constructor verifies the owning dispatcher.
     internal ChatInputWiring(ChatToolbarIntegration toolbar, GestureKey control, Action<string> report, Action<Exception> reportError,
         bool captureBackend)
+        : this(toolbar, control, report, reportError, captureBackend, ReadAloudCaptureStop.StopAsync) { }
+#pragma warning restore VSTHRD010
+
+    internal ChatInputWiring(ChatToolbarIntegration toolbar, GestureKey control, Action<string> report, Action<Exception> reportError,
+        bool captureBackend, Func<CancellationToken, Task<IDisposable>> stopReadAloud)
     {
         this.toolbar = toolbar ?? throw new ArgumentNullException(nameof(toolbar));
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
         this.captureBackend = captureBackend;
+        this.stopReadAloud = stopReadAloud ?? throw new ArgumentNullException(nameof(stopReadAloud));
         toolbar.Dispatcher.VerifyAccess();
         coordinator = new InputGestureCoordinator(GestureMode.Hold, control, autoSend: false);
         observer = new ChatGesturePoc(() => toolbar.ChatPicker, report, reportError, GestureMode.Hold, control);
@@ -96,7 +108,7 @@ internal sealed class ChatInputWiring : IDisposable
         string name = available ? "Offline hold-to-talk lifecycle (no microphone)" : "Offline input unavailable";
         if (captureBackend)
         {
-            status = operationFailure ?? (available ? "Capture backend lifecycle: " + coordinator.State + ". Status only; no delivery." :
+            status = operationFailure ?? (pendingReadAloud != null ? "Stopping read-aloud before capture; awaiting owned speech-worker exit." : available ? "Capture backend lifecycle: " + coordinator.State + ". Status only; no delivery." :
                 "Capture input unavailable: start the separately approved external capture controller and open one supported chat.");
             name = operationFailure != null ? "Capture input failed; retry when ready" : available ?
                 "Capture backend hold-to-talk (status only; no delivery)" : "Capture input unavailable";
@@ -145,10 +157,121 @@ internal sealed class ChatInputWiring : IDisposable
         report((captureBackend ? "Capture input: decision=" : "Offline input: decision=") + decision.Reason + "; action=" + decision.Action +
             "; state=" + decision.State + "; generation=" + decision.Generation + "; reviewOnly=" + decision.ReviewOnly + ".");
         UpdateMic();
+        if (captureBackend && dispatch && decision.Action == GestureAction.RequestCapture)
+        {
+            if (client?.Connected == true) _ = StartAfterReadAloudAsync(client, decision.Generation);
+            return;
+        }
+        if (captureBackend && decision.Action == GestureAction.CancelCapture && pendingReadAloud != null)
+        {
+            long generation = pendingReadAloudGeneration;
+            CancelReadAloudWait();
+            Apply(coordinator.CaptureStopped(generation));
+            return;
+        }
+        if (captureBackend && coordinator.State == GestureState.Idle) ReleaseReadAloudPause();
         InputMessageKind? command = decision.Action == GestureAction.RequestCapture ? InputMessageKind.Start :
             decision.Action == GestureAction.FinalizeCapture ? InputMessageKind.Stop :
             decision.Action == GestureAction.CancelCapture ? InputMessageKind.Cancel : (InputMessageKind?)null;
         if (dispatch && command.HasValue && client?.Connected == true) _ = SendAsync(client, command.Value, decision.Generation);
+    }
+
+    private async Task StartAfterReadAloudAsync(InputControllerClient destination, long generation)
+    {
+        var wait = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        pendingReadAloud = wait;
+        pendingReadAloudGeneration = generation;
+        UpdateMic();
+        Task<IDisposable>? acknowledgement = null;
+        try
+        {
+            report("Capture input: read-aloud stop requested; generation=" + generation + ".");
+            acknowledgement = stopReadAloud(wait.Token);
+            Task cancelled = Task.Delay(Timeout.Infinite, wait.Token);
+            if (await Task.WhenAny(acknowledgement, cancelled).ConfigureAwait(false) != acknowledgement)
+            {
+                _ = RetireLateReadAloudAsync(acknowledgement);
+                bool timedOut = false;
+#pragma warning disable VSTHRD001 // Use this instance's owning dispatcher, including in synthetic offline hosts.
+                await timer.Dispatcher.InvokeAsync(() => timedOut = pendingReadAloud == wait).Task.ConfigureAwait(false);
+#pragma warning restore VSTHRD001
+                if (timedOut) throw new TimeoutException("Read-aloud stop was not acknowledged within five seconds.");
+                return;
+            }
+            IDisposable pause = await acknowledgement.ConfigureAwait(false);
+            Task? start = null;
+#pragma warning disable VSTHRD001 // Only the owner may revalidate the gesture or dispatch capture Start.
+            await timer.Dispatcher.InvokeAsync(() =>
+            {
+                if (disposed || pendingReadAloud != wait || client != destination || !destination.Connected ||
+                    coordinator.Generation != generation || coordinator.State != GestureState.Starting)
+                { pause.Dispose(); return; }
+                if (wait.IsCancellationRequested)
+                { pause.Dispose(); throw new TimeoutException("Read-aloud stop was acknowledged after its deadline."); }
+                readAloudPause = pause;
+                pendingReadAloud = null;
+                report("Capture input: read-aloud stop acknowledged; generation=" + generation + ".");
+                UpdateMic();
+                if (!disposed && client == destination && destination.Connected && coordinator.Generation == generation &&
+                    coordinator.State == GestureState.Starting) start = SendAsync(destination, InputMessageKind.Start, generation);
+                else ReleaseReadAloudPause();
+            }).Task.ConfigureAwait(false);
+#pragma warning restore VSTHRD001
+#pragma warning disable VSTHRD003 // The command was started on the owning dispatcher above; no synchronous wait.
+            if (start != null) await start.ConfigureAwait(false);
+#pragma warning restore VSTHRD003
+        }
+        catch (Exception error) when (error is IOException || error is InvalidOperationException ||
+            error is OperationCanceledException || error is TimeoutException || error is System.ComponentModel.Win32Exception)
+        {
+            if (!timer.Dispatcher.HasShutdownStarted)
+            {
+#pragma warning disable VSTHRD001 // Failure presentation and generation retirement belong to this dispatcher.
+                await timer.Dispatcher.InvokeAsync(() =>
+                {
+                    if (disposed || pendingReadAloud != wait || coordinator.Generation != generation) return;
+                    pendingReadAloud = null;
+                    RetireFailure(generation, "ReadAloudStopFailed", new IOException("Read-aloud stop could not be confirmed; recording did not start.", error));
+                    operationFailure = "Read-aloud stop failed or timed out. Recording did not start; retry when ready.";
+                    UpdateMic();
+                }).Task.ConfigureAwait(false);
+#pragma warning restore VSTHRD001
+            }
+        }
+        finally
+        {
+            if (!timer.Dispatcher.HasShutdownStarted)
+            {
+#pragma warning disable VSTHRD001 // Clear the exact wait, never a newer gesture's pending stop.
+                await timer.Dispatcher.InvokeAsync(() => { if (pendingReadAloud == wait) pendingReadAloud = null; }).Task.ConfigureAwait(false);
+#pragma warning restore VSTHRD001
+            }
+            wait.Dispose();
+        }
+    }
+
+    private async Task RetireLateReadAloudAsync(Task<IDisposable> acknowledgement)
+    {
+#pragma warning disable VSTHRD003 // Observe the bounded operation's obsolete result without blocking the dispatcher.
+        try { (await acknowledgement).Dispose(); }
+#pragma warning restore VSTHRD003
+        catch (Exception error) when (error is IOException || error is InvalidOperationException ||
+            error is OperationCanceledException || error is TimeoutException || error is System.ComponentModel.Win32Exception)
+        { if (!(error is OperationCanceledException)) Post(() => Failure(error)); }
+    }
+
+    private void CancelReadAloudWait()
+    {
+        CancellationTokenSource? wait = pendingReadAloud;
+        pendingReadAloud = null;
+        wait?.Cancel();
+        ReleaseReadAloudPause();
+    }
+
+    private void ReleaseReadAloudPause()
+    {
+        readAloudPause?.Dispose();
+        readAloudPause = null;
     }
 
     private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation)
@@ -169,10 +292,16 @@ internal sealed class ChatInputWiring : IDisposable
     private void Acknowledge(InputMessage message)
     {
         if (disposed || client == null || message.Session != client.Session) return;
+        if (captureBackend && pendingReadAloud != null && message.Generation == coordinator.Generation)
+        {
+            RetireFailure(message.Generation, "CaptureStatusBeforeReadAloudStop", new InvalidDataException("Capture status arrived before read-aloud stop acknowledgement."));
+            return;
+        }
         switch (message.Kind)
         {
             case InputMessageKind.Ready: Apply(coordinator.CaptureReady(message.Generation)); break;
             case InputMessageKind.Stopped:
+                if (captureBackend && message.Generation == coordinator.Generation) ReleaseReadAloudPause();
                 if (captureBackend && message.Generation == coordinator.Generation && coordinator.State == GestureState.Listening)
                     Publish(coordinator.CaptureLimitReached(message.Generation), false);
                 Apply(coordinator.CaptureStopped(message.Generation));
@@ -268,6 +397,7 @@ internal sealed class ChatInputWiring : IDisposable
         DetachMic();
         observer.Dispose();
         disposed = true;
+        CancelReadAloudWait();
         timer.Stop();
         timer.Tick -= Tick;
         client?.Dispose();

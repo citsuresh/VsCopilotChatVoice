@@ -34,6 +34,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     private IReaderSpeechSession? session;
     private PromptOperation? active;
     private Task retirement = Task.CompletedTask;
+    private readonly IDisposable captureStopRegistration;
 
     internal ReaderPlaybackController(Dispatcher dispatcher, IReaderSpeechBackend backend, Guid replyId,
         List<Segment> detailed, List<Segment>? concise, bool useConcise)
@@ -51,6 +52,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         this.concise = concise == null ? null : new List<Segment>(concise);
         this.useConcise = useConcise;
         segments = useConcise ? this.concise! : this.detailed;
+        captureStopRegistration = ReadAloudCaptureStop.Register(StopForCaptureAsync);
     }
 
     private static void Validate(List<Segment> values)
@@ -153,10 +155,19 @@ internal sealed class ReaderPlaybackController : IDisposable
 
     internal Task HideAsync() => StopAsync();
 
+    private Task StopForCaptureAsync()
+    {
+#pragma warning disable VSTHRD109 // Synchronous registry callbacks run on this owner's dispatcher, just like StopAsync.
+        dispatcher.VerifyAccess();
+#pragma warning restore VSTHRD109
+        return phase == ReaderPlaybackPhase.Disposed ? retirement : StopAsync();
+    }
+
     public void Dispose()
     {
         dispatcher.VerifyAccess();
         if (phase == ReaderPlaybackPhase.Disposed) return;
+        captureStopRegistration.Dispose();
         Task release = InvalidateAsync(true);
         phase = ReaderPlaybackPhase.Disposed;
         Notify();

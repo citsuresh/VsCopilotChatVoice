@@ -838,7 +838,57 @@ untick it to show everything. Regenerate after every checklist change; both file
 & .\scripts\agent\New-FeatureDashboard.ps1
 ```
 
-### Phase 5 wiring slice 3 (0.5.14 candidate; capture frontend, offline validation only)
+### Phase 5 wiring slice 4 (0.5.15 candidate; acknowledged read-aloud stop, offline only)
+
+Behind the unchanged Debug/Exp + exact `VSCOPILOTCHATVOICE_INPUT_CAPTURE=1` gate, a capture request
+now stays Starting while read-aloud is stopped. No external controller Start is sent until that stop is
+acknowledged. Native reader Stop invalidates the active prompt/queued paragraph or launch and cancels
+its owned session. Legacy reader and settings Preview stops are also registered. A process-local speech
+pause prevents new extension-owned worker launches/queued Speak commands while waiting and recording.
+Ordinary offline wiring and ungated reader/preview behavior remain unchanged.
+
+Existing CancelAsync proves a cancellation write, not worker silence. This slice reuses existing shutdown/
+owned-process teardown and acknowledges only verified speech-worker process exit; no new speech or
+capture wire fields are needed. Graceful shutdown waits up to two seconds, then only that owned worker
+may be killed and its exit verified (two-second bound). Failed exit verification remains an explicit blocker,
+never an assumption of silence. The whole capture-start stop barrier is limited to five seconds. Failure or
+timeout displays a read-aloud-stop failure, retires the coordinator to Idle and sends no capture Start.
+Cancellation, focus loss, disconnect and disposal retire a pending request locally; late acknowledgements
+only release their obsolete pause, never start a cancelled/newer generation. Early gesture release retains
+the existing Stop-after-Ready behavior. The speech pause is released on matching capture Stopped or
+terminal/cancel retirement, so transcription does not unnecessarily inhibit playback.
+
+Scope: all speech workers owned by this extension process (native reader, legacy reader and settings
+Preview), not unrelated applications, script-based TTS or another Visual Studio instance. Capture remains
+external; the VSIX still has no Capture/NAudio/runner/controller/pill/launcher/model reference or payload.
+AudioPolicy.cs and ReaderSpeechBackend.cs are unchanged. No transcript, audio or paths are added to
+status IPC or decision logs. No automatic resume, live recording, insertion/send or clipboard action is added.
+
+Offline route: `VsCopilotChatVoice.Reader.Tests.exe --input-read-aloud-probe <fresh VSIX DLL>`.
+It passes 61 assertions using fake readers/controllers and synthetic offscreen chat fixtures: actual owned
+process exit (no synthesizer), native Stop/retirement and pending-launch cancellation, late paragraph rejection,
+acknowledged/never-acknowledged stop, cancellation/timeout/disposal late acknowledgements and idle stop.
+Fresh independent isolated no-deploy build and all **21 serial routes pass 4,259 assertions**, with no
+high-confidence scoped findings: reader-stop61, capture-wiring219, backend426, offline-wiring219,
+foundation203, input-capture214, commit198, target55, recovery324, helper66, clipboard43, surface33,
+runner193, capture250, transcription96, settings432, gesture209, toolbar62, native626, playback220 and
+speech-worker110. The new reader-stop route has no synthesis; the existing speech-worker route uses
+null-output synthesis only. The audit build emitted zero warnings; the earlier toolbar warning is not a
+claimed source fix. VSIX0.5.15 forbidden payloads/references are zero; source/package manifests are BOM-free.
+The existing package still uses default-bin Reader bytes, not the isolated Reader (different hashes;
+bundled equivalence is not claimed). Protected audio-source hashes match. Owned validation roots were removed.
+Use short isolated repository-child OutDir and TEMP/TMP with the documented no-deploy VS MSBuild flags;
+run routes serially and keep preferences isolated. Include the existing silent `--speech-worker-probe`
+alongside the prior 19 routes and the new stop route to cover unchanged host cancellation behavior.
+
+Candidate0.5.15 is not installed; user-reported Exp remains0.5.13. Slice2/3 were committed as468b33a;
+the concurrent docs-only backlog commitfcc8f13 is preserved and did not change the audited runtime.
+No microphone, real chat/draft, send, clipboard, Exp launch/install, stage, commit or push is authorized here.
+Checklist113 stays partial for live lifecycle acceptance; guarded delivery/recovery and the four live checks
+remain pending. A next manual check still requires fresh Exp-only launch/install approval, and microphone
+acceptance separately requires explicit approval plus the external hardware gate. Earlier slice sections are historical.
+
+### Phase 5 wiring slice 3 (0.5.14 historical candidate; capture frontend, offline validation only)
 
 The extension now accepts a separately selected CaptureBackend controller only with Debug,
 `/RootSuffix Exp` and exact launch value `VSCOPILOTCHATVOICE_INPUT_CAPTURE=1`. This gate is independent

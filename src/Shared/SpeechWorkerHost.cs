@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -18,6 +19,10 @@ namespace VsCopilotChatVoice.Speech;
 internal sealed class SpeechWorkerHost : IDisposable
 {
     private static readonly TimeSpan WriteTimeout = TimeSpan.FromSeconds(5);
+    private static readonly object captureSync = new object();
+    private static readonly HashSet<SpeechWorkerHost> ownedHosts = new HashSet<SpeechWorkerHost>();
+    private static int capturePauses;
+    private readonly TaskCompletionSource<bool> retired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
     private readonly NamedPipeServerStream pipe;
     private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
@@ -31,6 +36,7 @@ internal sealed class SpeechWorkerHost : IDisposable
     private bool active;
     private int activeLength;
     private bool disposed;
+    private int teardownStarted;
     private bool faulted;
     private bool connected;
     private bool paused;
@@ -79,6 +85,7 @@ internal sealed class SpeechWorkerHost : IDisposable
     public static async Task<SpeechWorkerHost> LaunchAsync(string workerExecutable, bool silent, TimeSpan connectTimeout, CancellationToken cancellation)
     {
         cancellation.ThrowIfCancellationRequested();
+        lock (captureSync) ThrowIfCapturePaused();
         if (!File.Exists(workerExecutable)) throw new FileNotFoundException("The speech worker executable was not found.", workerExecutable);
         string name = WorkerProtocol.NewPipeName();
         var start = new ProcessStartInfo(workerExecutable, "--speech-worker " + name + (silent ? " --silent" : ""))
@@ -134,12 +141,58 @@ internal sealed class SpeechWorkerHost : IDisposable
 
     internal void Attach(Process worker)
     {
-        process = worker;
-        WorkerProcessId = worker.Id;
-        expectedClientProcessId = worker.Id;
+        lock (captureSync)
+        {
+            process = worker;
+            WorkerProcessId = worker.Id;
+            expectedClientProcessId = worker.Id;
+            ownedHosts.Add(this);
+            ThrowIfCapturePaused();
+        }
     }
 
     internal int? WorkerProcessId { get; private set; }
+
+    private static void ThrowIfCapturePaused()
+    {
+        if (capturePauses != 0) throw new InvalidOperationException("Read-aloud is stopped while voice capture is pending or recording.");
+    }
+
+    internal sealed class CapturePause : IDisposable
+    {
+        private bool released;
+        internal Task StopOwnedAsync()
+        {
+            SpeechWorkerHost[] hosts;
+            lock (captureSync)
+            {
+                if (released) throw new ObjectDisposedException(nameof(CapturePause));
+                hosts = new SpeechWorkerHost[ownedHosts.Count];
+                ownedHosts.CopyTo(hosts);
+            }
+            var tasks = new Task[hosts.Length];
+            for (int i = 0; i < hosts.Length; i++)
+            {
+                hosts[i].Dispose();
+                tasks[i] = hosts[i].retired.Task;
+            }
+            return Task.WhenAll(tasks);
+        }
+        public void Dispose()
+        {
+            lock (captureSync)
+            {
+                if (released) return;
+                released = true;
+                capturePauses--;
+            }
+        }
+    }
+
+    internal static CapturePause PauseForCapture()
+    {
+        lock (captureSync) { capturePauses++; return new CapturePause(); }
+    }
 
     public long Speak(string text) => SpeakAsync(text).GetAwaiter().GetResult();
 
@@ -180,6 +233,7 @@ internal sealed class SpeechWorkerHost : IDisposable
             {
                 EnsureUsable();
                 deadline.Token.ThrowIfCancellationRequested();
+                lock (captureSync) ThrowIfCapturePaused();
                 if (startEpoch != cancellationEpoch) throw new OperationCanceledException("The queued speech start was cancelled.");
                 generation = gen;
                 completedGeneration = 0;
@@ -520,16 +574,24 @@ internal sealed class SpeechWorkerHost : IDisposable
 
     private void Teardown(bool graceful)
     {
+        if (Interlocked.Exchange(ref teardownStarted, 1) != 0) return;
         lifetime.Cancel();
         pipe.Dispose();
         Process? worker = process;
-        if (worker == null) return;
+        if (worker == null) { retired.TrySetResult(true); return; }
         try
         {
             if (!worker.HasExited && !(graceful && worker.WaitForExit(2000))) worker.Kill();
+            if (!worker.WaitForExit(2000)) throw new TimeoutException("The owned speech worker did not exit after stop.");
+            lock (captureSync) ownedHosts.Remove(this);
+            retired.TrySetResult(true);
         }
-        catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception) { }
-        worker.Dispose();
+        catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception || ex is TimeoutException)
+        { retired.TrySetException(new IOException("The owned speech worker stop could not be confirmed.", ex)); }
+        finally
+        {
+            worker.Dispose();
+        }
     }
 
 }

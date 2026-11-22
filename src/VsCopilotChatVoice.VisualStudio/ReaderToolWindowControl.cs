@@ -39,11 +39,14 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
     private int highlighted = -1;
     private bool starting;
     private bool disposed;
+    private long speechIntent;
+    private readonly IDisposable captureStopRegistration;
 
     public ReaderToolWindowControl(string workerPath, bool silent)
     {
         this.workerPath = workerPath;
         this.silent = silent;
+        captureStopRegistration = ReadAloudCaptureStop.Register(StopForCaptureAsync);
         AutomationProperties.SetAutomationId(speakButton, "VoiceReaderSpeak");
         AutomationProperties.SetAutomationId(cancelButton, "VoiceReaderCancel");
         AutomationProperties.SetAutomationId(status, "VoiceReaderStatus");
@@ -105,6 +108,7 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
     private async Task SpeakAsync()
     {
         if (disposed || starting) return;
+        long intent = ++speechIntent;
         starting = true;
         speakButton.IsEnabled = false;
         try
@@ -113,7 +117,7 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
             {
                 SetStatus("Starting speech worker...");
                 SpeechWorkerHost created = await SpeechWorkerHost.LaunchAsync(workerPath, silent, TimeSpan.FromSeconds(15));
-                if (disposed) { created.Dispose(); return; }
+                if (disposed || speechIntent != intent) { created.Dispose(); return; }
                 created.Progress += OnWorkerProgress;
                 created.Completed += OnWorkerCompleted;
                 created.Faulted += OnWorkerFaulted;
@@ -146,6 +150,21 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
         try { host?.Cancel(); }
         catch (Exception ex) when (ex is InvalidOperationException || ex is System.IO.IOException) { DropHost(); }
         SetStatus("Cancelled");
+    }
+
+    private Task StopForCaptureAsync()
+    {
+#pragma warning disable VSTHRD109 // The capture stop registry invokes UI stop callbacks synchronously on the owning dispatcher.
+        Dispatcher.VerifyAccess();
+#pragma warning restore VSTHRD109
+        if (disposed || (!starting && host == null && uiGeneration == 0)) return Task.CompletedTask;
+        speechIntent++;
+        uiGeneration = 0;
+        cancelButton.IsEnabled = false;
+        SetHighlight(-1);
+        DropHost();
+        SetStatus("Stopped for voice capture");
+        return Task.CompletedTask;
     }
 
     // Worker events arrive on pipe threads. They are checked again on the UI thread against the control's own
@@ -230,6 +249,7 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        captureStopRegistration.Dispose();
         DropHost();
     }
 }

@@ -1,9 +1,28 @@
 # Project state
 
-Updated: 2026-11-22; HEAD 601bbdc at this snapshot. Mixed uncommitted Phase 5 and other-agent changes remain; nothing staged or committed here.
+Updated: 2026-11-22; HEAD fcc8f13 at this snapshot (concurrent docs-only backlog commit, preserved). Slice2/3 are committed468b33a; slice4 and pre-existing graph/instruction/artifact changes remain unstaged.
 This file is overwritten at the end of each working session.
 
 ## Current readiness (authoritative; earlier sections are historical)
+
+- Slice4 acknowledged reader stop implemented offline behind existing capture gate: native Stop reused,
+  legacy/Preview stops registered, owned-worker exit required before capture Start, five-second visible
+  failure to Idle, exact-generation/cancellation/disposal fencing, speech pause held through recording.
+	Independent fresh isolated no-deploy build/all21 serial routes pass4,259 assertions: reader-stop61,
+  capture-wiring219/backend426/offline-wiring219/foundation203/input-capture214/commit198/target55/
+  recovery324/helper66/clipboard43/surface33/runner193/capture250/transcription96/settings432/gesture209/
+  toolbar62/native626/playback220/silent-speech110. No scoped findings; audit build emitted0warnings.
+  VSIX0.5.15 forbidden payloads/references zero; manifests BOM-free. Existing default-bin Reader packaging
+  differs from isolated Reader (no equivalence claim). Candidate0.5.15 uninstalled; user reports Exp0.5.13.
+  Only extension-owned speech in this VS process is stopped; unrelated/script TTS and other VS are untouched.
+  Checklist113 partial for live acceptance; delivery/recovery/four live gates remain pending. No hardware,
+  real chat/draft/clipboard/send, Exp/install, stage/commit/push. AudioPolicy.cs and ReaderSpeechBackend.cs
+  unchanged; protected graphs/instructions/speech artifacts and backlog notes preserved.
+  Changed: Shared SpeechWorkerHost, new ReadAloudCaptureStop, ChatInputWiring, native controller/legacy/
+  settings stop registration, VoicePackage log, manifest, new fake-reader tests/Main routes and docs/dashboard.
+	Protected audio-source hashes match; owned validation roots removed and no owned children remain.
+  Graph symbol lookups failed; normal source fallback used, no graph edits. Earlier readiness snapshots
+  below are historical.
 
 - Slice3 capture frontend implemented offline: separate exact INPUT_CAPTURE=1 plus Debug/Exp opt-in,
   strict CaptureBackend selection, saved-key/mic status-only Start/Stop/Cancel, distinct accessible mic,

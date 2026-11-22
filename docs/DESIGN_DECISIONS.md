@@ -1423,3 +1423,35 @@ Decision: `src\VsCopilotChatVoice.VoiceRunner` (net48 console exe, references Ca
 - **Decision:** Record system-loopback capture as a proposed backlog item, not a scheduled phase. It would be a second IAudioSource beside the microphone, off by default and behind its own opt-in. Start only after Phase 5 live acceptance.
 - **Rationale:** Useful for dictating from calls, videos or tutorials, but it captures other people's audio and, unless excluded, the reader's own speech (self-feedback with read-aloud and the ducking policy). Those risks need explicit design and approval first.
 - **Alternatives rejected:** Replacing the microphone with loopback (breaks dictation); always-on mixing of both sources (privacy and feedback risk).
+
+## 2026-11-22 - Phase 5 slice 4: acknowledge owned speech-worker exit before capture Start
+
+- **Finding:** Native reader StopAsync invalidates playback and reuses session CancelAsync, but the host's
+  CancelAsync completes after writing cancellation, not after the worker stops. Worker Cancelled exists but
+  idle Cancel does not acknowledge, and the host deliberately ignores confirmations of its own cancellation.
+- **Decision:** Reuse native Stop/retirement and existing worker shutdown/teardown. Register native, legacy
+  reader and settings Preview stop surfaces, block extension-owned launches/queued Speak while waiting/
+  recording, and return a content-free local acknowledgement only after exact owned speech-process exit.
+  No new speech/capture wire envelope or protected backend/audio-policy change is needed. Single-flight
+  teardown verifies exit after graceful wait/owned-process kill; failure remains an explicit start blocker.
+- **Decision:** Keep coordinator Starting and withhold external Start until acknowledged within five seconds.
+  Revalidate on the owning dispatcher (including deadline/client/generation/cancellation) before Start;
+  failure displays ReadAloudStopFailed and retires to Idle. Pending cancellation retires locally without
+  external commands; late acknowledgements release obsolete pauses only. Retain speech suppression until
+  matching capture Stopped or terminal/cancel retirement, not throughout transcription. Capture gate only;
+  ordinary offline and reader Cancel semantics unchanged. Scope is this extension's owned workers, not
+  script TTS/unrelated applications/another VS instance; no automatic playback resume is added.
+- **Alternatives rejected:** Treating Cancel write/Stopped UI phase as acoustic retirement; relying on
+  uncorrelated Cancelled or pipe EOF; adding a new worker stop protocol when exact owned-process exit already
+  provides stronger proof; stopping unrelated processes; enabling audio/capture in devenv.exe.
+- **Verification:** Offline fake-reader route61 includes actual child exit without synthesis, typed native
+  stop/launch fencing, late paragraph rejection, timeout/cancel/disposal/idle checks. Existing targeted
+  capture219/offline219/playback220 pass. Independent fresh no-deploy build and all21 serial routes
+  pass4,259 assertions (reader-stop61, input-capture214, silent-speech110; other measured counts in README),
+  no high-confidence scoped findings. Audit build emitted0warnings; VSIX0.5.15 forbidden payloads/references
+  zero and manifests BOM-free. Existing default-bin/isolated Reader hash mismatch remains report-only.
+  Candidate0.5.15 uninstalled; protected audio hashes unchanged; all owned validation roots removed.
+  Concurrent HEADfcc8f13 adds only approved backlog documentation; runtime is unchanged. No live or
+  repository-publishing actions by this task.
+
+- **Supervisor verification (2026-11-22):** isolated fresh rebuild of the four projects; 21 routes pass (19 earlier routes plus input-read-aloud 61 and speech-worker 110, 4,259 assertions in total). VSIX 0.5.15 payload is the manifest, DLL, pkgdef and bundled Reader only; manifest is BOM-free. Diff review: the pause and kill apply only to speech hosts this process owns, are gated by the capture frontend opt-in, and report an unconfirmed exit as a failure. My build shows one VSTHRD010 warning in ChatToolbarIntegration.cs line 55; it also appears when HEAD is built in a clean worktree, so slice 4 did not introduce it.

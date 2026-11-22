@@ -20,6 +20,7 @@
     <Project Path="src/VsCopilotChatVoice.PillHost/VsCopilotChatVoice.PillHost.csproj" />
     <Project Path="src/VsCopilotChatVoice.Reader/VsCopilotChatVoice.Reader.csproj" />
     <Project Path="src/VsCopilotChatVoice.VisualStudio/VsCopilotChatVoice.VisualStudio.csproj" />
+    <Project Path="src/VsCopilotChatVoice.VoiceRunner/VsCopilotChatVoice.VoiceRunner.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/VsCopilotChatVoice.Reader.Tests/VsCopilotChatVoice.Reader.Tests.csproj" />

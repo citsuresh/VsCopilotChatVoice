@@ -1,0 +1,150 @@
+#nullable enable
+using System;
+using System.Globalization;
+using System.Threading;
+using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Pill;
+
+namespace VsCopilotChatVoice.VoiceRunner
+{
+    // Turns capture/transcription progress into pill host protocol lines (see PillHostProtocol). Only request ids and
+    // enumeration names are ever written; a transcript never reaches the pill. One request is active at a time, and a
+    // terminal line (cancel, fail, complete, clipboard) ends it. If the host pipe fails the bridge stops writing and
+    // reports HostLost; it never throws for a lost host.
+    internal sealed class PillRunnerBridge
+    {
+        private readonly Action<string> send;
+        private Guid active = Guid.Empty;
+
+        internal PillRunnerBridge(Action<string> send)
+        {
+            this.send = send ?? throw new ArgumentNullException(nameof(send));
+        }
+
+        internal Guid ActiveRequest => active;
+        internal bool HostLost { get; private set; }
+
+        // Engine problems have no pill text of their own: a missing or unusable model keeps the model notices, anything
+        // else about the engine, language or arguments is reported as a transcription failure.
+        internal static PillFailure FailureFor(EngineValidationStatus status)
+        {
+            switch (status)
+            {
+                case EngineValidationStatus.ModelNotConfigured:
+                case EngineValidationStatus.ModelMissing: return PillFailure.ModelMissing;
+                case EngineValidationStatus.ModelInvalid: return PillFailure.ModelInvalid;
+                default: return PillFailure.WorkerFailure;
+            }
+        }
+
+        // Succeeded and Cancelled are not failures and map to None.
+        internal static PillFailure FailureFor(TranscriptionStatus status)
+        {
+            switch (status)
+            {
+                case TranscriptionStatus.Succeeded:
+                case TranscriptionStatus.Cancelled: return PillFailure.None;
+                case TranscriptionStatus.TimedOut: return PillFailure.Timeout;
+                case TranscriptionStatus.EmptyTranscript: return PillFailure.NoRecognizedText;
+                case TranscriptionStatus.OutputTooLarge: return PillFailure.OutputTooLarge;
+                default: return PillFailure.WorkerFailure;
+            }
+        }
+
+        // Shows a notice (no request) when the engine configuration is not usable; returns true when it was rejected.
+        internal bool RejectInvalidEngine(EngineValidation validation)
+        {
+            if (validation == null) throw new ArgumentNullException(nameof(validation));
+            if (validation.IsOk) return false;
+            Write("reject " + FailureFor(validation.Status));
+            return true;
+        }
+
+        // Returns Guid.Empty and sends nothing while another request is active.
+        internal Guid Begin(PillHint hint)
+        {
+            if (active != Guid.Empty) return Guid.Empty;
+            active = Guid.NewGuid();
+            Write(hint == PillHint.None ? "start " + active.ToString("D") : "start " + active.ToString("D") + " " + hint);
+            return active;
+        }
+
+        internal bool Ready() => Step("ready");
+
+        internal bool Transcribing() => Step("transcribing");
+
+        internal bool Committing() => Step("committing");
+
+        internal bool Level(double level)
+        {
+            if (active == Guid.Empty) return false;
+            if (double.IsNaN(level) || level < 0) level = 0;
+            if (level > 1) level = 1;
+            Write("level " + level.ToString("0.###", CultureInfo.InvariantCulture));
+            return true;
+        }
+
+        internal bool Cancel() => End("cancel");
+
+        internal bool Complete() => End("complete");
+
+        internal bool Clipboard() => End("clipboard");
+
+        internal bool Fail(PillFailure failure)
+        {
+            if (failure == PillFailure.None) throw new ArgumentOutOfRangeException(nameof(failure));
+            return End("fail", failure.ToString());
+        }
+
+        // Runs one transcription for the active request and reports the outcome. Success moves the pill to Committing and
+        // leaves the request open for the caller to finish with Complete, Clipboard or Fail; every other outcome ends it.
+        internal TranscriptionResult Transcribe(Func<string, CancellationToken, TranscriptionResult> run, string wavPath, CancellationToken cancel)
+        {
+            if (run == null) throw new ArgumentNullException(nameof(run));
+            if (active == Guid.Empty) return new TranscriptionResult(TranscriptionStatus.InvalidRequest, string.Empty, "No request is active.", -1);
+            Transcribing();
+            TranscriptionResult result;
+            try
+            {
+                result = run(wavPath, cancel);
+            }
+            catch (Exception)
+            {
+                result = new TranscriptionResult(TranscriptionStatus.Failed, string.Empty, "The transcription runner failed.", -1);
+            }
+
+            if (result.Status == TranscriptionStatus.Succeeded) Committing();
+            else if (result.Status == TranscriptionStatus.Cancelled) Cancel();
+            else Fail(FailureFor(result.Status));
+            return result;
+        }
+
+        private bool Step(string verb)
+        {
+            if (active == Guid.Empty) return false;
+            Write(verb + " " + active.ToString("D"));
+            return true;
+        }
+
+        private bool End(string verb, string? argument = null)
+        {
+            if (active == Guid.Empty) return false;
+            Write(verb + " " + active.ToString("D") + (argument == null ? string.Empty : " " + argument));
+            active = Guid.Empty;
+            return true;
+        }
+
+        private void Write(string line)
+        {
+            if (HostLost) return;
+            try
+            {
+                send(line);
+            }
+            catch (Exception)
+            {
+                HostLost = true;
+            }
+        }
+    }
+}

@@ -8,5 +8,6 @@
   <ItemGroup>
     <PackageReference Include="NAudio" Version="2.1.0" />
     <InternalsVisibleTo Include="VsCopilotChatVoice.Reader.Tests" />
+    <InternalsVisibleTo Include="VsCopilotChatVoice.VoiceRunner" />
   </ItemGroup>
 </Project> 

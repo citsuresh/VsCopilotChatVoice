@@ -142,14 +142,14 @@ internal static class PillRegressionTests
     {
         PillPlacementResult ok = PillPlacement.Compute(Input());
         Check(ok.Visible && ok.Reason == PillHideReason.None, "A normal placement is visible");
-        // Width 160, height 36, gap 8: top = 590 - 8 - 36 = 546, left = 100 + (600 - 160) / 2 = 320.
-        Check(ok.Bounds.Left == 320 && ok.Bounds.Top == 546 && ok.Bounds.Right == 480 && ok.Bounds.Bottom == 582, "The pill is lower-centre above the controls");
+        // Width 160, height 36, gap 4: top = 590 - 4 - 36 = 550, left = 100 + (600 - 160) / 2 = 320.
+        Check(ok.Bounds.Left == 320 && ok.Bounds.Top == 550 && ok.Bounds.Right == 480 && ok.Bounds.Bottom == 586, "The pill is lower-centre above the controls");
         Check(ok.Bounds.Bottom <= 590 && ok.Bounds.Top >= 540, "The pill stays above the controls and below the draft");
 
         PillPlacementInput noControls = Input();
         noControls.ControlsTop = null;
         noControls.DraftBottom = null;
-        Check(PillPlacement.Compute(noControls).Bounds.Bottom == 612, "Without a controls row the pill sits above the anchor bottom");
+        Check(PillPlacement.Compute(noControls).Bounds.Bottom == 616, "Without a controls row the pill sits above the anchor bottom");
 
         PillPlacementInput dpi = Input();
         dpi.DpiScale = 2.0;
@@ -157,7 +157,7 @@ internal static class PillRegressionTests
         Check(!scaled.Visible && scaled.Reason == PillHideReason.WouldCoverDraft, "At 200 percent the larger pill would cover the draft");
         dpi.DraftBottom = 500;
         scaled = PillPlacement.Compute(dpi);
-        Check(scaled.Visible && scaled.Bounds.Width == 320 && scaled.Bounds.Height == 72 && scaled.Bounds.Bottom == 590 - 16, "Size and gap scale with DPI");
+        Check(scaled.Visible && scaled.Bounds.Width == 320 && scaled.Bounds.Height == 72 && scaled.Bounds.Bottom == 590 - 8, "Size and gap scale with DPI");
 
         PillPlacementInput odd = Input();
         odd.Anchor = new PillRect(-1900, 200, -1300, 320);
@@ -206,7 +206,7 @@ internal static class PillRegressionTests
         narrow.Anchor = new PillRect(100, 500, 200, 620);
         Check(PillPlacement.Compute(narrow).Reason == PillHideReason.NoRoom, "An anchor narrower than the pill hides it");
         PillPlacementInput shallow = Input();
-        shallow.Anchor = new PillRect(100, 560, 700, 620);
+        shallow.Anchor = new PillRect(100, 565, 700, 620);
         shallow.ControlsTop = 600;
         shallow.DraftBottom = null;
         Check(PillPlacement.Compute(shallow).Reason == PillHideReason.NoRoom, "An anchor too short for the pill hides it");
@@ -223,13 +223,13 @@ internal static class PillRegressionTests
         huge.VisibleArea = new PillRect(int.MinValue, 0, int.MaxValue, 1080);
         Check(PillPlacement.Compute(huge).Visible, "Extreme coordinates do not overflow");
         PillRect hugeBounds = PillPlacement.Compute(huge).Bounds;
-        Check(hugeBounds.Left == -81 && hugeBounds.Right == 79 && hugeBounds.Top == 546 && hugeBounds.Bottom == 582, "Extreme coordinates still centre exactly");
+        Check(hugeBounds.Left == -81 && hugeBounds.Right == 79 && hugeBounds.Top == 550 && hugeBounds.Bottom == 586, "Extreme coordinates still centre exactly");
 
         // The draft boundary is exact: touching is visible, one pixel of overlap hides, and an unmeasured draft fails closed.
         PillPlacementInput draft = Input();
-        draft.DraftBottom = 546;
+        draft.DraftBottom = 550;
         Check(PillPlacement.Compute(draft).Visible, "A draft ending exactly at the pill top is not covered");
-        draft.DraftBottom = 547;
+        draft.DraftBottom = 551;
         Check(PillPlacement.Compute(draft).Reason == PillHideReason.WouldCoverDraft, "One pixel of overlap with the draft hides the pill");
         draft = Input();
         draft.DraftKnown = false;

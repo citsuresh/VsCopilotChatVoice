@@ -42,6 +42,11 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly ComboBox theme = new ComboBox();
     private readonly Slider fontSize = new Slider { Minimum = 10, Maximum = 28, TickFrequency = 1, IsSnapToTickEnabled = true, Value = 13 };
     private readonly TextBlock fontSizeValue = NumericValue("Reader font size value");
+    // The listening pill is drawn by the external pill host; these only store its look (#RRGGBB, blank = default).
+    private readonly TextBox pillColor = new TextBox { MaxLength = 7 };
+    private readonly Slider pillTransparency = new Slider { Minimum = VoiceOverrides.MinimumPillTransparency, Maximum = VoiceOverrides.MaximumPillTransparency, TickFrequency = 5, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultPillTransparency };
+    private readonly TextBlock pillTransparencyValue = NumericValue("Pill transparency value");
+    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button preview = new Button { Content = "Preview", IsEnabled = false };
     private readonly Button stop = new Button { Content = "Stop", IsEnabled = false };
@@ -92,8 +97,9 @@ internal sealed class SettingsView : UserControl, IDisposable
         voice.SelectionChanged += (sender, args) => SaveNow();
         audioPolicy.SelectionChanged += (sender, args) => SaveNow();
         theme.SelectionChanged += (sender, args) => SaveNow();
-        foreach (Slider slider in new[] { rate, volume, duckPercent, fontSize })
+        foreach (Slider slider in new[] { rate, volume, duckPercent, fontSize, pillTransparency })
             slider.ValueChanged += (sender, args) => { if (loading) return; saveTimer.Stop(); saveTimer.Start(); };
+        pillColor.TextChanged += (sender, args) => { if (loading) return; saveTimer.Stop(); saveTimer.Start(); };
         Loaded += (sender, args) =>
         {
             // Loaded fires again whenever the pane is re-docked; discover voices only once.
@@ -184,6 +190,14 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddRow(section, "Theme", theme);
         AddRow(section, "Font size", SliderRow(fontSize, fontSizeValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " pt"), fontSize);
 
+        section = Section(panel, "Listening pill", false);
+        AddRow(section, "Pill colour (#RRGGBB)", pillColor);
+        pillColor.SetResourceReference(BackgroundProperty, EnvironmentColors.ComboBoxBackgroundBrushKey);
+        pillColor.SetResourceReference(ForegroundProperty, EnvironmentColors.ComboBoxTextBrushKey);
+        pillColor.SetResourceReference(BorderBrushProperty, EnvironmentColors.ComboBoxBorderBrushKey);
+        pillColor.ToolTip = "Six hex digits such as #006064. Leave blank for the default colour. High Contrast ignores this.";
+        AddRow(section, "Pill transparency", SliderRow(pillTransparency, pillTransparencyValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), pillTransparency);
+
         var inherited = new TextBlock { Text = "Changes are saved as you make them. Inherited values come from the lower-priority scope. Reset clears overrides for Solution or Window; Global restores built-in defaults.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 0) };
         inherited.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
         panel.Children.Add(inherited);
@@ -271,7 +285,19 @@ internal sealed class SettingsView : UserControl, IDisposable
             Preserve(loadedOverrides.AudioPolicy, audioPolicy.SelectedIndex, inheritedValues.AudioPolicy.Value),
             Preserve(loadedOverrides.DuckPercent, (int)duckPercent.Value, inheritedValues.DuckPercent.Value),
             Preserve(loadedOverrides.Theme, theme.SelectedIndex, inheritedValues.Theme.Value),
-            Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value));
+            Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value),
+            CurrentPillColor(),
+            Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value));
+    }
+
+    // Blank means inherit; an invalid entry keeps the last saved colour and tells the user instead of saving it.
+    private string? CurrentPillColor()
+    {
+        string text = pillColor.Text.Trim();
+        if (text.Length == 0) return null;
+        if (VoiceOverrides.IsPillColor(text)) return text.ToUpperInvariant();
+        status.Text = "Pill colour must be #RRGGBB (for example #006064); the previous colour is kept.";
+        return loadedOverrides.PillColor;
     }
 
     private static int? Preserve(int? originalOverride, int current, int inherited) =>
@@ -323,6 +349,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         rate.Value = selected.Rate ?? 0; volume.Value = selected.Volume ?? 100;
         audioPolicy.SelectedIndex = selected.AudioPolicy ?? 0; duckPercent.Value = selected.DuckPercent ?? 25;
         theme.SelectedIndex = selected.Theme ?? 0; fontSize.Value = selected.FontSize ?? 13;
+        pillColor.Text = selected.PillColor ?? ""; pillTransparency.Value = selected.PillTransparency ?? inheritedValues.PillTransparency.Value;
         unavailableVoiceName = null;
         voice.Items.Clear(); voice.Items.Add("Use inherited value");
         foreach (SpeechVoiceCapability item in capabilities.Where(v => v.Enabled).OrderBy(v => v.Name, StringComparer.OrdinalIgnoreCase)) voice.Items.Add(item);
@@ -362,7 +389,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         VoiceOverrides values = CurrentOverrides();
         try
         {
-            VoiceSettingsPatch patch = new VoiceSettingsPatch(values, new[] { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize });
+            VoiceSettingsPatch patch = new VoiceSettingsPatch(values, AllFields);
             switch (SelectedScope)
             {
                 case SettingsEditScope.Global: store.UpdateGlobal(patch); break;
@@ -388,12 +415,12 @@ internal sealed class SettingsView : UserControl, IDisposable
         {
             if (SelectedScope == SettingsEditScope.Global)
             {
-                store.UpdateGlobal(new VoiceSettingsPatch(new VoiceOverrides(), new[] { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize }));
+                store.UpdateGlobal(new VoiceSettingsPatch(new VoiceOverrides(), AllFields));
             }
             else if (SelectedScope == SettingsEditScope.Solution)
             {
                 if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be cleared.");
-                store.UpdateSolution(solutionPath, new VoiceSettingsPatch(new VoiceOverrides(), new[] { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize }));
+                store.UpdateSolution(solutionPath, new VoiceSettingsPatch(new VoiceOverrides(), AllFields));
             }
             else setWindowOverrides(new VoiceOverrides());
             VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(0, 13));

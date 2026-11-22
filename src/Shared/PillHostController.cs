@@ -25,7 +25,7 @@ internal sealed class PillHostController
     private readonly Func<PillPlacementInput?> placementSource;
     private readonly Func<PillState, double> widthDipFor;
     private readonly double heightDip;
-    private readonly PillAppearanceResult appearance;
+    private PillAppearanceResult appearance;
     private readonly PillModel model = new PillModel();
     private readonly PillLevelPoller poller;
 
@@ -78,6 +78,15 @@ internal sealed class PillHostController
         if (poller.Faulted) return Fault();
         if (!sampled && !expired) return false;
         Render(advanceWaveform: sampled);
+        return !Faulted;
+    }
+
+    // Changes the pill look (colour text or null for the default, opacity) and redraws. High Contrast still wins.
+    internal bool SetStyle(string? colorText, double opacity, bool highContrast)
+    {
+        if (Faulted) return false;
+        appearance = PillAppearance.Resolve(colorText, opacity, highContrast);
+        Render(advanceWaveform: false);
         return !Faulted;
     }
 

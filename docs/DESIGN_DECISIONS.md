@@ -1126,3 +1126,19 @@ Superseded before deployment by the fail-closed decision below; these snapshot g
 One isolated no-deploy solution build and 23-route serial sweep pass 7,019 assertions; no scoped findings.
 Helper66/clipboard43/surface33; all 13 continuation types excluded from Reader/VSIX and packaged binaries.
 Production helper/clipboard/UI/lifecycle and native/live acceptance remain gated; this is offline contract proof only.
+
+## 2026-11-22 - Pill look is sent to the external host over stdin; compact 32 DIP geometry; Phase 5 offline wiring authorised
+
+- **Decision:** The pill host accepts a `style #RRGGBB 0.NN` stdin command (also `#AARRGGBB`). The look (colour, opacity)
+  is stored by the VSIX as scoped settings (`PillColor` `#RRGGBB`, `PillTransparency` 0-80%, default 30% = opacity 0.7)
+  and reaches the host only through that command; the VSIX never references the pill window or host. The pill is 32 DIP
+  tall with a 4 DIP gap above the controls row, anchored to the text row only. Fonts are 12 pt / 9.5 pt.
+- **Rationale:** Keeps presentation out of devenv.exe's dependencies and lets the user tune the look. A 44 DIP pill did
+  not fit above the controls row at 150% scale; 32 DIP + 4 DIP needs 54 px of the roughly 63 px available.
+- **User decisions (2026-11-22):** Offline wiring of external capture and transcription into the Phase 5 gesture
+  lifecycle is authorised (no live microphone). The Phase 5 insertion fallback is UI Automation text insertion with a
+  revision guard; live insertion still needs approval.
+- **Open:** A launcher that reads the saved settings and sends `style`, and the real read-only UIA prompt-textbox measurer,
+  are not built. Live checks (follow-the-chat, High Contrast, notice timing, live microphone, Phase 5 gestures) remain gated.
+- **Verification:** Isolated no-deploy build; protocol 264, host 66, pill 151, anchor 34, window 108, settings 155 pass;
+  the VSIX project compiles.

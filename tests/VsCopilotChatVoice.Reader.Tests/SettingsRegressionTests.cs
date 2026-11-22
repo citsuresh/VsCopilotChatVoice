@@ -69,8 +69,8 @@ internal static class SettingsRegressionTests
             Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, bool? concise = null, string? voice = null, int? rate = null, int? volume = null,
-            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null) =>
-            Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize);
+            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null) =>
+            Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -138,6 +138,18 @@ internal static class SettingsRegressionTests
         foreach (int invalid in new[] { -1, 4 }) Refused<ArgumentException>(() => c.Values(theme: invalid), "Invalid theme accepted.");
         foreach (int invalid in new[] { 9, 29 }) Refused<ArgumentException>(() => c.Values(fontSize: invalid), "Invalid font size accepted.");
         foreach (int invalid in new[] { -1, 101 }) Refused<ArgumentException>(() => c.Values(volume: invalid), "Invalid volume accepted.");
+        Check(Context.EffectiveValue<int>(baseline, "PillTransparency") == 30 && Context.Origin(baseline, "PillTransparency") == "BuiltIn" && Context.EffectiveValue<string>(baseline, "PillColor") == "", "Pill defaults changed (30 percent transparent, default colour).");
+        object pillGlobal = c.Values(pillColor: "#006064", pillTransparency: 50), pillSolution = c.Values(pillTransparency: 0);
+        object pills = c.Effective(pillGlobal, pillSolution, empty);
+        Check(Context.EffectiveValue<string>(pills, "PillColor") == "#006064" && Context.Origin(pills, "PillColor") == "Global", "Pill colour did not inherit from global scope.");
+        Check(Context.EffectiveValue<int>(pills, "PillTransparency") == 0 && Context.Origin(pills, "PillTransparency") == "Solution", "An explicit zero pill transparency was treated as inheritance.");
+        object pillWindow = c.Effective(pillGlobal, pillSolution, c.Values(pillColor: "#AABBCC", pillTransparency: 80));
+        Check(Context.EffectiveValue<string>(pillWindow, "PillColor") == "#AABBCC" && Context.Origin(pillWindow, "PillColor") == "Window" && Context.EffectiveValue<int>(pillWindow, "PillTransparency") == 80, "A window pill look did not override.");
+        foreach (int invalid in new[] { -1, 81 }) Refused<ArgumentException>(() => c.Values(pillTransparency: invalid), "Invalid pill transparency accepted.");
+        foreach (string invalid in new[] { "", "006064", "#00606", "#0060644", "#00606G", "blue", "#80006064", " #006064" }) Refused<ArgumentException>(() => c.Values(pillColor: invalid), "Invalid pill colour accepted: " + invalid);
+        object pillPatched = c.Call(c.Patch(c.Values(pillColor: "#112233"), "PillColor"), "Apply", pillGlobal);
+        Check(Property<string?>(pillPatched, "PillColor") == "#112233" && Property<int?>(pillPatched, "PillTransparency") == 50, "A pill colour patch changed another field.");
+        Check(Property<string?>(c.Call(c.Patch(empty, "PillColor", "PillTransparency"), "Apply", pillGlobal), "PillColor") == null, "Clearing the pill look did not restore inheritance.");
         foreach (string invalid in new[] { " Voice-A", "Voice-A ", "Voice\nA", new string('X', 257) }) Refused<ArgumentException>(() => c.Values(voice: invalid), "Invalid voice name accepted.");
         Refused<ArgumentException>(() => c.Patch(empty, "Rate", "Rate"), "Duplicate patch field accepted.");
         Refused<ArgumentException>(() => c.Patch(empty, "999"), "Unknown patch field accepted.");
@@ -173,6 +185,18 @@ internal static class SettingsRegressionTests
         Check(Context.EffectiveValue<string>(c.Call(store, "Load", solution, c.Values()), "VoiceName") == "Voice-A", "Removing override did not restore inheritance.");
         Check(Context.Value<int?>(c.Call(store, "ReadSolution", solution), "Volume") == 40, "Clearing voice discarded solution volume.");
         Check(Context.EffectiveValue<int>(c.Call(c.Store(f.Root, f.Legacy), "Load", solution, c.Values()), "Rate") == 5, "Window override persisted after reopening.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(pillColor: "#006064", pillTransparency: 40), "PillColor", "PillTransparency"));
+        object pillLoaded = c.Call(c.Store(f.Root, f.Legacy), "Load", solution, c.Values());
+        Check(Context.EffectiveValue<string>(pillLoaded, "PillColor") == "#006064" && Context.EffectiveValue<int>(pillLoaded, "PillTransparency") == 40 && Context.EffectiveValue<int>(pillLoaded, "Rate") == 5, "The pill look did not persist alongside other settings.");
+        string pillXml = File.ReadAllText(f.Global);
+        Check(pillXml.Contains("pillColor=\"#006064\"") && pillXml.Contains("pillTransparency=\"40\""), "The pill look was not written under its attribute names.");
+        string beforePill = File.ReadAllText(f.Global);
+        File.WriteAllText(f.Global, beforePill.Replace("pillTransparency=\"40\"", "pillTransparency=\"90\""));
+        Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "An out-of-range stored pill transparency was accepted.");
+        File.WriteAllText(f.Global, beforePill.Replace("#006064", "teal"));
+        Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "An invalid stored pill colour was accepted.");
+        File.WriteAllText(f.Global, beforePill);
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "PillColor", "PillTransparency"));
         string good = File.ReadAllText(f.Global);
         string[] bad = { "", "<other/>", "<voiceSettings version='2' revision='1'/>", "<voiceSettings version='1'/>", "<voiceSettings version='1' revision='0'/>", "<voiceSettings version='1' revision='1' unknown='x'/>", "<voiceSettings version='1' revision='1' concise='perhaps'/>", "<voiceSettings version='1' revision='1' rate='11'/>", "<voiceSettings version='1' revision='1' volume='101'/>", "<voiceSettings version='1' revision='1'><extra/></voiceSettings>", "<voiceSettings version='1' revision='1'/><extra/>", "<!DOCTYPE voiceSettings [<!ENTITY external SYSTEM 'file:///nonexistent'>]><voiceSettings version='1' revision='1' voice='&external;'/>", new string('X', 16385) };
         foreach (string invalid in bad)

@@ -18,11 +18,13 @@ internal static class PillHostProtocolRegressionTests
         internal int Applies;
         internal int Hides;
         internal PillPresentation? Last;
+        internal PillAppearanceResult? LastAppearance;
 
         public void Apply(PillPresentation presentation, PillPlacementResult placement, PillAppearanceResult appearance, bool advanceWaveform)
         {
             Applies++;
             Last = presentation;
+            LastAppearance = appearance;
         }
 
         public void Hide() => Hides++;
@@ -74,6 +76,25 @@ internal static class PillHostProtocolRegressionTests
         foreach (string bad in new[] { "level", "level 1.01", "level 2", "level -0.5", "level +0.5", "level .5", "level 5.", "level 0.1.2", "level 1e-1", "level 0,5", "level NaN", "level Infinity", "level 0.123456789", "level 0.5 0.6", "level abc" })
             Check(!PillHostProtocol.TryParse(bad, out _), "Refused level: " + bad);
 
+        Check(PillHostProtocol.TryParse("style #283593 0.5", out c) && c.Kind == PillHostCommandKind.Style && c.ColorText == "#283593" && c.Opacity == 0.5, "style parses a colour and an opacity");
+        Check(PillHostProtocol.TryParse("style #80283593 1", out c) && c.ColorText == "#80283593" && c.Opacity == 1, "style accepts an alpha colour and opacity 1");
+        Check(PillHostProtocol.TryParse("style default default", out c) && c.ColorText == null && c.Opacity == PillAppearance.DefaultOpacity, "style default default restores the defaults");
+        Check(PillHostProtocol.TryParse("style default 0.2", out c) && c.ColorText == null && c.Opacity == 0.2, "style accepts the opacity floor");
+        foreach (string bad in new[] { "style", "style #283593", "style #283593 0.5 x", "style blue 0.5", "style 283593 0.5", "style #28359 0.5", "style #28359G 0.5", "style #283593 0.19", "style #283593 0", "style #283593 1.01", "style #283593 -0.5", "style #283593 1e-1", "style #283593 abc", "style #283593 default2", "style Default 0.5", "style #283593 .5", "style #2835931 0.5" })
+            Check(!PillHostProtocol.TryParse(bad, out _), "Refused style: " + bad);
+
+        string built;
+        Check(PillHostProtocol.TryBuildStyleLine("#006064", 30, out built) && built == "style #006064 0.70" && PillHostProtocol.TryParse(built, out c) && c.ColorText == "#006064" && c.Opacity == 0.7, "The settings build a style line (30 percent transparent = opacity 0.70)");
+        Check(PillHostProtocol.TryBuildStyleLine(null, 0, out built) && built == "style default 1" && PillHostProtocol.TryParse(built, out c) && c.ColorText == null && c.Opacity == 1, "No colour and no transparency build 'style default 1'");
+        Check(PillHostProtocol.TryBuildStyleLine("", 80, out built) && built == "style default 0.20" && PillHostProtocol.TryParse(built, out c) && c.Opacity == 0.2, "A blank colour means default and 80 percent is the transparency limit");
+        Check(PillHostProtocol.TryBuildStyleLine("#abcdef", 5, out built) && built == "style #abcdef 0.95" && PillHostProtocol.TryParse(built, out _), "Lower-case hex digits are accepted and the line parses");
+        for (int t = 0; t <= 80; t++)
+            Check(PillHostProtocol.TryBuildStyleLine("#283593", t, out built) && PillHostProtocol.TryParse(built, out c) && Math.Abs(c.Opacity - (100 - t) / 100.0) < 1e-9, "Every allowed transparency builds a parseable line: " + t);
+        foreach (int badTransparency in new[] { -1, 81, 100, int.MinValue, int.MaxValue })
+            Check(!PillHostProtocol.TryBuildStyleLine("#283593", badTransparency, out built) && built == "", "Refused transparency: " + badTransparency);
+        foreach (string badColor in new[] { "blue", "283593", "#28359", "#28359G", "#283593 0.5", "#2835931" })
+            Check(!PillHostProtocol.TryBuildStyleLine(badColor, 30, out built) && built == "", "Refused colour for the style line: " + badColor);
+
         foreach (PillFailure failure in Enum.GetValues(typeof(PillFailure)))
         {
             bool accepted = PillHostProtocol.TryParse("reject " + failure, out _);
@@ -114,6 +135,9 @@ internal static class PillHostProtocolRegressionTests
         Check(PillHostProtocol.Dispatch(controller, Parse("ready " + id.ToString("D")), 110) && surface.Applies == applies && controller.Current.State == PillState.Starting, "A stale request id is ignored and keeps the host running");
         Check(PillHostProtocol.Dispatch(controller, Parse("fail " + second.ToString("D") + " Timeout"), 120) && controller.Current.State == PillState.Error && controller.Current.Failure == PillFailure.Timeout, "fail shows the error notice");
         Check(PillHostProtocol.Dispatch(controller, Parse("refresh"), 130) && !controller.Faulted, "refresh keeps the host running");
+        Check(PillHostProtocol.Dispatch(controller, Parse("style #112233 0.4"), 130) && surface.LastAppearance != null && surface.LastAppearance.Opacity == 0.4 && !surface.LastAppearance.UseSystemColors && (surface.LastAppearance.Argb & 0xFFFFFF) == 0x112233, "style redraws with the new colour and opacity");
+        Check(PillHostProtocol.Dispatch(controller, Parse("style #112233 0.4"), 130, null, () => true) && surface.LastAppearance!.UseSystemColors && surface.LastAppearance.Opacity == 1.0, "High Contrast still overrides a configured look");
+        Check(PillHostProtocol.Dispatch(controller, Parse("style default default"), 130) && surface.LastAppearance!.Opacity == PillAppearance.DefaultOpacity && surface.LastAppearance.Argb >> 24 == (uint)Math.Round(PillAppearance.DefaultOpacity * 255.0) && !controller.Faulted, "style default default restores the translucent default");
         double stored = -1;
         Check(PillHostProtocol.Dispatch(controller, Parse("level 0.25"), 131, v => stored = v) && stored == 0.25, "level hands the value to the host's level holder");
         Check(PillHostProtocol.Dispatch(controller, Parse("level 0.5"), 132) && !controller.Faulted, "level without a holder is harmless");

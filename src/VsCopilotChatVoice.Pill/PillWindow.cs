@@ -19,7 +19,7 @@ internal sealed class PillWindow : Window, IPillSurface
 {
     internal const double CompactWidthDip = 180;
     internal const double MessageWidthDip = 300;
-    internal const double PillHeightDip = 44;
+    internal const double PillHeightDip = 32;
     private const double BarWidthDip = 3;
     private const double BarGapDip = 2;
     private const double BarMinimumDip = 3;
@@ -29,8 +29,8 @@ internal sealed class PillWindow : Window, IPillSurface
     private readonly Border pill = new Border { CornerRadius = new CornerRadius(PillHeightDip / 2), SnapsToDevicePixels = true };
     private readonly StackPanel bars = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
     private readonly Rectangle[] barShapes = new Rectangle[PillWaveform.BarCount];
-    private readonly TextBlock primary = new TextBlock { FontSize = 13, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
-    private readonly TextBlock secondary = new TextBlock { FontSize = 10.5, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock primary = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+    private readonly TextBlock secondary = new TextBlock { FontSize = 9.5, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel textColumn = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
     private readonly PillWaveform waveform = new PillWaveform();
     private IntPtr handle;

@@ -57,7 +57,7 @@ internal static class PillAnchorRegressionTests
         Check(compact.Visible, "The compact pill fits in the textbox");
         long centre = compact.Bounds.Left + compact.Bounds.Width / 2;
         Check(centre == 1300, "The compact pill is centred on the textbox (x 1300), not on the owner window");
-        Check(compact.Bounds.Bottom <= 925 - 8 && compact.Bounds.Top >= 800, "The pill sits inside the textbox above the controls row");
+        Check(compact.Bounds.Bottom <= 925 - 4 && compact.Bounds.Top >= 800, "The pill sits inside the textbox above the controls row");
 
         PillPlacementResult message = Place(Chat(), 300);
         Check(message.Visible && message.Bounds.Left + message.Bounds.Width / 2 == 1300, "The message pill is centred on the textbox too");

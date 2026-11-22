@@ -138,7 +138,7 @@ internal static class PillWindowRegressionTests
         try
         {
             Check(!window.IsVisible && window.Width == PillWindow.CompactWidthDip && window.Height == PillWindow.PillHeightDip, "A new pill is hidden and sized compact");
-            Check(PillWindow.WidthDipFor(PillState.Listening) == 180 && PillWindow.PillHeightDip == 44 && PillWindow.WidthDipFor(PillState.Transcribing) == 300 &&
+            Check(PillWindow.WidthDipFor(PillState.Listening) == 180 && PillWindow.PillHeightDip == 32 && PillWindow.WidthDipFor(PillState.Transcribing) == 300 &&
                   PillWindow.WidthDipFor(PillState.Error) == PillWindow.MessageWidthDip, "Listening is the compact 180x44 pill; message states are wider");
             Check(!window.ShowActivated && !window.ShowInTaskbar && window.Topmost && !window.Focusable && !window.IsHitTestVisible, "The pill is never activated, in the taskbar or focusable");
             IntPtr handle = window.Handle;

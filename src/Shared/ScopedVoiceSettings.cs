@@ -13,7 +13,7 @@ using ReadAlongTrial;
 namespace VsCopilotChatVoice.Settings;
 
 internal enum SettingOrigin { BuiltIn, Global, Solution, Window }
-internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize }
+internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency }
 
 internal readonly struct EffectiveSetting<T>
 {
@@ -33,10 +33,13 @@ internal sealed class VoiceOverrides
     internal int? DuckPercent { get; }
     internal int? Theme { get; }
     internal int? FontSize { get; }
+    // Pill look: "#RRGGBB" (null = the pill's default colour) and how see-through the pill is, 0 (solid) to 80 percent.
+    internal string? PillColor { get; }
+    internal int? PillTransparency { get; }
 
     internal VoiceOverrides(bool? speakerEnabled = null, bool? concise = null,
         string? voiceName = null, int? rate = null, int? volume = null, int? audioPolicy = null,
-        int? duckPercent = null, int? theme = null, int? fontSize = null)
+        int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null)
     {
         if (voiceName != null && (voiceName.Length > 256 || voiceName.Any(char.IsControl) ||
             !string.Equals(voiceName, voiceName.Trim(), StringComparison.Ordinal)))
@@ -53,6 +56,10 @@ internal sealed class VoiceOverrides
             throw new ArgumentOutOfRangeException(nameof(theme));
         if (fontSize.HasValue && (fontSize.Value < 10 || fontSize.Value > 28))
             throw new ArgumentOutOfRangeException(nameof(fontSize));
+        if (pillColor != null && !IsPillColor(pillColor))
+            throw new ArgumentException("The pill colour must be #RRGGBB.", nameof(pillColor));
+        if (pillTransparency.HasValue && (pillTransparency.Value < MinimumPillTransparency || pillTransparency.Value > MaximumPillTransparency))
+            throw new ArgumentOutOfRangeException(nameof(pillTransparency));
         SpeakerEnabled = speakerEnabled;
         Concise = concise;
         VoiceName = voiceName;
@@ -62,6 +69,21 @@ internal sealed class VoiceOverrides
         DuckPercent = duckPercent;
         Theme = theme;
         FontSize = fontSize;
+        PillColor = pillColor;
+        PillTransparency = pillTransparency;
+    }
+
+    internal const int MinimumPillTransparency = 0;
+    // At most 80 percent see-through, matching the pill's 0.2 opacity floor.
+    internal const int MaximumPillTransparency = 80;
+    internal const int DefaultPillTransparency = 30;
+
+    internal static bool IsPillColor(string text)
+    {
+        if (text.Length != 7 || text[0] != '#') return false;
+        for (int i = 1; i < 7; i++)
+            if (!Uri.IsHexDigit(text[i])) return false;
+        return true;
     }
 }
 
@@ -76,6 +98,8 @@ internal sealed class EffectiveVoiceSettings
     internal EffectiveSetting<int> DuckPercent { get; }
     internal EffectiveSetting<int> Theme { get; }
     internal EffectiveSetting<int> FontSize { get; }
+    internal EffectiveSetting<string> PillColor { get; }
+    internal EffectiveSetting<int> PillTransparency { get; }
 
     internal EffectiveVoiceSettings(VoiceOverrides global, VoiceOverrides solution, VoiceOverrides window)
     {
@@ -90,6 +114,11 @@ internal sealed class EffectiveVoiceSettings
         DuckPercent = Resolve(25, global.DuckPercent, solution.DuckPercent, window.DuckPercent);
         Theme = Resolve(0, global.Theme, solution.Theme, window.Theme);
         FontSize = Resolve(13, global.FontSize, solution.FontSize, window.FontSize);
+        PillTransparency = Resolve(VoiceOverrides.DefaultPillTransparency, global.PillTransparency, solution.PillTransparency, window.PillTransparency);
+        PillColor = window.PillColor != null ? new EffectiveSetting<string>(window.PillColor, SettingOrigin.Window) :
+            solution.PillColor != null ? new EffectiveSetting<string>(solution.PillColor, SettingOrigin.Solution) :
+            global.PillColor != null ? new EffectiveSetting<string>(global.PillColor, SettingOrigin.Global) :
+            new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
         VoiceName = window.VoiceName != null ? new EffectiveSetting<string>(window.VoiceName, SettingOrigin.Window) :
             solution.VoiceName != null ? new EffectiveSetting<string>(solution.VoiceName, SettingOrigin.Solution) :
             global.VoiceName != null ? new EffectiveSetting<string>(global.VoiceName, SettingOrigin.Global) :
@@ -130,7 +159,9 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.AudioPolicy) ? values.AudioPolicy : current.AudioPolicy,
             fields.Contains(VoiceSetting.DuckPercent) ? values.DuckPercent : current.DuckPercent,
             fields.Contains(VoiceSetting.Theme) ? values.Theme : current.Theme,
-            fields.Contains(VoiceSetting.FontSize) ? values.FontSize : current.FontSize);
+            fields.Contains(VoiceSetting.FontSize) ? values.FontSize : current.FontSize,
+            fields.Contains(VoiceSetting.PillColor) ? values.PillColor : current.PillColor,
+            fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency);
     }
 }
 
@@ -150,7 +181,7 @@ internal sealed class ScopedSettingsStore
 {
     private readonly string root;
     private readonly string legacyPath;
-    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize" };
+    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
@@ -249,12 +280,14 @@ internal sealed class ScopedSettingsStore
                 if (revision < 1) throw new InvalidDataException("Invalid settings revision.");
                 string? speaker = reader.GetAttribute("speaker"), concise = reader.GetAttribute("concise");
                 string? rate = reader.GetAttribute("rate"), volume = reader.GetAttribute("volume"), audioPolicy = reader.GetAttribute("audioPolicy"),
-                    duckPercent = reader.GetAttribute("duckPercent"), theme = reader.GetAttribute("theme"), fontSize = reader.GetAttribute("fontSize");
+                    duckPercent = reader.GetAttribute("duckPercent"), theme = reader.GetAttribute("theme"), fontSize = reader.GetAttribute("fontSize"),
+                    pillTransparency = reader.GetAttribute("pillTransparency");
                 var values = new VoiceOverrides(speaker == null ? null : XmlConvert.ToBoolean(speaker),
                     concise == null ? null : XmlConvert.ToBoolean(concise), reader.GetAttribute("voice"),
                     rate == null ? null : XmlConvert.ToInt32(rate), volume == null ? null : XmlConvert.ToInt32(volume),
                     audioPolicy == null ? null : XmlConvert.ToInt32(audioPolicy), duckPercent == null ? null : XmlConvert.ToInt32(duckPercent),
-                    theme == null ? null : XmlConvert.ToInt32(theme), fontSize == null ? null : XmlConvert.ToInt32(fontSize));
+                    theme == null ? null : XmlConvert.ToInt32(theme), fontSize == null ? null : XmlConvert.ToInt32(fontSize),
+                                        reader.GetAttribute("pillColor"), pillTransparency == null ? null : XmlConvert.ToInt32(pillTransparency));
                 bool empty = reader.IsEmptyElement;
                 reader.ReadStartElement();
                 if (!empty) reader.ReadEndElement();
@@ -294,6 +327,8 @@ internal sealed class ScopedSettingsStore
                     if (values.DuckPercent.HasValue) writer.WriteAttributeString("duckPercent", XmlConvert.ToString(values.DuckPercent.Value));
                     if (values.Theme.HasValue) writer.WriteAttributeString("theme", XmlConvert.ToString(values.Theme.Value));
                     if (values.FontSize.HasValue) writer.WriteAttributeString("fontSize", XmlConvert.ToString(values.FontSize.Value));
+                    if (values.PillColor != null) writer.WriteAttributeString("pillColor", values.PillColor);
+                    if (values.PillTransparency.HasValue) writer.WriteAttributeString("pillTransparency", XmlConvert.ToString(values.PillTransparency.Value));
                     writer.WriteEndElement();
                     writer.Flush();
                     stream.Flush(true);

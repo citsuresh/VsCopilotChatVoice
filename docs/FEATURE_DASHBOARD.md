@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-22 13:55 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-22 15:49 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 60% (59 of 98 complete, 3 in progress (Phase 4b, Phase 5), 10 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟦🟥⬜⬜
+**Overall: 61% (63 of 103 complete, 3 in progress (Phase 4b, Phase 5), 8 blocked (Phase 4b, Phase 5))**  🟩🟩🟩🟩🟩🟩🟦🟥⬜⬜
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -12,9 +12,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - 🟥 **Phase 4b**: Pill High Contrast and invalid-setting behaviour confirmed on screen (blocked: needs user approval to paint): opaque system colours; an invalid colour/opacity setting is reported and the default shown.
 - 🟥 **Phase 4b**: Pill error and clipboard-fallback notices stay visible (blocked: real-UI check needs user approval) at least 10 seconds in the real UI; cancellation acknowledgement about 3 seconds; none dropped by a later request.
 - 🟥 **Phase 4b**: Manual live-microphone capture acceptance in an experimental VS instance (blocked: explicit user approval required; level and WAV deleted).
-- 🟥 **Phase 5**: Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Blocked: requires authorization for the external host/lifecycle increment; Phase 4b is committed and shared files are released.
 - 🟥 **Phase 5**: Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.
-- 🟥 **Phase 5**: Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Blocked: native atomic insertion is unsupported; offline Part 3 does not establish a real revision-guarded helper or authorize live insertion.
 - 🟥 **Phase 5**: Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.
 - 🟥 **Phase 5**: Production unreachable-chat recovery: guarded clipboard adapter and reachable Copy action on the originating instance UI. Blocked: offline Parts 4-5 are authorized, but production wiring and real clipboard/UI validation require separate approval.
 - 🟥 **Phase 5**: Manual live acceptance: dictate into a real chat, edit-while-transcribing, switch chats mid-request, cancel, and failure recovery. Blocked: requires wired production adapters/lifecycle and explicit live microphone/insertion/send approval.
@@ -31,8 +29,8 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | 🔵 | Phase 2 - Native reader and external speech | 6/7 | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ 85% |
 | 🔵 | Phase 3 - Settings | 16/21 | 🟩🟩🟩🟩🟩🟩🟩🟩⬜⬜ 76% |
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
-| 🔴 | Phase 4b - Transcription, pill and model discovery (in progress) | 13/22 (+1 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟦🟥🟥⬜ 59% |
-| 🔴 | Phase 5 - Input gestures and safe insertion | 10/18 (+2 in progress) (6 blocked) | 🟩🟩🟩🟩🟩🟩🟦🟦🟥🟥 55% |
+| 🔴 | Phase 4b - Transcription, pill and model discovery (in progress) | 17/27 (+1 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟦🟥🟥⬜ 62% |
+| 🔴 | Phase 5 - Input gestures and safe insertion | 10/18 (+2 in progress) (4 blocked) | 🟩🟩🟩🟩🟩🟩🟦🟦🟥🟥 55% |
 | 🔵 | Phase 6 - Reply delivery and playback policy | 1/9 | 🟩⬜⬜⬜⬜⬜⬜⬜⬜⬜ 11% |
 | ⚪ | Phase 7 - Hardening and release acceptance | 0/8 | ⬜⬜⬜⬜⬜⬜⬜⬜⬜⬜ 0% |
 
@@ -89,7 +87,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Defer transcription until a user-provided engine and model path are explicitly available.
 - ✅ Re-run the hardware probe after audit fixes R1/F1 (first-buffer Ready): 1.60 s, 51,200 bytes, RMS 0.0246, peak 0.268, WAV deleted.
 
-## 🔴 Phase 4b - Transcription, pill and model discovery (in progress) - 13/22
+## 🔴 Phase 4b - Transcription, pill and model discovery (in progress) - 17/27
 
 - 🟥 Pill follows the chat in a real Visual Studio (blocked: needs approval and a live chat): scroll, move, resize, minimize/restore, covered by another window, DPI change and multiple monitors; hidden whenever misplaced.
 - 🟥 Pill High Contrast and invalid-setting behaviour confirmed on screen (blocked: needs user approval to paint): opaque system colours; an invalid colour/opacity setting is reported and the default shown.
@@ -97,7 +95,8 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - 🟥 Manual live-microphone capture acceptance in an experimental VS instance (blocked: explicit user approval required; level and WAV deleted).
 - 🟦 Amplitude/waveform feedback shown by the toolbar Mic button and the pill, from that level. In progress: level, poller and controller (`Controller.Level`) done and probed; host process and mic-button wiring pending.
 - ⬜ Pill window known limitation resolved or accepted: it is a global topmost window, so the host must hide it when the owner is covered or minimized (owner-based z-order not done).
-- ⬜ Show the pill in the centre of the chat prompt textbox, not the centre of the whole chat tool window (user request after seeing the visible probe, 2026-11-22; the probe uses a fixed test anchor, and the real textbox anchor is measured by the item above). Decide whether "centre" also means vertically centred when the draft is empty.
+- ⬜ Launcher that reads the saved pill settings and sends `style` to the pill host at start and when they change (the VSIX must not reference the pill or host). Not built.
+- ⬜ Real read-only UI Automation measurer of the prompt textbox text row and controls row that fills `PillChatMeasurement` in the host. Not built.
 - ⬜ Mic button amplitude fill driven from `CaptureSession.Level` (polled timer, stops and resets when not recording).
 - ⬜ Transcription runner driven from the host with a user-provided engine and model path; missing/invalid path shows a pill failure notice, never a silent fallback.
 - ✅ Source permission and required notices recorded for VoiceType code copied (`NOTICE.md`; owner confirmed VoiceType is their own repo, 2026-11-22).
@@ -108,22 +107,26 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Pure pill model: state machine, 10 s error/clipboard and 3 s cancel notice timing, anchored placement that hides when misplaced, explicit invalid-colour/opacity reporting, High Contrast flag (`--pill-probe` 132; audited; unwired, no UI).
 - ✅ Pill window adapter (external WPF library `VsCopilotChatVoice.Pill`): click-through, no-activate, hides when there is nothing to show or no safe placement, waveform from the live level, High Contrast system colours (`--pill-window-probe` 108; window never shown; unwired).
 - ✅ Pill window audit fixes: styles verified before the handle is cached, default/invalid placement hides, failures hide before rethrow, layout-only updates do not advance the waveform, text trimming bounded.
-- ✅ Pill host process shell (`VsCopilotChatVoice.PillHost`, external WinExe, never in the VSIX): STA dispatcher, per-monitor-V2 DPI aware, 50 ms tick through `PillHostController`, strict stdin protocol (`PillHostProtocol`, `--pill-host-protocol-probe` 141), exit codes 0/2/3/4, hides on any failure or stdin EOF. Built and smoke-tested without painting (no anchor: quit/EOF exit 0, bad argument and ungated `--test-anchor` exit 4). Not wired to the chat.
+- ✅ Pill host process shell (`VsCopilotChatVoice.PillHost`, external WinExe, never in the VSIX): STA dispatcher, per-monitor-V2 DPI aware, 50 ms tick through `PillHostController`, strict stdin protocol (`PillHostProtocol`, `--pill-host-protocol-probe` 264), exit codes 0/2/3/4, hides on any failure or stdin EOF. Built and smoke-tested without painting (no anchor: quit/EOF exit 0, bad argument and ungated `--test-anchor` exit 4). Not wired to the chat.
 - ✅ Pure `PillAnchorMapper`: textbox-only anchor, controls row, draft measurement, owner/work-area visible area and DPI to `PillPlacementInput`; a missing or clipped textbox hides the pill (`--pill-anchor-probe` 34). anchor rectangle = the chat prompt textbox bounds only (the pill is centred on the textbox, never on the whole chat panel; user request 2026-11-22), controls row, draft measurement, visible area and that monitor's DPI.
 - ✅ Gated `--pill-window-visible-probe` run with user approval: `PASS: visible pill, 6 assertions; focus unchanged` (2026-11-22).
+- ✅ Pill shown in the prompt-textbox text row, not the whole chat tool window: approved by the user in an Exp VS window with a fixed test anchor on 2026-11-22 (anchor = text row only, bottom-aligned above the controls row; user decision 2026-11-22). The real textbox anchor still comes from the measurer item below.
+- ✅ Pill resized to 32 DIP tall with a 4 DIP gap so it fits above the controls row at real 150% scale (user-approved 2026-11-22; `PillWindow.PillHeightDip`, `PillPlacement.GapDip`; message fonts trimmed to 12/9.5 pt; `--pill-probe` 151, `--pill-anchor-probe` 34, `--pill-window-probe` 108).
+- ✅ Translucent pill look and host `style <colour|default> <opacity|default>` command: default opacity 70% (user-chosen on screen 2026-11-22), colour/opacity changed live without restarting, High Contrast still overrides (`--pill-host-protocol-probe` 264).
+- ✅ Pill colour and transparency settings in the scoped settings (global/solution/window, new "Listening pill" section: `#RRGGBB` text box and 0-80% transparency slider, default 30%; invalid values refused, stored values validated; `--settings-probe` 155; `PillHostProtocol.TryBuildStyleLine` turns them into the `style` line).
 - ✅ Pill waveform bars driven from the same level in the host, advancing once per level sample (controller `--pill-host-probe` 66; host shell accepts `level <0..1>`; the real level feed from `CaptureSession.Level` is not wired).
 - ✅ Transcription acceptance with the user's engine and model (VoiceType `whisper-cli.exe` + `ggml-base.en.bin`, used in place): `--transcription-live-probe` 9 assertions - success, cancel mid-transcription, timeout, missing and invalid model, no leftover process (synthesized audio, 2026-11-22). Live-microphone acceptance stays under the Phase 4b manual gate.
 
 ## 🔴 Phase 5 - Input gestures and safe insertion - 10/18
 
-- 🟥 Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Blocked: requires authorization for the external host/lifecycle increment; Phase 4b is committed and shared files are released.
 - 🟥 Hold-to-talk, toggle and Right-Ctrl gestures verified live in a chat input, including Esc/cancel and contention with another instance. Blocked: requires wired external lifecycle and fresh approval for live microphone/chat validation.
-- 🟥 Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Blocked: native atomic insertion is unsupported; offline Part 3 does not establish a real revision-guarded helper or authorize live insertion.
 - 🟥 Production no-overwrite/exact-origin insertion and policy-gated send verified against the originating real chat draft. Blocked: requires an authorized guarded adapter and explicit live insertion/send validation approval; fake-policy proof is not sufficient.
 - 🟥 Production unreachable-chat recovery: guarded clipboard adapter and reachable Copy action on the originating instance UI. Blocked: offline Parts 4-5 are authorized, but production wiring and real clipboard/UI validation require separate approval.
 - 🟥 Manual live acceptance: dictate into a real chat, edit-while-transcribing, switch chats mid-request, cancel, and failure recovery. Blocked: requires wired production adapters/lifecycle and explicit live microphone/insertion/send approval.
 - 🟦 External capture driver and gesture coordinator final review and approved local commit (foundation Parts 1-2; currently uncommitted). Review done 2026-11-23: the user delegated the review and local-commit approval (no push) to the orchestrator; all foundation probes pass in an isolated build and no defects were found. Local commit pending: the Phase 5 agent commits when it reaches a clean point.
 - 🟦 Guarded policy/mapper/session final audit closure and approved local commit (approved F1/F2 fixes; independent closure finds no scoped defects; all20 routes pass, including recovery324/self1868/integration320; no production backend). Orchestrator review done 2026-11-23 under the user's delegation (local commit only, no push); local commit pending.
+- ⬜ Production microphone capture and transcription wired into the gesture lifecycle (depends on Phase 4b). Offline wiring authorised by the user 2026-11-22 (external host/lifecycle, no live microphone); live use still needs approval. Phase 4b is committed and shared files are released.
+- ⬜ Authoritative native contract (or approved fallback) to read, insert into and send the originating chat draft. Native atomic insertion is unsupported; the user chose UI Automation text insertion with a revision guard as the fallback (2026-11-22). Offline design/build is authorised; live insertion still needs approval.
 - ✅ Pure hold/toggle/Right-Ctrl gesture state model and cancellation rules.
 - ✅ Current-user recording ownership primitive and contention/abandonment checks.
 - ✅ Synthetic external capture-driver and gesture-coordinator foundation checks (`--input-capture-probe` 212, `--input-foundation-probe` 203; no microphone, production backend gated).

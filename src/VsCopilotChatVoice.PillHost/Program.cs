@@ -78,7 +78,7 @@ internal static class Program
                         dispatcher.BeginInvoke(new Action(() =>
                         {
                             if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
-                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v));
+                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), () => SystemParameters.HighContrast);
                             if (!running) Finish(0);
                             else if (controller.Faulted) Finish(2);
                         }));

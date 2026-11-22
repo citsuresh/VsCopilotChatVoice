@@ -5,21 +5,27 @@ namespace VsCopilotChatVoice.Pill;
 
 internal enum PillHostCommandKind
 {
-    Start, Ready, Transcribing, Committing, Complete, Cancel, Fail, Clipboard, Reject, Abandon, Refresh, Level, Quit,
+    Start, Ready, Transcribing, Committing, Complete, Cancel, Fail, Clipboard, Reject, Abandon, Refresh, Level, Style, Quit,
 }
 
 internal readonly struct PillHostCommand
 {
-    internal PillHostCommand(PillHostCommandKind kind, Guid requestId, PillHint hint, PillFailure failure, double level = 0)
+    internal PillHostCommand(PillHostCommandKind kind, Guid requestId, PillHint hint, PillFailure failure, double level = 0,
+        string? colorText = null, double opacity = PillAppearance.DefaultOpacity)
     {
         Kind = kind;
         RequestId = requestId;
         Hint = hint;
         Failure = failure;
         Level = level;
+        ColorText = colorText;
+        Opacity = opacity;
     }
 
     internal double Level { get; }
+    // Style only: a validated "#RRGGBB"/"#AARRGGBB" colour, or null for the default colour, and an opacity of 0.2-1.
+    internal string? ColorText { get; }
+    internal double Opacity { get; }
     internal PillHostCommandKind Kind { get; }
     internal Guid RequestId { get; }
     internal PillHint Hint { get; }
@@ -29,6 +35,7 @@ internal readonly struct PillHostCommand
 // The line protocol the pill host reads from standard input (one command per line, ASCII, case-sensitive, single spaces):
 //   start <guid> [None|ReleaseToStop|PressToStop]   ready <guid>   transcribing <guid>   committing <guid>   complete <guid>
 //   cancel <guid>   fail <guid> <PillFailure>   clipboard <guid>   reject <PillFailure>   abandon   refresh   level <0..1>   quit
+//   style <#RRGGBB|#AARRGGBB|default> <0.2..1|default>   (the pill look; values are validated here, never shown as text)
 // Anything else is refused as a whole: no numeric enumeration values, no extra tokens, no long lines. Content never travels
 // over it (only ids and enumeration names), so a malformed or hostile line cannot put text on the pill.
 internal static class PillHostProtocol
@@ -73,6 +80,10 @@ internal static class PillHostProtocol
                 if (parts.Length != 2 || !TryLevel(parts[1], out double level)) return false;
                 command = new PillHostCommand(PillHostCommandKind.Level, Guid.Empty, PillHint.None, PillFailure.None, level);
                 return true;
+            case "style":
+                if (parts.Length != 3 || !TryStyle(parts[1], parts[2], out string? colorText, out double opacity)) return false;
+                command = new PillHostCommand(PillHostCommandKind.Style, Guid.Empty, PillHint.None, PillFailure.None, 0, colorText, opacity);
+                return true;
             case "abandon": return NoArgument(parts, PillHostCommandKind.Abandon, out command);
             case "refresh": return NoArgument(parts, PillHostCommandKind.Refresh, out command);
             case "quit": return NoArgument(parts, PillHostCommandKind.Quit, out command);
@@ -83,7 +94,8 @@ internal static class PillHostProtocol
     // Applies one command to the controller. Returns false for Quit; true otherwise (also when the controller refused it,
     // for example a stale request id, which the model already ignores).
     // A level command only stores the latest value through setLevel; the controller's poller reads it on its 50 ms cadence.
-    internal static bool Dispatch(PillHostController controller, PillHostCommand command, long now, Action<double>? setLevel = null)
+    internal static bool Dispatch(PillHostController controller, PillHostCommand command, long now, Action<double>? setLevel = null,
+        Func<bool>? highContrast = null)
     {
         if (controller == null) throw new ArgumentNullException(nameof(controller));
         switch (command.Kind)
@@ -100,6 +112,7 @@ internal static class PillHostProtocol
             case PillHostCommandKind.Abandon: controller.Abandon(); break;
             case PillHostCommandKind.Refresh: controller.Refresh(); break;
             case PillHostCommandKind.Level: setLevel?.Invoke(command.Level); break;
+            case PillHostCommandKind.Style: controller.SetStyle(command.ColorText, command.Opacity, highContrast?.Invoke() ?? false); break;
             case PillHostCommandKind.Quit:
                 controller.Shutdown();
                 return false;
@@ -137,6 +150,35 @@ internal static class PillHostProtocol
         if (points > 1 || text[0] == '.' || text[text.Length - 1] == '.') return false;
         if (!double.TryParse(text, System.Globalization.NumberStyles.AllowDecimalPoint, System.Globalization.CultureInfo.InvariantCulture, out level)) return false;
         return level >= 0 && level <= 1;
+    }
+
+    // Builds the style command from the saved settings (colour null/blank = default; transparency is percent, so opacity = 1 - t/100).
+    // The result always passes TryParse; out-of-range input is refused rather than clamped.
+    internal static bool TryBuildStyleLine(string? colorText, int transparencyPercent, out string line)
+    {
+        line = "";
+        if (colorText != null && colorText.Length == 0) colorText = null;
+        if (colorText != null && !PillAppearance.TryParseColor(colorText, out _)) return false;
+        int maximum = (int)Math.Round((1.0 - PillAppearance.MinimumOpacity) * 100.0);
+        if (transparencyPercent < 0 || transparencyPercent > maximum) return false;
+        int opacityPercent = 100 - transparencyPercent;
+        string opacity = opacityPercent == 100 ? "1" : "0." + opacityPercent.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
+        line = "style " + (colorText ?? "default") + " " + opacity;
+        return true;
+    }
+
+    // Colour is "default" or a strict #RRGGBB/#AARRGGBB; opacity is "default" or a plain decimal in 0.2..1 (no signs or exponents).
+    private static bool TryStyle(string color, string opacityText, out string? colorText, out double opacity)
+    {
+        colorText = null;
+        opacity = PillAppearance.DefaultOpacity;
+        if (color != "default")
+        {
+            if (!PillAppearance.TryParseColor(color, out _)) return false;
+            colorText = color;
+        }
+        if (opacityText == "default") return true;
+        return TryLevel(opacityText, out opacity) && opacity >= PillAppearance.MinimumOpacity;
     }
 
     private static bool TryGuid(string text, out Guid id) =>

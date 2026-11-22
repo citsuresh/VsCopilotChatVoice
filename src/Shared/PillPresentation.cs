@@ -240,7 +240,7 @@ internal static class PillPlacement
     internal const double MinimumDpiScale = 0.5;
     internal const double MaximumDpiScale = 8.0;
     internal const double MaximumPillDip = 2000;
-    internal const double GapDip = 8;
+    internal const double GapDip = 4;
 
     private static PillPlacementResult Hide(PillHideReason reason) => new PillPlacementResult(default, reason);
 
@@ -306,7 +306,7 @@ internal sealed class PillAppearanceResult
 internal static class PillAppearance
 {
     internal const uint DefaultArgb = 0xFF283593;
-    internal const double DefaultOpacity = 0.9;
+    internal const double DefaultOpacity = 0.7;
     internal const double MinimumOpacity = 0.2;
 
     // Accepts only "#RRGGBB" or "#AARRGGBB" hexadecimal text; no names, whitespace or other formats.

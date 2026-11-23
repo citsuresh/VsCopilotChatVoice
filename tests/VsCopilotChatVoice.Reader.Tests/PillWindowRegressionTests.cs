@@ -207,6 +207,40 @@ internal static class PillWindowRegressionTests
         finally { window.Close(); }
     }
 
+    // Source-level check only: the pill is click-through and non-focusable, so Narrator or live-region behavior is not claimed here.
+    private static void AccessibleName()
+    {
+        var window = new PillWindow();
+        try
+        {
+            var shapes = new List<PillPresentation>
+            {
+                Presentation((m, id) => { m.Start(id, PillHint.ReleaseToStop, 0); m.Ready(id); }),
+                Presentation((m, id) => { m.Start(id, PillHint.None, 0); m.Ready(id); m.Transcribing(id); }),
+                Presentation((m, id) => { m.Start(id, PillHint.None, 0); m.Ready(id); m.Transcribing(id); m.Committing(id); }),
+                Presentation((m, id) => { m.Start(id, PillHint.None, 0); m.Cancel(id, 0); }),
+                Presentation((m, id) => { m.Start(id, PillHint.None, 0); m.Ready(id); m.Transcribing(id); m.ClipboardCopied(id, 0); }),
+            };
+            foreach (PillFailure failure in Enum.GetValues(typeof(PillFailure)))
+                if (failure != PillFailure.None) shapes.Add(Presentation((m, id) => { m.Start(id, PillHint.None, 0); m.Fail(id, failure, 0); }));
+            var names = new HashSet<string>();
+            foreach (PillPresentation presentation in shapes)
+            {
+                window.ApplyContent(presentation);
+                PillText text = PillMessages.For(presentation);
+                string name = System.Windows.Automation.AutomationProperties.GetName(window);
+                Check(name == (text.Secondary == null ? text.Primary : text.Primary + ". " + text.Secondary), "The accessible name is the primary and secondary message for " + presentation.State + " " + presentation.Failure);
+                Check(name.Length > 0 && !name.Any(char.IsControl) && name.IndexOf('\\') < 0 && name.IndexOf(':') < 0, "The accessible name is non-empty text with no control characters or path");
+                names.Add(name);
+            }
+            Check(names.Count >= 7, "Distinct states and failures have distinct accessible names");
+            window.ApplyContent(shapes[0]);
+            Check(!window.TextVisible && window.BarsVisible && System.Windows.Automation.AutomationProperties.GetName(window).StartsWith("Listening"), "Listening keeps its state in the accessible name while only the bars are drawn");
+            Check(!window.Focusable && !window.IsHitTestVisible, "The pill stays non-focusable and click-through");
+        }
+        finally { window.Close(); }
+    }
+
     private static int RunOnSta(Action body, string label)
     {
         Exception failure = null;
@@ -225,7 +259,7 @@ internal static class PillWindowRegressionTests
 
     internal static int Run()
     {
-        int result = RunOnSta(() => { Messages(); Waveform(); Contrast(); Styles(); Window(); Content(); }, "pill window");
+        int result = RunOnSta(() => { Messages(); Waveform(); Contrast(); Styles(); Window(); Content(); AccessibleName(); }, "pill window");
         if (result != 0) return result;
         Console.WriteLine("PASS: synthetic pill window, " + assertions + " assertions; no window was shown, no microphone or settings used");
         return 0;

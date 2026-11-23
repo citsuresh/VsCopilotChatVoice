@@ -195,6 +195,7 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = true;
             var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, Padding = new Padding(16) };
             layout.Controls.Add(status); layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
+            ApplyAccessibility(layout);
             copy.Click += (sender, args) => presentation?.Copy?.Invoke();
             dismiss.Click += (sender, args) => presentation?.Dismiss?.Invoke();
             FormClosing += (sender, args) =>
@@ -202,6 +203,31 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
                 if (args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; presentation?.Dismiss?.Invoke(); Hide(); }
             };
             report("insertion-recovery-surface-created");
+        }
+        // Static metadata only: the status label keeps its own text as its accessible name, and the transcript never enters any property.
+        // Escape is wired through CancelButton, which runs the same Dismiss callback as the Dismiss button.
+        private void ApplyAccessibility(Control layout)
+        {
+            Name = "VsCopilotChatVoiceRecoveryForm";
+            AccessibleName = "Copilot Voice insertion recovery";
+            AccessibleDescription = "Recovery actions for a transcript that was not inserted into the chat draft. Copy transcript copies it to the clipboard; Dismiss transcript discards it.";
+            AccessibleRole = AccessibleRole.Dialog;
+            layout.Name = "VsCopilotChatVoiceRecoveryLayout";
+            status.Name = "VsCopilotChatVoiceRecoveryStatus";
+            status.AccessibleRole = AccessibleRole.StaticText;
+            status.TabStop = false;
+            status.TabIndex = 0;
+            copy.Name = "VsCopilotChatVoiceRecoveryCopy";
+            copy.AccessibleName = copy.Text;
+            copy.AccessibleDescription = "Copies the transcript to the clipboard so it can be pasted into the chat.";
+            copy.TabStop = true;
+            copy.TabIndex = 1;
+            dismiss.Name = "VsCopilotChatVoiceRecoveryDismiss";
+            dismiss.AccessibleName = dismiss.Text;
+            dismiss.AccessibleDescription = "Discards the transcript without copying it.";
+            dismiss.TabStop = true;
+            dismiss.TabIndex = 2;
+            CancelButton = dismiss;
         }
         protected override bool ShowWithoutActivation => true;
         public Guid InstanceId => binding.InstanceId;

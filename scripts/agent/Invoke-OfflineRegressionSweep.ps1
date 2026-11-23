@@ -62,6 +62,7 @@ $specs = [ordered]@{
     '--speech-worker-probe' = 'plain'
     '--pill-probe' = 'plain'
     '--pill-window-probe' = 'plain'
+    '--recovery-form-a11y-probe' = 'controller'
     '--pill-host-probe' = 'plain'
     '--pill-host-protocol-probe' = 'plain'
     '--pill-anchor-probe' = 'plain'

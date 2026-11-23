@@ -22,6 +22,7 @@ internal sealed class ChatInputWiring : IDisposable
     private readonly InputGestureCoordinator coordinator;
     private readonly DispatcherTimer timer;
     private readonly bool captureBackend;
+    private readonly string holdGuidance;
     private InputControllerClient? client;
     private Task? connection;
     private Button? mic;
@@ -58,6 +59,7 @@ internal sealed class ChatInputWiring : IDisposable
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
         this.captureBackend = captureBackend;
+        holdGuidance = HoldGuidance(control, captureBackend);
         this.stopReadAloud = stopReadAloud ?? throw new ArgumentNullException(nameof(stopReadAloud));
         toolbar.Dispatcher.VerifyAccess();
         coordinator = new InputGestureCoordinator(GestureMode.Hold, control, autoSend: false);
@@ -115,10 +117,18 @@ internal sealed class ChatInputWiring : IDisposable
         }
         mic.IsEnabled = available;
         mic.SetResourceReference(Control.ForegroundProperty, available ? SystemColors.ControlTextBrushKey : SystemColors.GrayTextBrushKey);
+        status += " " + holdGuidance;
         mic.ToolTip = status;
         AutomationProperties.SetName(mic, name);
         AutomationProperties.SetHelpText(mic, status);
     }
+
+    // Guidance only: the mic button has no keyboard activation, so the text names the real gesture and says Enter/Space do not record.
+    internal static string HoldGuidance(GestureKey control, bool captureBackend) =>
+        "When available, hold the " + (control == GestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") +
+        " key while keyboard focus is in the attached Copilot Chat input " +
+        (captureBackend ? "to record." : "to exercise the offline input lifecycle without using a microphone.") +
+        " Pressing Enter or Space on this button does not record.";
 
     private void Availability(bool available)
     {

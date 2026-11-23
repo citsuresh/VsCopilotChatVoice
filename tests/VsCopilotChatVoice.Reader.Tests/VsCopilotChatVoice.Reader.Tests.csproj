@@ -77,5 +77,6 @@
     <Reference Include="System.Runtime.Serialization" />
     <Reference Include="UIAutomationClient" />
     <Reference Include="UIAutomationTypes" />
+    <Reference Include="System.Windows.Forms" />
   </ItemGroup>
 </Project>

@@ -529,6 +529,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length >= 2 && args[0] == "--fake-engine") return TranscriptionRegressionTests.FakeEngine(args);
         if (args.Length == 1 && args[0] == "--pill-probe") return PillRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-window-probe") return PillWindowRegressionTests.Run();
+        if (args.Length == 2 && args[0] == "--recovery-form-a11y-probe") return RecoveryFormAccessibilityRegressionTests.Run(args[1]);
         if (args.Length == 1 && args[0] == "--pill-host-probe") return PillHostRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--voice-runner-probe") return VoiceRunnerRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-host-protocol-probe") return PillHostProtocolRegressionTests.Run();

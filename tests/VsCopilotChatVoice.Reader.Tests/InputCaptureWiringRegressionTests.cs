@@ -22,6 +22,11 @@ internal static class InputCaptureWiringRegressionTests
     private static int Pid => Process.GetCurrentProcess().Id;
     private static void Check(bool condition, string reason)
     { Interlocked.Increment(ref assertions); if (!condition) throw new InvalidOperationException(reason); }
+    private static bool Guidance(Button mic, string key)
+    {
+        string help = AutomationProperties.GetHelpText(mic), tip = (string)mic.ToolTip;
+        return help == tip && help.Contains(key + " key") && help.Contains("Copilot Chat input") && help.Contains("Enter or Space") && help.Contains("does not record");
+    }
     private static void Pump()
     {
         var frame = new DispatcherFrame();
@@ -204,6 +209,15 @@ internal static class InputCaptureWiringRegressionTests
         Application application = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Type toolbarType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatToolbarIntegration", true)!;
         Type keyType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureKey", true)!;
+        MethodInfo guidance = wiringType.GetMethod("HoldGuidance", BindingFlags.NonPublic | BindingFlags.Static)!;
+        string left = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "LeftCtrl"), true })!, right = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "RightCtrl"), true })!;
+        Check(left.Contains("Left Ctrl") && !left.Contains("Right Ctrl") && right.Contains("Right Ctrl") && !right.Contains("Left Ctrl"), "Guidance did not name the configured Ctrl key.");
+        Check(left.Contains("Copilot Chat input") && left.Contains("Enter or Space") && left.Contains("does not record"), "Guidance did not state the focus requirement and that Enter/Space do not record.");
+        foreach (string keyName in new[] { "LeftCtrl", "RightCtrl" })
+        {
+            string offline = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, keyName), false })!;
+            Check(offline.Contains("offline input lifecycle without using a microphone") && !offline.Contains("input to record"), "Offline guidance implied real microphone recording.");
+        }
         foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session" })
         {
             using Process child = Start(scenario);
@@ -227,9 +241,17 @@ internal static class InputCaptureWiringRegressionTests
                 object model = Field(wiring, "coordinator"), observer = Field(wiring, "observer");
                 Button mic = (Button)Property(toolbar, "MicrophoneButton")!;
                 string State() => Property(model, "State")!.ToString()!;
+                Check(!mic.IsEnabled && AutomationProperties.GetHelpText(mic).Contains("Capture input unavailable") && Guidance(mic, "Left Ctrl"),
+                    "The unavailable mic lost its explanation or hold-key guidance.");
                 Wait(() => reports.Any(report => report.StartsWith("Capture input controller connected;")), "Actual DLL capture client did not bind.", dispatcher: true);
                 Check(mic.IsEnabled && AutomationProperties.GetName(mic).Contains("Capture backend") && !AutomationProperties.GetName(mic).Contains("Offline"),
                     "Loaded fake chat did not enable a distinctly labeled capture mic.");
+                Check(AutomationProperties.GetHelpText(mic).Contains("Capture backend lifecycle") && Guidance(mic, "Left Ctrl") && !AutomationProperties.GetName(mic).Contains("Ctrl"),
+                    "The available mic lost its status or hold-key guidance.");
+                int decisions = reports.Count(report => report.StartsWith("Capture input: decision="));
+                mic.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)); Pump();
+                Check(State() == "Idle" && reports.Count(report => report.StartsWith("Capture input: decision=")) == decisions,
+                    "Enter/Space (Click) on the mic started or changed a capture.");
                 object key = Enum.Parse(keyType, "LeftCtrl");
                 if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
                 else Call(observer, "InputMouseDown");
@@ -262,6 +284,7 @@ internal static class InputCaptureWiringRegressionTests
                 if (failed)
                 {
                     Check(!errors.IsEmpty && (AutomationProperties.GetName(mic).Contains("failed") || !mic.IsEnabled), "Failure had no visible notice or unavailable state.");
+                    Check(Guidance(mic, "Left Ctrl"), "The failed mic lost its hold-key guidance.");
                     Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Failed operation accepted a result.");
                 }
                 else Check(errors.IsEmpty, "Valid capture terminal reported a failure.");

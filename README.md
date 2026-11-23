@@ -1312,6 +1312,44 @@ this slice. User-managed slice E Exp validation and wt-reader-a11y changes remai
 silent-output speech regression routes stay audio-suppressed; all preference/clipboard fixtures are
 isolated or fake. No source is staged, committed or pushed.
 
+### Phase 7 slice G2 (2026-11-23; control accessibility, offline only; version stays 0.5.16)
+
+Three accessibility findings were confirmed against source before any change. Live accessibility acceptance stays open.
+
+- Mic guidance (VSIX `ChatInputWiring.cs`): the mic button keeps its mouse-only hold-to-record behaviour; no Click or key
+  path was added, so Enter or Space on the button never records and all availability, identity and ownership gates are
+  untouched. The ToolTip and HelpText (never the accessible Name) now end with truthful guidance in every state: hold the
+  configured Left Ctrl or Right Ctrl key (read from the configured gesture key) while keyboard focus is in the attached
+	Copilot Chat input, and Enter or Space on this button does not record. Offline mode explicitly describes a
+  microphone-free lifecycle exercise rather than recording. Disabled and failure guidance is retained.
+- Recovery form (external InputController `CaptureInsertionHost.cs`): the existing private `RecoveryForm` was edited in
+  place, not extracted or made visible. It now has stable automation names, an accessible name, description and Dialog
+  role, Copy and Dismiss accessible names/descriptions, tab order status, Copy, Dismiss (status is not a tab stop) and
+  `CancelButton` bound to Dismiss. Insertion, clipboard and Copy/Dismiss callback semantics are unchanged; accessible
+	form/button metadata is static and carries no transcript or path. The status label retains its displayed
+  content-free notice as its accessible name.
+- Pill: source already sets `AutomationProperties.Name` to `Primary[. Secondary]` for every state, so this slice adds
+  test coverage only. No live-region behaviour was added.
+
+Offline routes: `--input-capture-wiring-probe` 267 (was 219; actual VSIX DLL guidance for both hold keys and backend modes, every state,
+no activation on Click), `--pill-window-probe` 150 (was 111; accessible name per state and failure) and the new
+`--recovery-form-a11y-probe <InputController.exe>` (controller mode, 25 assertions; reflects into the actual private
+form, never shows it, touches no clipboard). The earlier route tables in this file show pre-G2 counts for the first
+two routes. The initial agent nine-route run passed 1,353 assertions. After independent review, the supervisor's
+ten-route run passed 1,576 assertions, including unchanged `--input-wiring-probe` 221, `--input-recovery-probe` 324,
+`--input-insertion-coordinator-probe` 301, `--input-capture-probe` 214, `--recovery-clipboard-probe` 53,
+`--offline-sweep-probe` 6 and `--vsix-payload-probe` 15; no full sweep was run for this slice. The recovery probe's
+STA thread is background so its timeout cannot retain the executable. Verify the first
+two with a fresh isolated no-deploy Rebuild whose OutDir is under the repository (source-scanning routes search upward
+for `VsCopilotChatVoice.slnx`). The built VSIX is version 0.5.16 with only the DLL, pkgdef, Reader.exe and its config.
+
+Not proven offline: `CancelButton.PerformClick` is not an Escape test and a hidden form may refuse it, so the probe raises
+the buttons' click handlers instead; physical Escape, whether the non-activating recovery window can be reached by
+keyboard (Alt+Tab access is not claimed), Narrator announcements for the recovery form and the mic help text, and
+label-change announcements remain live-unverified. Changed files: ChatInputWiring.cs, CaptureInsertionHost.cs,
+InputCaptureWiringRegressionTests.cs, PillWindowRegressionTests.cs, new RecoveryFormAccessibilityRegressionTests.cs,
+ReaderRegressionTests.cs, the Reader.Tests project file, Invoke-OfflineRegressionSweep.ps1, README and docs.
+
 ### Phase 5 slice 7 (2026-11-22; capture pill isolation and short-recording fix, fixed offline only)
 
 Live testing of the slice5 pill showed a late first-press pill, a pill that could stall capture,

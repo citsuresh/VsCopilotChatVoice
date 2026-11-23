@@ -312,6 +312,11 @@ ReaderPrototype locations below apply only to Program/ReaderWindow.
 | `SpeechOptionsRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\SpeechOptionsRegressionTests.cs` | `--speech-options-probe [VSIX-DLL]`: 422 checks (186linked/187actual-DLL/49shared real-worker/dependency) for profile/framing/configuration/default/lifetime; independent once-baseline review passed. No UI/global-settings/audible acceptance. |
 | `ReplyHistoryRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReplyHistoryRegressionTests.cs` | `--reply-history-probe [VSIX-DLL]`: 651 linked/actual-DLL/legacy checks for immutable data, identity/completion/pairs/dedup/conflicts, exact capacity/atomicity, navigation/flags and lifetime/concurrency. Independent once-baseline/source review passes; no feed/UI/audio acceptance. |
 
+RecoveryFormAccessibilityRegressionTests adds an actual-InputController reflection probe for the
+existing private recovery form, without extracting it or adding it to the VSIX/Reader. The form
+gets static action metadata, tab order and a Dismiss CancelButton; status retains its displayed
+notice as its accessible name. Offline callback checks are not physical Escape/Narrator proof.
+
 See `docs/KEY_FLOWS.md` for traced end-to-end call flows.
 
 Build/test commands, reply data contract and verified Exp installation steps are in `README.md`.

@@ -544,6 +544,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length >= 1 && args[0] == "--settings-probe") return SettingsRegressionTests.Run(args);
         if (args.Length >= 1 && args[0] == "--settings-child") return SettingsRegressionTests.Child(args);
         if (args.Length == 2 && args[0] == "--native-reader-probe") return NativeReaderRegressionTests.Run(args[1]);
+        if (args.Length == 2 && args[0] == "--native-reader-accessibility-probe") return NativeReaderAccessibilityRegressionTests.Run(args[1]);
         if (args.Length == 2 && args[0] == "--reader-playback-probe") return ReaderPlaybackRegressionTests.Run(args[1]);
         if (args.Length == 2 && args[0] == "--reader-model-probe") return ReaderModelRegressionTests.Run(args[1]);
         if (args.Length >= 1 && args[0] == "--contracts-probe") return ContractRegressionTests.Run(args);

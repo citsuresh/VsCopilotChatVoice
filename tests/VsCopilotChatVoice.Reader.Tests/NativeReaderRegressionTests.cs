@@ -441,7 +441,8 @@ internal static class NativeReaderRegressionTests
             Check(status.GetName().Contains("Resuming"), "Pending Resume is hidden from the status peer.");
             f.Session.ResumeReady.SetResult(true); Await(resume);
             f.Session.Finish(); Settle();
-            Check(status.GetName().Contains("section 2") && status.GetName() == f.Status.Text, "Section advance did not update the status peer.");
+            Check(Peer(Field<TextBlock>(f.View, "sectionProgress")).GetName().Contains("Section 2") && status.GetName() == f.Status.Text,
+                "Section advance did not update the separate progress peer.");
             f.Session.Finish(); Settle();
             Check(status.GetName().Contains("Finished"), "Natural completion is hidden from the status peer.");
         }
@@ -1069,7 +1070,7 @@ internal static class NativeReaderRegressionTests
             f.Start();
             Check(f.Session.Last.Text == "gamma. Next sentence.", "Selected-word Play did not speak only the suffix.");
             f.Session.Finish(); Settle();
-            Check(Segment(f.View) == 1 && f.Status.Text.Contains("section 2"), "Sequential completion did not notify the view.");
+            Check(Segment(f.View) == 1 && Field<TextBlock>(f.View, "sectionProgress").Text.Contains("Section 2"), "Sequential completion did not notify the view.");
             f.Session.Finish(); Settle();
             Check(Phase(f.View) == "Finished" && f.Status.Text.Contains("Finished") && AutomationProperties.GetName(f.Play) == "Play", "Natural final completion did not update the view.");
             f.Start(); Check(Segment(f.View) == 0 && Offset(f.View) == 0, "Finished Play did not restart reply bounds.");
@@ -1185,7 +1186,7 @@ internal static class NativeReaderRegressionTests
         {
             f.Start(); Task pause = Call(f.View, "TogglePlaybackAsync");
             f.Session.PauseReady.SetResult(false); f.Session.Finish(); Await(pause); Settle();
-            Check(Phase(f.View) == "Paused" && Segment(f.View) == 1 && f.Status.Text.Contains("section 2") && AutomationProperties.GetName(f.Play) == "Resume",
+            Check(Phase(f.View) == "Paused" && Segment(f.View) == 1 && Field<TextBlock>(f.View, "sectionProgress").Text.Contains("Section 2") && AutomationProperties.GetName(f.Play) == "Resume",
                 "Natural completion before Pause confirmation did not publish the audited next-section state.");
         }
         using (var f = new Fixture(backend: new FakeBackend { Configure = s => s.BeforeSpeakReturn = (session, speech) => session.ProgressAt(6, speech.Generation) }))

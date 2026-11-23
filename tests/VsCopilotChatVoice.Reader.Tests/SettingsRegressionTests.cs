@@ -12,6 +12,8 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Threading;
 using VsCopilotChatVoice.Settings;
@@ -253,9 +255,15 @@ internal static class SettingsRegressionTests
             var rate = EditorField<Slider>(editor, "rate");
             var volume = EditorField<Slider>(editor, "volume");
             var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+            var status = EditorField<TextBlock>(editor, "status");
+            var statusPeer = UIElementAutomationPeer.CreatePeerForElement(status);
+            Check(AutomationProperties.GetAutomationId(status) == "VoiceSettingsStatus", "Settings status has no stable automation identity.");
+            Check(statusPeer.GetLiveSetting() == AutomationLiveSetting.Polite, "Settings status is not a polite live region.");
+            Check(statusPeer.GetName() == status.Text, "Settings status accessible Name differs from displayed text.");
             Check(scope.SelectedIndex == 1 && key.SelectedIndex == 0 && key.IsEnabled && !timer.IsEnabled, "Editor initialization changed hold-key scope or queued a save.");
             Check(notifications == 0 && errors.Count == 0, "Loading the editor saved settings or reported an error.");
             key.SelectedIndex = 1;
+            Check(statusPeer.GetName() == status.Text && status.Text.StartsWith("Hold key saved", StringComparison.Ordinal), "Successful settings save is absent from the live status peer.");
             object saved = c.Call(store, "ReadSolution", solution);
             Check(Context.Value<object>(saved, "HoldKey").ToString() == "LeftCtrl", "The actual selector did not save explicit Left Ctrl.");
             foreach (string name in Enum.GetNames(typeof(VoiceSetting)).Where(name => name != "HoldKey"))
@@ -301,6 +309,7 @@ internal static class SettingsRegressionTests
                 key.SelectedIndex = 2;
             Check(errors.Count == 1 && errors[0] is TimeoutException && notifications == before && File.ReadAllText(f.Global) == beforeFailure, "Failed selector save was not reported or modified settings.");
             Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Hold key was not saved:", StringComparison.Ordinal) && Property<object?>(EditorField<object>(editor, "loadedOverrides"), "HoldKey") == null, "Failed selector save changed the loaded snapshot or hid the error.");
+            Check(statusPeer.GetName() == status.Text && statusPeer.GetName().StartsWith("Hold key was not saved:", StringComparison.Ordinal), "Settings save failure is absent from the live status peer.");
             key.SelectedIndex = 1;
             Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "LeftCtrl" && notifications == before + 1, "Explicit selection did not recover after the settings lock was released.");
             Check(File.ReadAllText(f.Legacy) == "Concise" && windowWrites == 0 && !timer.IsEnabled, "Editor changed the isolated legacy preference, Window scope or pending-save state.");

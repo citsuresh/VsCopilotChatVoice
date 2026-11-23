@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Media;
 using Microsoft.VisualStudio.PlatformUI;
 using VsCopilotChatVoice.Lifetime;
@@ -87,6 +88,9 @@ internal sealed class SettingsView : UserControl, IDisposable
         SetResourceReference(BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
         SetResourceReference(ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
         AutomationProperties.SetName(this, "Copilot Voice Settings");
+        AutomationProperties.SetAutomationId(status, "VoiceSettingsStatus");
+        status.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(TextBlock.Text)) { Source = status, Mode = BindingMode.OneWay });
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         BuildLayout();
         scope.SelectionChanged += (sender, args) => { if (!loading) LoadScope(); };
         preview.Click += (sender, args) => Observe(PreviewAsync());

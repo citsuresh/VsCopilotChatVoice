@@ -45,14 +45,17 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private readonly VersionChoice detailedChoice = new VersionChoice { Content = "Detailed", GroupName = "ReaderVersion" };
     private readonly VersionChoice conciseChoice = new VersionChoice { Content = "Concise", GroupName = "ReaderVersion" };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 4) };
+    private readonly TextBlock sectionProgress = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4) };
     private readonly TextBlock preferenceNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly TextBlock frameNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly List<Control> controls = new List<Control>();
+    private readonly object forcedTextKey = new object();
     private Run? highlighted;
     private bool following = true;
     private bool frameAvailable;
     private bool disposed;
     private bool highContrast;
+    private bool forcedTheme;
     private long selectionRequest;
     private string? unexpectedError;
 
@@ -85,6 +88,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         AutomationProperties.SetName(this, "Prepared single-reply native voice reader preview");
         Identify(reader, "NativeReaderDocument", "Prepared reply text; select a word to seek");
         IdentifyText(status, "NativeReaderStatus");
+        IdentifyText(sectionProgress, "NativeReaderSectionProgress", AutomationLiveSetting.Off);
         IdentifyText(preferenceNotice, "NativeReaderPreferenceNotice");
         IdentifyText(frameNotice, "NativeReaderFrameNotice");
         // POC arrangement: header (title left, Follow right), version strip top-left, paragraph rail beside the
@@ -102,6 +106,10 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         var settingsButton = new Button();
         AddButton(header, settingsButton, "Settings", "NativeReaderSettings", "\uE713", () => { OpenSettings?.Invoke(); return Task.CompletedTask; });
         DockPanel.SetDock(settingsButton, Dock.Right);
+        // Right-docked children consume space from the right: visual order is Settings, Follow, Close.
+        KeyboardNavigation.SetTabIndex(settingsButton, 0);
+        KeyboardNavigation.SetTabIndex(follow, 1);
+        KeyboardNavigation.SetTabIndex(close, 2);
         header.Children.Add(heading);
         var versionChoices = new StackPanel { Orientation = Orientation.Horizontal };
         var versionStrip = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(2), BorderThickness = new Thickness(1), Child = versionChoices,
@@ -128,7 +136,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         stop.HorizontalAlignment = HorizontalAlignment.Right; stop.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(stop, 2);
         var bottom = new StackPanel();
-        foreach (UIElement item in new UIElement[] { controlRow, status, preferenceNotice }) bottom.Children.Add(item);
+        foreach (UIElement item in new UIElement[] { controlRow, status, sectionProgress, preferenceNotice }) bottom.Children.Add(item);
         var paragraphRail = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0) };
         AutomationProperties.SetAutomationId(paragraphRail, "NativeReaderParagraphNavigation");
         var previousParagraph = new Button();
@@ -197,11 +205,11 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private static void Identify(DependencyObject element, string id, string name)
     { AutomationProperties.SetAutomationId(element, id); AutomationProperties.SetName(element, name); }
 
-    private static void IdentifyText(TextBlock element, string id)
+    private static void IdentifyText(TextBlock element, string id, AutomationLiveSetting live = AutomationLiveSetting.Polite)
     {
         AutomationProperties.SetAutomationId(element, id);
         element.SetBinding(AutomationProperties.NameProperty, new Binding(nameof(TextBlock.Text)) { Source = element, Mode = BindingMode.OneWay });
-        AutomationProperties.SetLiveSetting(element, AutomationLiveSetting.Polite);
+        AutomationProperties.SetLiveSetting(element, live);
     }
 
     // Mark only the originating Checked event, not nested peer events inside its callbacks.
@@ -439,8 +447,9 @@ internal sealed class NativeReaderView : UserControl, IDisposable
             follow.SetResourceReference(Control.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
             follow.BorderThickness = new Thickness(0);
         }
-        ReadingPosition position = controller.Position;        status.Text = unexpectedError ?? controller.Error ?? (phase + " — " + (controller.IsConcise ? "Concise" : "Detailed") +
-            ", section " + (position.Segment + 1) + " of " + Segments.Count + ". " +
+        ReadingPosition position = controller.Position;
+        sectionProgress.Text = "Section " + (position.Segment + 1) + " of " + Segments.Count + ".";
+        status.Text = unexpectedError ?? controller.Error ?? (phase + " — " + (controller.IsConcise ? "Concise" : "Detailed") + ". " +
             (following ? "Following speech." : "Follow suspended.") +
             (phase == ReaderPlaybackPhase.Paused ? " Press Resume to continue." : ""));
         status.SetResourceReference(TextBlock.ForegroundProperty, unexpectedError != null || controller.Error != null ?
@@ -520,11 +529,11 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         return true;
     }
 
-    private object TextKey => highContrast ? SystemColors.WindowTextBrushKey : EnvironmentColors.ToolWindowTextBrushKey;
+    private object TextKey => highContrast ? SystemColors.WindowTextBrushKey : forcedTheme ? forcedTextKey : EnvironmentColors.ToolWindowTextBrushKey;
     private object BackgroundKey => highContrast ? SystemColors.WindowBrushKey : EnvironmentColors.ToolWindowBackgroundBrushKey;
     private object HighlightKey => highContrast ? SystemColors.HighlightBrushKey : EnvironmentColors.MainWindowActiveDefaultBorderBrushKey;
     private object HighlightTextKey => highContrast ? SystemColors.HighlightTextBrushKey : EnvironmentColors.SystemHighlightTextBrushKey;
-    private object ErrorKey => highContrast ? SystemColors.WindowTextBrushKey : EnvironmentColors.ToolWindowTextBrushKey;
+    private object ErrorKey => TextKey;
     private void OnSystemChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(SystemParameters.HighContrast)) return;
@@ -565,6 +574,9 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         if (disposed) return;
         highContrast = systemHighContrast;
         VoiceAppearanceSettings appearance = VoiceRuntimeSettings.Appearance;
+        forcedTheme = !highContrast && (appearance.Theme == 1 || appearance.Theme == 2);
+        if (forcedTheme)
+            Resources[forcedTextKey] = appearance.Theme == 1 ? Brushes.Black : new SolidColorBrush(Color.FromRgb(240, 240, 240));
         SetResourceReference(BackgroundProperty, BackgroundKey);
         SetResourceReference(ForegroundProperty, TextKey);
         reader.SetResourceReference(Control.BackgroundProperty, BackgroundKey);
@@ -581,8 +593,10 @@ internal sealed class NativeReaderView : UserControl, IDisposable
                 foreach (Inline inline in paragraph.Inlines) inline.SetResourceReference(TextElement.ForegroundProperty, TextKey);
         }
         foreach (TextBlock notice in new[] { preferenceNotice, frameNotice }) notice.SetResourceReference(TextBlock.ForegroundProperty, ErrorKey);
+        status.SetResourceReference(TextBlock.ForegroundProperty, unexpectedError != null || controller.Error != null ? ErrorKey : TextKey);
+        sectionProgress.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
         var focusShape = new FrameworkElementFactory(typeof(Rectangle));
-        focusShape.SetValue(Shape.StrokeProperty, new DynamicResourceExtension(TextKey));
+        focusShape.SetBinding(Shape.StrokeProperty, new Binding(nameof(Foreground)) { Source = this });
         focusShape.SetValue(Shape.StrokeDashArrayProperty, new DoubleCollection { 1, 1 });
         focusShape.SetValue(FrameworkElement.MarginProperty, new Thickness(1));
         var focusStyle = new Style(typeof(Control));
@@ -628,7 +642,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
             }
             else if (!highContrast && appearance.Theme == 2)
             {
-                control.Foreground = Brushes.WhiteSmoke;
+                control.Foreground = (Brush)Resources[forcedTextKey];
                 control.Background = new SolidColorBrush(Color.FromRgb(30, 30, 30));
             }
             else

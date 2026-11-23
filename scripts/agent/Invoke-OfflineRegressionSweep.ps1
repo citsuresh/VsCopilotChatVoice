@@ -57,6 +57,7 @@ $specs = [ordered]@{
     '--gesture-probe' = 'dll'
     '--toolbar' = 'dll'
     '--native-reader-probe' = 'dll'
+    '--native-reader-accessibility-probe' = 'dll'
     '--reader-playback-probe' = 'dll'
     '--speech-worker-probe' = 'plain'
     '--pill-probe' = 'plain'

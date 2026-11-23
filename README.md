@@ -2062,6 +2062,53 @@ VoiceType app, Whisper binaries/models, personal settings and session replies ar
 Production microphone/transcription integration remains planned. Read-aloud uses the bundled
 reader and does not require a transcription model.
 
+## Phase 7 bounded native-reader accessibility fixes (2026-11-23; offline)
+
+`NativeReaderView` now gives status, preference/frame notices and focus outlines the same
+foreground as the forced Light/Dark reader palette, instead of the conflicting VS foreground.
+VS/system theme resources still update dynamically and Windows High Contrast still overrides
+forced themes. The unchanged right-docked header renders Settings, Follow, Close left-to-right;
+explicit tab indices now match that measured visual order and keep version choices afterward.
+Section counts remain visible and expose a separate text-bound `NativeReaderSectionProgress`
+automation peer with live setting Off. Status and notices retain their text-bound polite peers;
+existing Starting/Speaking handoff announcements are preserved, while word-only progress and
+counter-only paused navigation do not change live status. Remembered Concise/Detailed selection,
+silent paused version switching and reader keyboard navigation remain covered.
+
+Settings status now has a stable automation ID and text-bound polite live peer, so save and
+failure messages are exposed as accessible status text. Actual Narrator announcements still
+require manual verification; the existing settings route tests successful and failed saves.
+The Settings/native accessibility/native reader subset passes **3 routes / 1,146 assertions**
+in the isolated worktree, including **437** scoped-settings checks.
+
+The unique `NativeReaderAccessibilityRegressionTests.cs` route passes **83 assertions** against
+the actual DLL; the existing native-reader route passes **626** (**709 total**). Tests use owned
+worktree preference paths, measured hidden WPF layout, resolved foreground/focus properties and
+automation peers; they do not show a window, drive VS/clipboard/microphone or prove live Tab or
+screen-reader announcement behavior. The existing route's speech worker uses null output.
+VS MSBuild no-deploy solution build passes; its existing `ChatToolbarIntegration.cs:55`
+VSTHRD010 warning is unchanged. Live VS/Exp, screen-reader, DPI/theme acceptance and the full
+regression sweep remain separate; no installation, activation, staging, commit or push occurred.
+
+### Manual Exp deployment helper
+
+`scripts\agent\Install-ExpVsix.ps1` saves the official uninstall/install/refresh workflow.
+It requires explicit IDE directory, installation ID, VSIX, isolated build output, version and
+extension identity. It first runs the existing strict package guard, refuses running Exp,
+and waits/checks each official process. `-Replace` uninstalls only that verified identity;
+`-WhatIf` validates/previews without starting a process. Every mutation fixes RootSuffix to
+**Exp**. It never closes VS, resets a hive, changes other extensions, installs into main,
+builds or pushes. See `docs\SCRIPTS.md` for the parameterized invocation.
+
+The helper parses and its real-package `-WhatIf` returns `PackageVerified=True` and
+`InstallationAttempted=False`. `tests\Test-ExpVsixDeployment.ps1` passes **21 assertions**
+using the real package guard and fake processes: fixed Exp/identity/quoted-path arguments,
+ordered wait/disposal, nonzero-exit short-circuiting, no-install preview and live/unreadable-instance
+refusals. Run it with explicit `-BinaryDirectory`, `-ExpectedVersion` and `-ExpectedIdentity`.
+Actual deployment/runtime acceptance through this helper is
+not yet verified. Keep automatic deployment disabled; build and obtain explicit Exp deployment
+approval before using it. Main-instance installation remains a separate user action.
+
 ## Build and verify
 
 Requires Windows x64, Visual Studio 2022/2026 with .NET desktop development and
@@ -2076,6 +2123,7 @@ Remove-Item Env:DOTNET_ROOT -ErrorAction SilentlyContinue
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --speech-capabilities-probe .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --settings-probe .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --native-reader-probe .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll
+& .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --native-reader-accessibility-probe .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --reader-playback-probe .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --speech-worker-probe
 & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoice.Reader.Tests.exe --toolbar .\src\VsCopilotChatVoice.VisualStudio\bin\Debug\net48\VsCopilotChatVoice.VisualStudio.dll

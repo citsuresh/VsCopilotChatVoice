@@ -71,8 +71,10 @@ its independent audit remains pending. Phase 3 final work continues separately i
 
 Phase 6 slice B source-links the slice A policies and new default-off persistence/delivery/driver
 adapters into the external Reader. Opt-in factories require an injected preference root, exact-origin
-reply source and acknowledged reader command port. No startup/native feed or speech-entry binding is
-activated; Speaker remains disabled in the toolbar. See slice B below; this is not live acceptance.
+reply source and acknowledged reader command port. Slice D binds that port to the external Reader
+through an exact-opt-in factory and adds an injectable native-event subscription; no startup or
+live native source is selected. Speaker remains disabled in the toolbar. See slices B/D below;
+this is not live acceptance.
 The in-memory captured-reply history foundation from plan section 3 is implemented and reviewed but unused,
 while active Settings/native/source-reuse/production delivery gates remain parked. It enables no reply feed,
 Speaker, queue policy or UI, and is not full Phase 6 acceptance.
@@ -1023,10 +1025,117 @@ The final full serial sweep passes **47 routes / 13,186 assertions**; all earlie
 The current UIA provider count is1,910: its isolation loop checks each available existing binary for
 ten excluded types, so counts vary with the binary layout; protected UIA source is unchanged.
 VSIX forbidden payload/reference checks pass and the manifest is unchanged. Existing default-bin
-Reader packaging remains a caveat; equivalence to the isolated external Reader is not claimed.
+Reader packaging remained a caveat at this historical checkpoint; slice D now selects the explicit
+isolated OutDir for packaged Reader payloads instead of stale default-bin output.
 No speech, microphone, real chat/clipboard/UI interaction, Exp/VS launch, installation, staging,
 commit or push is performed. The extracted unchanged SingleThreadGuard avoids importing recovery
 logic into Reader; all protected capture/pill/insertion/recovery/audio files remain untouched.
+
+### Phase 6 slice D (2026-11-23; offline Reader entry and native-source seams)
+
+- The external `ReaderWindow.BindReplyDelivery` factory composes `ReaderReplyBinding` with the
+  existing `ReplyPolicyRuntime`, `ReplyDeliveryAdapter` and `ReplyPolicyDriver`. Only exact injected
+  opt-in `1` enables it; it must be bound while stopped, before legacy autoplay. Unbound constructors,
+  command-line startup, toolbar behavior and manifest version remain unchanged. No environment
+  variable alone activates this composition, and no real native provider is selected.
+- `BindNativeReplyDelivery` accepts an injected `INativeReplyEvents` provider. The gated
+  `NativeReplySubscription` snapshots completed variants through the existing catalog validation,
+  queues at most 128 accepted events and marshals delivery onto the Reader dispatcher. It preserves
+  ordering and reports origin/completion/validation/capacity refusals without reply content.
+  Synchronous startup replay is retained until a consumer attaches; disposal and faults unsubscribe.
+- Reader entry commands reuse existing Start/Pause/Resume/Stop. Acknowledgements require the
+  actual speech state, not command submission; completions and failures retain reply generations.
+  The existing heartbeat drives bounded policy deadlines and visible failures. Shutdown detaches
+  after acknowledged Stop or after the external speech instance has actually been disposed, without
+  erasing a timeout/failure reason. Immediate policy preserves its existing pause latch.
+- Delivered variants are prepared in memory with the existing validated document builder before
+  replacing presentation. Remembered Concise/Detailed uses the existing preference file; absent
+  Concise never changes saved intent. Switching the current reply's version stays paused at the
+  matching section, and its pause is forwarded to policy. Play/Pause/Stop route through policy only
+  for the opted-in composition. No automatic reopen, toolbar Speaker activation or live dictation
+  signal source is added; modelled capture/read-aloud-stop signals remain injectable.
+- An explicit isolated build OutDir now supplies both packaged Reader files; normal builds retain
+  their existing default path. Runtime payload remains only the VSIX DLL/pkgdef and Reader exe/config,
+  plus required packaging metadata. Verify packaged hashes against the isolated output; no Capture,
+  NAudio, runner, pill, launcher, controller or models may enter the VSIX.
+
+New speech-free fake routes (no second argument):
+
+| Route | Assertions |
+| --- | ---: |
+| `--reader-reply-binding-probe` | 56 |
+| `--native-reply-subscription-probe` | 25 |
+
+These cover default-Off/no past replay, generation/state acknowledgements, pause/version intent,
+ordering/deduplication, policy switching, shutdown timeouts, corrupt/IO/access-denied preference
+fallback without modifying saved bytes, delayed/disposed callbacks, native
+snapshot mutation, bounded backlog and scheduler/consumer faults. Preference tests use owned
+temporary directories only. Existing driver integration remains107; existing reader integration
+continues to cover remembered selection and paused current-reply switching. The serial runner now
+registers **51 offline routes**. One final complete serial sweep after the last code edit passes
+**14,037 assertions**; fresh isolated no-deploy Rebuild passes with zero new warnings. Independent
+review identified the preference fallback regression, the approved fix was applied, and the focused
+recheck found no significant issues. Strict VSIX entry allowlist, all four runtime-file build hashes,
+forbidden assembly references and manifest prefix **60,80,97** pass; version remains **0.5.16**.
+UIA-provider isolation count is now2,021 because the binary type inventory includes the new seams.
+The known toolbar VSTHRD010:55 is unrelated. No live VS/Exp, audible speech, microphone,
+chat, clipboard, Send, installation, staging, commit or push is authorized by this slice.
+
+Final slice D serial counts (all routes passed):
+
+| Route | Assertions |
+| --- | ---: |
+| `--reader-reply-binding-probe` | 56 |
+| `--native-reply-subscription-probe` | 25 |
+| `--input-insertion-coordinator-probe` | 301 |
+| `--speaker-persistence-probe` | 77 |
+| `--reply-delivery-probe` | 34 |
+| `--playback-driver-probe` | 107 |
+| `--recovery-clipboard-probe` | 53 |
+| `--reply-queue-probe` | 533 |
+| `--automatic-playback-probe` | 177 |
+| `--speaker-state-probe` | 89 |
+| `--input-pill-probe` | 275 |
+| `--input-pill-isolation-probe` | 223 |
+| `--input-read-aloud-probe` | 61 |
+| `--input-capture-wiring-probe` | 219 |
+| `--input-backend-probe` | 426 |
+| `--input-wiring-probe` | 221 |
+| `--input-foundation-probe` | 203 |
+| `--input-capture-probe` | 214 |
+| `--input-commit-probe` | 198 |
+| `--input-target-probe` | 55 |
+| `--input-recovery-probe` | 324 |
+| `--input-helper-probe` | 66 |
+| `--input-clipboard-probe` | 43 |
+| `--input-surface-probe` | 33 |
+| `--input-insertion-adapter-probe` | 563 |
+| `--input-uia-provider-probe` | 2,021 |
+| `--input-uia-paste-probe` | 363 |
+| `--voice-runner-probe` | 193 |
+| `--capture-probe` | 250 |
+| `--transcription-probe` | 96 |
+| `--settings-probe` | 432 |
+| `--gesture-probe` | 209 |
+| `--toolbar` | 62 |
+| `--native-reader-probe` | 626 |
+| `--reader-playback-probe` | 220 |
+| `--speech-worker-probe` | 110 |
+| `--pill-probe` | 155 |
+| `--pill-window-probe` | 111 |
+| `--pill-host-probe` | 88 |
+| `--pill-host-protocol-probe` | 265 |
+| `--pill-anchor-probe` | 35 |
+| `--pill-measure-probe` | 63 |
+| `--pill-style-probe` | 25 |
+| `--speech-options-probe` | 422 |
+| `--reply-history-probe` | 651 |
+| `--speech-capabilities-probe` | 152 |
+| `--bridge-probe` | 209 |
+| `--contracts-probe` | 136 |
+| `--reader-model-probe` | 379 |
+| `reader-self-test` | 1,868 |
+| `reader-integration` | 320 |
 
 ### Phase 5 slice 7 (2026-11-22; capture pill isolation and short-recording fix, fixed offline only)
 

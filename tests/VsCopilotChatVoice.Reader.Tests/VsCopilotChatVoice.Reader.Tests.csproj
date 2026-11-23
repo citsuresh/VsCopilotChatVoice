@@ -17,6 +17,8 @@
     <Compile Include="..\..\src\Shared\ReplyDeliveryAdapter.cs" Link="Shared\ReplyDeliveryAdapter.cs" />
     <Compile Include="..\..\src\Shared\ReplyPolicyDriver.cs" Link="Shared\ReplyPolicyDriver.cs" />
     <Compile Include="..\..\src\Shared\ReplyPolicyRuntime.cs" Link="Shared\ReplyPolicyRuntime.cs" />
+    <Compile Include="..\..\src\Shared\ReaderReplyBinding.cs" Link="Shared\ReaderReplyBinding.cs" />
+    <Compile Include="..\..\src\Shared\NativeReplySubscription.cs" Link="Shared\NativeReplySubscription.cs" />
     <Compile Include="..\..\src\Shared\SpeechOptions.cs" Link="Shared\SpeechOptions.cs" />
     <Compile Include="..\..\src\Shared\SpeechCapabilities.cs" Link="Shared\SpeechCapabilities.cs" />
     <Compile Include="..\..\src\Shared\SpeechCapabilityQuery.cs" Link="Shared\SpeechCapabilityQuery.cs" />

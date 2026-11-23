@@ -20,10 +20,11 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
+using VsCopilotChatVoice.History;
 
 namespace ReadAlongTrial
 {
-    public sealed class ReaderWindow : Window
+    public sealed class ReaderWindow : Window, IReaderReplyEntryPoint
     {
         private readonly SpeechSynthesizer speech = new SpeechSynthesizer();
         private readonly RichTextBox reader = new RichTextBox();
@@ -34,10 +35,10 @@ namespace ReadAlongTrial
         private readonly Button followButton = new Button();
         private readonly RadioButton conciseChoice;
         private readonly RadioButton detailedChoice;
-        private readonly FlowDocument detailedDocument;
-        private readonly FlowDocument conciseDocument;
-        private readonly List<Segment> detailedSegments;
-        private readonly List<Segment> conciseSegments;
+        private FlowDocument detailedDocument;
+        private FlowDocument conciseDocument;
+        private List<Segment> detailedSegments;
+        private List<Segment> conciseSegments;
         private bool concise;
         private readonly TranslateTransform entranceOffset = new TranslateTransform();
         private List<Segment> segments;
@@ -53,6 +54,12 @@ namespace ReadAlongTrial
         private readonly string statusPath;
         private readonly DispatcherTimer heartbeat;
         private string phase = "ready";
+        private ReaderReplyRuntime replyRuntime;
+        private NativeReplySubscription nativeReplies;
+        private long replyGeneration;
+        private Action<ReaderEntrySignal> replyStateChanged;
+        private ReaderEntryState? deliveredState;
+        private bool loadingReply;
 
         [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
         private static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -114,7 +121,7 @@ namespace ReadAlongTrial
             play.Width = 42; play.Height = 42; transport.Children.Add(play);
             Button next = MakeButton("Next sentence", "NextSentence", delegate { Navigate(1, false); });
             next.Margin = new Thickness(10, 0, 0, 0); transport.Children.Add(next);
-            Button stop = MakeButton("Stop", "StopSpeech", delegate { Stop(); });
+            Button stop = MakeButton("Stop", "StopSpeech", delegate { if (replyRuntime == null) Stop(); else replyRuntime.Policy.Driver.Stop(); });
             stop.HorizontalAlignment = HorizontalAlignment.Right;
             Grid.SetColumn(stop, 2); controls.Children.Add(stop);
             status.Foreground = Brushes.DarkSlateGray; status.FontSize = 11; status.TextWrapping = TextWrapping.Wrap;
@@ -178,14 +185,103 @@ namespace ReadAlongTrial
             };
             speech.SpeakProgress += OnProgress;
             speech.SpeakCompleted += OnCompleted;
+            speech.StateChanged += delegate { if (replyRuntime != null && !closed) Dispatcher.BeginInvoke(new Action(PublishReplyState)); };
             speech.SetOutputToDefaultAudioDevice();
             UpdatePlaybackButton(); UpdateFollow();
             status.Text = "Ready. Click a word or use the arrows, then Play. Uses your Windows default voice.";
             heartbeat = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            heartbeat.Tick += delegate { WriteStatus(); };
-            Loaded += delegate { AnimateEntrance(); heartbeat.Start(); Start(); };
+            heartbeat.Tick += delegate
+            {
+                WriteStatus();
+                if (replyRuntime != null)
+                {
+                    replyRuntime.Tick();
+                    if (replyRuntime.Policy.Driver.Failure != null) status.Text = "Reply playback failed: " + replyRuntime.Policy.Driver.Failure;
+                }
+            };
+            Loaded += delegate { AnimateEntrance(); heartbeat.Start(); if (replyRuntime == null) Start(); };
             Closing += OnClosing;
-            Closed += delegate { closed = true; heartbeat.Stop(); activePrompt = null; speech.SpeakAsyncCancelAll(); speech.Dispose(); phase = "closed"; WriteStatus(); };
+            Closed += delegate
+            {
+                if (replyRuntime != null) replyRuntime.Dispose();
+                if (nativeReplies != null) nativeReplies.Dispose();
+                heartbeat.Stop(); activePrompt = null; speech.SpeakAsyncCancelAll(); speech.Dispose();
+                if (replyRuntime != null) replyRuntime.ReaderDisposed();
+                closed = true; phase = "closed"; WriteStatus();
+            };
+        }
+
+        internal ReaderReplyRuntime BindReplyDelivery(string optIn, string preferenceRoot, string solution,
+            CapturedConversationIdentity origin, IReplyPlaybackClock clock, ICompletedReplySource source, Action<ReplyDeliveryStatus> report)
+        {
+            Dispatcher.VerifyAccess();
+            if (optIn != "1") return null;
+            if (replyRuntime != null || activePrompt != null || closing || closed)
+                throw new InvalidOperationException("Reply delivery requires an unbound, stopped Reader.");
+            replyRuntime = ReaderReplyRuntime.Create(optIn, preferenceRoot, solution, origin, clock, source, this, report);
+            return replyRuntime;
+        }
+
+        internal ReaderReplyRuntime BindNativeReplyDelivery(string optIn, string preferenceRoot, string solution,
+            CapturedConversationIdentity origin, IReplyPlaybackClock clock, INativeReplyEvents source, Action<ReplyDeliveryStatus> report)
+        {
+            Dispatcher.VerifyAccess();
+            if (optIn != "1") return null;
+            var subscription = NativeReplySubscription.Create(optIn, origin, source,
+                action => Dispatcher.BeginInvoke(action), reason => { status.Text = "Reply delivery refused: " + reason; })!;
+            try
+            {
+                ReaderReplyRuntime runtime = BindReplyDelivery(optIn, preferenceRoot, solution, origin, clock, subscription, report);
+                nativeReplies = subscription; return runtime;
+            }
+            catch { subscription.Dispose(); throw; }
+        }
+
+        event Action<ReaderEntrySignal> IReaderReplyEntryPoint.StateChanged
+        { add { Dispatcher.VerifyAccess(); replyStateChanged += value; } remove { Dispatcher.VerifyAccess(); replyStateChanged -= value; } }
+
+        void IReaderReplyEntryPoint.LoadAndStart(CapturedReply reply, long generation)
+        {
+            Dispatcher.VerifyAccess();
+            if (closing || closed || speech.State != SynthesizerState.Ready)
+                throw new InvalidOperationException("The Reader has not acknowledged stopped speech.");
+            FlowDocument Document() => new FlowDocument { PagePadding = new Thickness(2, 0, 15, 5), FontSize = 12, FontFamily = new FontFamily("Segoe UI") };
+            bool preferred = ReaderReplyDocuments.LoadPreference(() => ReplyVersionPreference.Load(preferencePath), ShowPreferenceNotice);
+            ReaderReplyDocuments prepared = ReaderReplyDocuments.Prepare(reply, preferred, Document);
+            FlowDocument detailed = prepared.Detailed, shortDocument = prepared.Concise;
+            List<Segment> full = prepared.DetailedSegments, brief = prepared.ConciseSegments;
+            loadingReply = true;
+            try
+            {
+                ClearHighlight(); detailedDocument = detailed; detailedSegments = full; conciseDocument = shortDocument; conciseSegments = brief;
+                concise = prepared.UseConcise; segments = concise ? brief : full; reader.Document = concise ? shortDocument : detailed;
+                index = 0; positionOffset = 0; promptOffset = 0; phase = "stopped"; replyGeneration = generation; deliveredState = null;
+                conciseChoice.IsEnabled = brief != null; conciseChoice.IsChecked = concise; detailedChoice.IsChecked = !concise;
+                if (preferred && brief == null) ShowPreferenceNotice("No Concise version supplied. Showing Detailed; your saved Concise choice is unchanged.");
+            }
+            finally { loadingReply = false; }
+            Start();
+        }
+        void IReaderReplyEntryPoint.Pause(long generation)
+        {
+            Dispatcher.VerifyAccess();
+            replyGeneration = generation;
+            if (phase != "paused" && activePrompt != null) { speech.Pause(); phase = "paused"; }
+            deliveredState = null; WriteStatus();
+        }
+        void IReaderReplyEntryPoint.Resume(long generation) { Dispatcher.VerifyAccess(); replyGeneration = generation; deliveredState = null; Start(); }
+        void IReaderReplyEntryPoint.Stop(long generation) { Dispatcher.VerifyAccess(); replyGeneration = generation; deliveredState = null; Stop(); }
+
+        private void PublishReplyState()
+        {
+            if (replyStateChanged == null || replyGeneration == 0 || closed || loadingReply) return;
+            ReaderEntryState? state = phase == "error" ? ReaderEntryState.Failed : phase == "finished" ? ReaderEntryState.Finished :
+                phase == "stopped" && speech.State == SynthesizerState.Ready ? ReaderEntryState.Stopped :
+                phase == "paused" && (activePrompt == null || speech.State == SynthesizerState.Paused) ? ReaderEntryState.Paused :
+                phase == "speaking" && speech.State == SynthesizerState.Speaking ? ReaderEntryState.Speaking : (ReaderEntryState?)null;
+            if (state == null || state == deliveredState) return;
+            deliveredState = state;
+            replyStateChanged?.Invoke(new ReaderEntrySignal(replyGeneration, state.Value));
         }
 
         private void AnimateEntrance()
@@ -275,7 +371,7 @@ namespace ReadAlongTrial
 
         private void SwitchVersion(bool useConcise)
         {
-            if (closing || closed || concise == useConcise) return;
+            if (closing || closed || loadingReply || concise == useConcise) return;
             if (useConcise && conciseSegments == null) throw new InvalidOperationException("No Concise version supplied for this reply.");
             string section = segments[index].Id;
             CancelSpeech(); ClearHighlight();
@@ -350,6 +446,12 @@ namespace ReadAlongTrial
         private void TogglePlayback()
         {
             if (closing || closed) return;
+            if (replyRuntime != null)
+            {
+                if (replyRuntime.Policy.Driver.Phase == ReplyPlaybackPhase.Playing) replyRuntime.Policy.Driver.Pause();
+                else replyRuntime.Policy.Driver.Resume();
+                return;
+            }
             if (phase == "speaking") PauseResume();
             else Start();
         }
@@ -505,6 +607,7 @@ namespace ReadAlongTrial
         private void WriteStatus()
         {
             UpdatePlaybackButton();
+            PublishReplyState();
             if (String.IsNullOrEmpty(statusPath)) return;
             string anchor = index >= 0 && index < segments.Count ? segments[index].Id : "";
             string word = activeWord == null ? "" : activeWord.Display.Text;

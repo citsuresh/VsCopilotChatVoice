@@ -28,6 +28,8 @@
     <Compile Include="..\Shared\ReplyDeliveryAdapter.cs" Link="Shared\ReplyDeliveryAdapter.cs" />
     <Compile Include="..\Shared\ReplyPolicyDriver.cs" Link="Shared\ReplyPolicyDriver.cs" />
     <Compile Include="..\Shared\ReplyPolicyRuntime.cs" Link="Shared\ReplyPolicyRuntime.cs" />
+    <Compile Include="..\Shared\ReaderReplyBinding.cs" Link="Shared\ReaderReplyBinding.cs" />
+    <Compile Include="..\Shared\NativeReplySubscription.cs" Link="Shared\NativeReplySubscription.cs" />
     <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
   </ItemGroup>
   <ItemGroup>

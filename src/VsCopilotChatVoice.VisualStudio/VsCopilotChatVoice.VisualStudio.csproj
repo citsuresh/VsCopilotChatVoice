@@ -11,6 +11,8 @@
     <VsixDeployOnDebug>false</VsixDeployOnDebug>
     <IncludeAssemblyInVSIXContainer>true</IncludeAssemblyInVSIXContainer>
     <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
+    <ReaderPayloadDirectory Condition="'$(OutDir)' != ''">$(OutDir)</ReaderPayloadDirectory>
+    <ReaderPayloadDirectory Condition="'$(ReaderPayloadDirectory)' == ''">..\VsCopilotChatVoice.Reader\bin\$(Configuration)\net48\</ReaderPayloadDirectory>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Runtime.Serialization" />
@@ -43,7 +45,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Update="source.extension.vsixmanifest" SubType="Designer" />
-    <Content Include="..\VsCopilotChatVoice.Reader\bin\$(Configuration)\net48\VsCopilotChatVoice.Reader.exe" Link="Reader\VsCopilotChatVoice.Reader.exe" IncludeInVSIX="true" />
-    <Content Include="..\VsCopilotChatVoice.Reader\bin\$(Configuration)\net48\VsCopilotChatVoice.Reader.exe.config" Link="Reader\VsCopilotChatVoice.Reader.exe.config" IncludeInVSIX="true" />
+    <Content Include="$(ReaderPayloadDirectory)VsCopilotChatVoice.Reader.exe" Link="Reader\VsCopilotChatVoice.Reader.exe" IncludeInVSIX="true" />
+    <Content Include="$(ReaderPayloadDirectory)VsCopilotChatVoice.Reader.exe.config" Link="Reader\VsCopilotChatVoice.Reader.exe.config" IncludeInVSIX="true" />
   </ItemGroup>
 </Project>

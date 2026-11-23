@@ -47,7 +47,7 @@ internal sealed class ReplyPolicyDriver : IDisposable
     private readonly Queue<ReplyReaderSignal> signals = new Queue<ReplyReaderSignal>();
     private ReplyPlaybackDecision? sent;
     private long readerGeneration;
-    private bool pumping, closing, disposed;
+    private bool pumping, closing, disposed, verifiedStopped = true;
 
     private ReplyPolicyDriver(CapturedConversationIdentity origin, IReplyPlaybackClock clock, IReplyPlaybackReader reader)
     {
@@ -159,10 +159,11 @@ internal sealed class ReplyPolicyDriver : IDisposable
             switch (decision.Action)
             {
                 case ReplyPlaybackAction.Start:
+                    verifiedStopped = false;
                     CapturedReply reply = policy.Current ?? throw new InvalidOperationException("The selected reply was not retained.");
                     reader.Start(reply, decision); break;
                 case ReplyPlaybackAction.Pause: reader.Pause(decision); break;
-                case ReplyPlaybackAction.Resume: reader.Resume(decision); break;
+                case ReplyPlaybackAction.Resume: verifiedStopped = false; reader.Resume(decision); break;
                 case ReplyPlaybackAction.Stop: reader.Stop(decision); break;
                 default: throw new InvalidOperationException("Unknown reader operation.");
             }
@@ -192,15 +193,21 @@ internal sealed class ReplyPolicyDriver : IDisposable
                 return;
             }
             sent = null;
+            if (signal.Action == ReplyPlaybackAction.Stop) verifiedStopped = true;
             decision = policy.Acknowledge(signal.CommandId);
         }
-        else if (signal.Kind == ReplyReaderSignalKind.Completed) decision = policy.Complete(signal.Generation);
+        else if (signal.Kind == ReplyReaderSignalKind.Completed)
+        {
+            decision = policy.Complete(signal.Generation);
+            if (signal.Generation == readerGeneration && decision.Reason != "LateCompletion") verifiedStopped = true;
+        }
         else
         {
             decision = policy.ReaderFailed(signal.Generation);
             if (decision.Reason != "LateFailure") Failure = "ReaderFailed";
         }
         Enqueue(decision);
+        if (closing && verifiedStopped && policy.Phase == ReplyPlaybackPhase.Failed) Detach();
     }
 
     public void Dispose()
@@ -208,8 +215,18 @@ internal sealed class ReplyPolicyDriver : IDisposable
         thread.Enter();
         if (disposed || closing) return;
         closing = true;
+        if (verifiedStopped && policy.Phase == ReplyPlaybackPhase.Failed) { Detach(); return; }
         Pump(policy.Stop());
         if (!disposed && policy.Phase == ReplyPlaybackPhase.Stopped) Detach();
+    }
+
+    // The external host calls this only after disposing its speech instance, including a timed-out Stop.
+    internal void ReaderDisposed()
+    {
+        thread.Enter();
+        if (disposed) return;
+        if (!closing) throw new InvalidOperationException("Reader shutdown has not been requested.");
+        Detach();
     }
 
     private void Detach()

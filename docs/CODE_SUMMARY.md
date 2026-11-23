@@ -160,7 +160,8 @@ scoped speech/audio/appearance state; Mic and Speaker remain disabled and speech
 | `SettingsView` | `src\VsCopilotChatVoice.VisualStudio\SettingsView.cs` | Scoped WPF settings editor with inheritance/clear/reset, voice/rate/volume Preview/Stop, audio policy and appearance controls. Hold key is editable in Global/Solution scope and applied at gated package startup; temporary Window scope is read-only for this restart-only choice. |
 | `AudioPolicy` | `src\VsCopilotChatVoice.VisualStudio\AudioPolicy.cs` | External Core Audio session duck/suppress policy with VS/worker exclusion, per-session restoration and partial-failure rollback. |
 
-Captured-history source is compiled into VSIX and Tests, not Reader, and has no feed/UI/audio consumer.
+Captured-history source is compiled into VSIX, external Reader and Tests. Slice D adds an opt-in
+external Reader consumer; the VSIX has no production reply-feed consumer.
 
 | Symbol | File | Responsibility |
 | --- | --- | --- |
@@ -168,7 +169,8 @@ Captured-history source is compiled into VSIX and Tests, not Reader, and has no 
 | `CapturedReplyCatalog` / `CaptureReplyResult` | `src\Shared\CapturedReplyCatalog.cs` | Locked in-memory catalog: ordered bounded append, exact stable-ID dedup/conflict/capacity outcomes, explicit selection/manual-arrival flags, clear/disposal and no persistence/eviction. Future callers must surface refusals. |
 
 Phase6 slice B sources and their slice A policies compile into external Reader and Tests, not VSIX.
-Default-off injected factories add no startup/native feed/speech activation. Existing UI/default behavior stays unchanged.
+Slice D adds external Reader entry and injected native-event seams; default-off factories still add
+no startup/native feed activation. Existing unbound UI/default behavior stays unchanged.
 
 | Symbol | File | Responsibility |
 | --- | --- | --- |
@@ -178,9 +180,13 @@ Default-off injected factories add no startup/native feed/speech activation. Exi
 | `ReplyPolicyRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReplyPolicyRegressionTests.cs` | Fake-only queue533/automatic177/Speaker89 routes; isolated memory preferences, actual external Reader policy presence and VSIX exclusion. No live proof. |
 | `SpeakerPreferences` | `src\Shared\SpeakerPreferences.cs` | Exact opt-in storage port, pinned injected directory root, atomic ScopedSettingsStore persistence without legacy import, read-only missing-file behavior, corruption propagation and Speaker-only global/solution patches. |
 | `ReplyDeliveryAdapter` / `ICompletedReplySource` | `src\Shared\ReplyDeliveryAdapter.cs` | Gated source subscription with per-event source/input origin fences, caller-completion checks, explicit catalog admission statuses, bounded catalog semantics and late-callback disposal. No authoritative native event implementation. |
-| `ReplyPolicyDriver` / `IReplyPlaybackReader` / `ReplyReaderSignal` | `src\Shared\ReplyPolicyDriver.cs` | Serialized bounded command/signal dispatch into reader entry-point port; generation/command/action acknowledgement fences, completion/failure, existing capture signals and Tick deadlines; close awaits verified Stop. Actual reader entry binding remains pending. |
+| `ReplyPolicyDriver` / `IReplyPlaybackReader` / `ReplyReaderSignal` | `src\Shared\ReplyPolicyDriver.cs` | Serialized bounded command/signal dispatch into reader entry-point port; generation/command/action acknowledgement fences, completion/failure, existing capture signals and Tick deadlines; close awaits verified Stop or externally confirmed speech-instance disposal. Failed-but-verified-stopped close detaches without clearing Failure. |
 | `ReplyPolicyRuntime` | `src\Shared\ReplyPolicyRuntime.cs` | Default-off external composition of real injected Speaker storage, same-origin reply admission and driver; confirmed preference changes before policy adoption, no past-reply replay, cleanup on failed construction. No CLI/UI activation. |
 | `ReplyIntegrationRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReplyIntegrationRegressionTests.cs` | Isolated persistence77, fake delivery34 and driver107; actual Reader inert-factory and VSIX isolation checks, no real preferences/speech/chat. |
+| `ReaderReplyBinding` / `IReaderReplyEntryPoint` / `ReaderEntrySignal` / `ReaderReplyRuntime` | `src\Shared\ReaderReplyBinding.cs` | External Reader-only exact-opt-in policy composition and verified entry-state/generation mapping; forwards user version pause and retains bindings through Stop acknowledgement or actual entry disposal. No VSIX compilation. |
+| `ReaderReplyDocuments` | `src\Shared\ReaderReplyBinding.cs` | In-memory paired-document preparation through the existing validated Reader schema; section correlation, remembered variant intent and absent-Concise fallback before presentation replacement. |
+| `NativeReplySubscription` / `INativeReplyEvents` | `src\Shared\NativeReplySubscription.cs` | Provider-injected completed-event subscription, origin/validation fences, defensive snapshots, bounded dispatcher backlog and explicit content-free refusals/disposal. No concrete live provider or default subscription. |
+| `ReaderReplyBindingRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderReplyBindingRegressionTests.cs` | Speech-free binding56 and native-subscription25 routes with fake clocks/entries/events/dispatchers, preference-error fallback and uniquely owned preference directories. |
 
 ### VsCopilotChatVoice.InputController
 

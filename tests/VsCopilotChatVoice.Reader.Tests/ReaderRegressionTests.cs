@@ -481,6 +481,8 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--reader-reply-binding-probe") return ReaderReplyBindingRegressionTests.Run(false);
+        if (args.Length == 1 && args[0] == "--native-reply-subscription-probe") return ReaderReplyBindingRegressionTests.Run(true);
         if (args.Length == 1 && args[0] == "--input-insertion-coordinator-probe") return InputInsertionCoordinatorRegressionTests.Run();
         if (args.Length == 2 && args[0] == "--speaker-persistence-probe") return ReplyIntegrationRegressionTests.Run("speaker", args[1]);
         if (args.Length == 2 && args[0] == "--reply-delivery-probe") return ReplyIntegrationRegressionTests.Run("delivery", args[1]);

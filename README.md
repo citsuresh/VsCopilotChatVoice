@@ -33,7 +33,7 @@ verified and committed locally as `bdb1328`, not pushed. The independently audit
 (0.4.3, checkpoint `556fdd9`) adds a single-reply playback controller and actual-DLL regression route.
 The parent verified frozen 0.4.3 and 0.4.5 packages in Exp. Native 0.4.8 selection/persistence verification
 is parked after two final-run failures; its package is preserved outside the repository, not installed.
-Installed Exp is 0.5.9 (Exp hive only, main instance untouched). 0.5.8 added separately gated offline input IPC and 0.5.9 quiets its idle reconnect logging (below).
+Installed Exp is now 0.5.16 (final integrated preview candidate; see the final verification section below). Main-instance installation remains untouched. Historical 0.5.8 added separately gated offline input IPC and 0.5.9 quieted its idle reconnect logging (below).
 Current source retains the independently reviewed external speech-option boundary and captured-history
 foundation, and now activates the Settings button through scoped speech/audio/appearance runtime settings.
 The external worker remains the speech boundary; Mic and Speaker remain disabled. Settings is a dockable tool window
@@ -2411,6 +2411,114 @@ native accessibility83 and native reader626. Actual-DLL tests cover inactive/def
 invalid-root refusal, process-environment selection, missing-read/no-import and isolated global/
 solution persistence. Shared defaults are inspected without reading or writing their files.
 This isolation does not enable microphone, insertion, reply delivery or automatic playback.
+
+### Final integrated offline candidate verification
+
+The integrated committed code baseline `110a629` passes a fresh Visual Studio MSBuild
+Debug Rebuild with deployment disabled and all 59 serial offline routes: **14,668 assertions**.
+The separate real-helper/fake-process deployment suite passes **23 assertions**; it performs
+no installation. The only build warning is the unchanged toolbar VSTHRD010 warning.
+The registered snapshot comparator confirms byte-exact main/build inputs across 118 source,
+57 test and 15 script files; the root solution hash also matches. Initial main/worktree byte
+differences, despite an empty Git content diff, were corrected by copying the existing main files without normalization, followed
+by another Rebuild and the complete sweep. Both sweeps pass the same measured assertion total.
+
+The final isolated package is **576,750 bytes**, version **0.5.16**. Its strict eight-entry
+allowlist, four runtime payloads, forbidden-reference check and manifest prefix `60,80,97`
+pass. These are the final byte-exact candidate's SHA-256 values, not earlier E/F/G packages:
+
+| Payload | SHA-256 |
+| --- | --- |
+| VSIX DLL | `89D7F4C1DB39C1690A2D00AD2515A1599AA51A9E349CD58D1F8B574EB7DB2061` |
+| VSIX pkgdef | `A9D0B4BA8F93EF6A70693E87D3145BDB47E8DA3E64C7F110B2E7CCF6C9067651` |
+| Bundled Reader | `00106D3F765BAC49002BA99210ABA9E8F6678174D5351706C5F7D7D82AECA246` |
+| Reader configuration | `051099983B896673909E01A1F631B6652ABB88DA95C9F06F3EFEF4BE033091FA` |
+
+#### Final-candidate Exp preview checks (2026-11-23)
+
+- Official Exp-only uninstall, install and configuration refresh each exit zero. Installed
+  identity/version and all four payload hashes match this exact candidate.
+- A fresh owned Exp displays the real native prepared-fixture reader. Actual Concise and
+  Detailed selections remain Paused and persist to the isolated reader preference file.
+  Explicit close/menu reopen displays Stopped/Detailed without creating a speech worker.
+- Physical Tab/Enter from Settings reaches Follow, then Close; the resulting Follow status
+  change and reader disappearance are verified. Physical Escape from an explicitly focused
+  Detailed control also hides the reader. This does not prove recovery-form Escape or chat-input
+  focus return. Playback status and section progress expose separate, current accessible names.
+- The real Settings UI saves Light (`theme=1`) and Dark (`theme=2`) to the private Global XML;
+  its accessible status reports `Saved to Global defaults.` Shared settings (six files) and
+  the shared reader-preference existence/hash match the baseline taken before final-G deployment.
+  This baseline does not retrospectively cover earlier F/G configuration operations.
+- Graceful Exp exit is zero; independent process enumeration finds no owned Exp/controller
+  or their children. The temporary launch harness could not collect the controller exit code
+  after retirement and reported a verification error; controller stderr is empty. No exit-zero
+  claim is made for that controller. The closed-writer activity log has six exact package entries,
+  zero package errors.
+- Speech was configured silent, and no microphone, transcription, insertion or Send was
+  exercised. Optional live Mic metadata checking did not establish toolbar attachment and
+  remains unaccepted; no cause is inferred from that bounded lookup/timeout.
+
+The screenshot command reports the current 150% scale, but this session's filesystem provider
+cannot display image bytes. The owned crop was deleted. Visual colour/contrast, Narrator,
+multiple DPI scales, system High Contrast and non-activating recovery-window reachability
+remain manual/unverified; saving a theme or reading accessibility names does not prove them.
+
+Offline success is not final Phase 7 acceptance: authoritative production reply delivery,
+a concrete reopen host, real-chat version correlation and the manual hardware/accessibility
+gates remain unproved. Main-instance installation is reserved for the user's final action;
+no push is requested.
+
+### Delivery-batch skill retrospective (2026-11-23)
+
+This closes the verified integration/Exp-preview batch, not the outstanding Phase 7 release
+gates. Skills v31 maintenance was already reviewed and committed locally as `783b2f6` in the
+skills repository; the recorded sender266/watcher19 checks passed. No further core-skill or
+toolkit changes are applied by this retrospective, and no repository is pushed.
+
+| Skill | Verified activities / feedback | Next planned activity, not yet performed |
+| --- | --- | --- |
+| agent-orchestrator v31 | Scoped the other VS instance/worktree, tracked watchers, granted only needed one-time edits, verified Steer, and checked actual diffs/builds instead of trusting a completion footer. V2 visibility failure recovered through tracked V1; cause not established. | Reuse bounded tracked watchers and fresh progress/result correlation for any next approved implementation slice; keep estimates separate from completion evidence. |
+| ui-navigation-orchestrator v8 | Directed native Reader/Settings navigation without an expensive whole-application bootstrap or invented navigation tree. Confirmed the actual menu route and resulting panes. | Record only genuinely confirmed target-app routes when a reusable cache is needed; do not infer unvisited branches or bootstrap without approval. |
+| ui-interaction v23 | Retained exact-executable/capability verification; used green session/red input indicators, owned HWND rediscovery, state reads and explicit result checks. Physical header Tab/Enter and reader Escape were verified by their effects. Indicators stopped and the unreadable owned crop deleted. | Manual visual/Narrator/DPI/recovery acceptance remains necessary. Use explicit foreground recovery, fresh state and supported Name/AutomationId/type filters; never infer success from dispatched input. |
+| project-memory-management-graph | Queried registered graphs before symbol investigation, then checked source where locations were stale. New preview-factory details and shifted settings definitions were not reliably represented; a missing graph answer is not absent source. Protected graph/instruction dirt was preserved. | Refresh structural graphs only through the approved wrapper and a separately safe update; keep current verification in project state and confirmed flows in KEY_FLOWS. |
+| read-aloud | Current-chat opt-in and ready-handoff ordering were maintained; summaries belong after preparation/validation, immediately before the ready question/reply. Product silent-speech testing is separate from chat TTS. | Use the active handoff protocol for the required dashboard confirmation and any genuinely blocked final reply; do not speak during unfinished preparation or reset mode implicitly. |
+| push-notifications v5 | Approved generic repository prefix, blocker-only consent, fixed-text sender and one requested test. Server acceptance is recorded; phone/MacroDroid delivery remains unverified. No automatic resend or subtask-completion alert. | Send one generic alert only when actual user intervention blocks the overall task; optionally verify that specific phone receipt if requested. |
+
+Mechanical verification reused the existing snapshot, sweep, package, deployment and activity
+helpers plus the native file-copy utility; no new repository script was authored. Important
+lessons and boundaries for the next run:
+
+1. Snapshot comparison uses CSV and the actual `Mode`/`Path`/`SnapshotFile` API; the attempted
+   `-Include` parameter was invalid and produced no snapshot. An empty Git diff did not prove
+   byte equivalence. Copying the existing main inputs without normalization and repeating the
+   full Rebuild/sweep established exact tested inputs.
+2. Native menu Invoke results were transient and did not prove navigation. Keyboard-focused
+   menus with appeared-state waits reached the Reader reliably; the optional Chat/Mic attempt
+   did not establish toolbar attachment. Do not invent an explanation or accept that check.
+3. A duplicated Global item made a selection-state query ambiguous. Supported keyboard
+   selection plus the actual private Global XML and save status verified the setting instead.
+   ClassName was not a supported selector strategy; empty native arguments need `--value=`.
+4. Foreground denial was recovered explicitly where possible. The diagnostic reported a local,
+   active session; that is not an RDP failure diagnosis. Successful send-keys requires a separate
+   application-outcome check, especially across native floating windows and popups.
+5. Screenshot bytes could not be displayed by the current filesystem provider. Saving Light/Dark
+   and reading accessible names are not visual-contrast or screen-reader proof. The crop was
+   deleted; no colour or coordinate conclusion was fabricated.
+6. An IDE build could not target the external worktree project. Visual Studio MSBuild was used;
+   restore followed the actual missing-assets failure, not a speculative reinstall. Keep flat
+   outputs inside the snapshot root for source-scanning probes and preserve payload dependencies.
+7. The temporary controller launcher returned no exit code after retirement. Its verification
+   error was retained, not converted to zero; actual process absence and empty stderr were checked
+   independently. A future harness should retain the live child handle/wait and explicitly verify
+   exit status; the original missing-code cause remains unestablished.
+8. File/editor provider inconsistencies and the earlier README truncation require checking real
+   Git/file output after edits, not blind reconstruction or repeated relative-path fallback.
+   Stale graph/provider behavior is recorded as friction, not diagnosed or silently repaired.
+9. The initial final-dashboard approval request timed out. The user subsequently gave direct
+   approval to regenerate on 2026-11-23; the generator completed with 87 of 114 items done (76%),
+   20 in progress, four blocked and three open. Dashboard content is the pre-commit checklist
+   snapshot; its documentation item remains partial because full release review is still open.
+   The refreshed documentation batch is reviewed for the approved local commit, without a push.
 
 No automatic main-instance installation, commits or pushes.
 

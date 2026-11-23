@@ -10,6 +10,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.VisualStudio.PlatformUI;
+using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 using VsCopilotChatVoice.Speech;
 
@@ -59,6 +60,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     private AudioPolicyScope? previewAudio;
     private CancellationTokenSource? previewRun;
     private readonly IDisposable captureStopRegistration;
+    private readonly CancellationTokenSource lifetime = new CancellationTokenSource();
+    private bool disposed;
     private SpeechCapabilityReport? capabilityReport;
     private bool loading;
     private bool capabilitiesRequested;
@@ -102,12 +105,12 @@ internal sealed class SettingsView : UserControl, IDisposable
         audioPolicy.SelectionChanged += (sender, args) => SaveNow();
         theme.SelectionChanged += (sender, args) => SaveNow();
         foreach (Slider slider in new[] { rate, volume, duckPercent, fontSize, pillTransparency })
-            slider.ValueChanged += (sender, args) => { if (loading) return; saveTimer.Stop(); saveTimer.Start(); };
-        pillColor.TextChanged += (sender, args) => { if (loading) return; saveTimer.Stop(); saveTimer.Start(); };
+            slider.ValueChanged += (sender, args) => { if (disposed || loading) return; saveTimer.Stop(); saveTimer.Start(); };
+        pillColor.TextChanged += (sender, args) => { if (disposed || loading) return; saveTimer.Stop(); saveTimer.Start(); };
         Loaded += (sender, args) =>
         {
             // Loaded fires again whenever the pane is re-docked; discover voices only once.
-            if (capabilitiesRequested) return;
+            if (disposed || capabilitiesRequested) return;
             capabilitiesRequested = true;
             Observe(LoadCapabilitiesAsync());
         };
@@ -115,14 +118,35 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     public void Dispose()
     {
-        captureStopRegistration.Dispose();
-        FlushPendingSave();
-        previewRun?.Cancel(); previewAudio?.Dispose(); previewAudio = null; previewHost?.Dispose(); previewHost = null;
+        if (disposed) return;
+        disposed = true;
+        try { FlushPendingSave(); }
+        finally
+        {
+            saveTimer.Stop();
+            SpeechWorkerHost? host = previewHost; previewHost = null;
+            AudioPolicyScope? audio = previewAudio; previewAudio = null;
+            CancellationTokenSource? run = previewRun; previewRun = null;
+            try { lifetime.Cancel(); }
+            finally
+            {
+                try { run?.Cancel(); }
+                finally { CleanupOwned(captureStopRegistration, host, audio, run, lifetime); }
+            }
+        }
+    }
+
+    private void CleanupOwned(params IDisposable?[] resources)
+    {
+        try { OwnedResourceCleanup.DisposeAll(resources); }
+        catch (AggregateException error)
+        { status.Text = "Preview cleanup failed."; reportError(error); throw; }
     }
 
     // Called each time the tool window is shown, because the solution can change while the pane stays open.
     internal void UpdateSolutionPath(string? path)
     {
+        if (disposed) return;
         if (string.Equals(solutionPath, path, StringComparison.OrdinalIgnoreCase)) return;
         FlushPendingSave();
         solutionPath = path;
@@ -285,7 +309,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     }
 
     private SettingsEditScope SelectedScope => (SettingsEditScope)((ComboBoxItem)scope.SelectedItem).Tag;
-    private VoiceOverrides CurrentOverrides()
+    private VoiceOverrides CurrentOverrides(out string? inputNotice)
     {
         string? selectedVoice = voice.SelectedItem is SpeechVoiceCapability item ? item.Name : voice.SelectedItem as string;
         if (unavailableVoiceName != null && string.Equals(selectedVoice, unavailableVoiceName + " (unavailable)", StringComparison.Ordinal)) selectedVoice = unavailableVoiceName;
@@ -299,7 +323,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             Preserve(loadedOverrides.DuckPercent, (int)duckPercent.Value, inheritedValues.DuckPercent.Value),
             Preserve(loadedOverrides.Theme, theme.SelectedIndex, inheritedValues.Theme.Value),
             Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value),
-            CurrentPillColor(),
+            CurrentPillColor(out inputNotice),
             Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value),
             CurrentHoldKey());
     }
@@ -313,21 +337,23 @@ internal sealed class SettingsView : UserControl, IDisposable
     };
 
     // Blank means inherit; an invalid entry keeps the last saved colour and tells the user instead of saving it.
-    private string? CurrentPillColor()
+    private string? CurrentPillColor(out string? inputNotice)
     {
+        inputNotice = null;
         string text = pillColor.Text.Trim();
         if (text.Length == 0) return null;
         if (VoiceOverrides.IsPillColor(text)) return text.ToUpperInvariant();
-        status.Text = "Pill colour must be #RRGGBB (for example #006064); the previous colour is kept.";
+        inputNotice = "Pill colour must be #RRGGBB (for example #006064); the previous colour is kept.";
+        status.Text = inputNotice;
         return loadedOverrides.PillColor;
     }
 
     private static int? Preserve(int? originalOverride, int current, int inherited) =>
         originalOverride.HasValue || current != inherited ? current : (int?)null;
 
-    private void LoadScope()
+    private bool LoadScope()
     {
-        if (scope.SelectedItem == null) return;
+        if (scope.SelectedItem == null) return false;
         loading = true;
         try
         {
@@ -354,9 +380,10 @@ internal sealed class SettingsView : UserControl, IDisposable
             ApplyOverrideControls(selected);
             EffectiveVoiceSettings effective = store.Load(solutionPath, windowOverrides);
             status.Text = "Effective values: voice " + Origin(effective.VoiceName.Origin) + ", rate " + Origin(effective.Rate.Origin) + ", volume " + Origin(effective.Volume.Origin) + ".";
+            return true;
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException)
-        { status.Text = "Settings could not be loaded: " + ex.Message; reportError(ex); }
+        { status.Text = "Settings could not be loaded: " + ex.Message; reportError(ex); return false; }
         finally { loading = false; }
     }
 
@@ -388,11 +415,13 @@ internal sealed class SettingsView : UserControl, IDisposable
     {
         try
         {
-            capabilityReport = await SpeechCapabilityQuery.QueryAsync(workerPath, TimeSpan.FromSeconds(15)).ConfigureAwait(true);
+            capabilityReport = await SpeechCapabilityQuery.QueryAsync(workerPath, TimeSpan.FromSeconds(15), lifetime.Token).ConfigureAwait(true);
+            if (disposed) return;
             capabilities.Clear(); capabilities.AddRange(capabilityReport.Voices);
-            LoadScope(); preview.IsEnabled = capabilityReport.Voices.Any(v => v.Enabled);
-            status.Text = "Loaded " + capabilityReport.Voices.Count(v => v.Enabled) + " available System.Speech voices.";
+            bool scopeLoaded = LoadScope(); preview.IsEnabled = capabilityReport.Voices.Any(v => v.Enabled);
+            if (scopeLoaded) status.Text = "Loaded " + capabilityReport.Voices.Count(v => v.Enabled) + " available System.Speech voices.";
         }
+        catch (OperationCanceledException) when (disposed) { }
         catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is InvalidOperationException || ex is TimeoutException || ex is UnauthorizedAccessException || ex is Win32Exception || ex is AggregateException)
         { status.Text = "Voice discovery failed: " + ex.Message + ". Preview is unavailable; no voice was substituted."; reportError(ex); }
     }
@@ -400,18 +429,18 @@ internal sealed class SettingsView : UserControl, IDisposable
     private void FlushPendingSave()
     {
         if (!saveTimer.IsEnabled) return;
-        saveTimer.Stop(); SaveNow();
+        saveTimer.Stop(); Observe(SaveAsync());
     }
 
     private void SaveNow()
     {
-        if (loading) return;
+        if (disposed || loading) return;
         Observe(SaveAsync());
     }
 
     private void SaveHoldKey()
     {
-        if (loading || SelectedScope == SettingsEditScope.Window) return;
+        if (disposed || loading || SelectedScope == SettingsEditScope.Window) return;
         try
         {
             var patch = new VoiceSettingsPatch(new VoiceOverrides(holdKey: CurrentHoldKey()), new[] { VoiceSetting.HoldKey });
@@ -431,9 +460,9 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     private async Task SaveAsync()
     {
-        VoiceOverrides values = CurrentOverrides();
         try
         {
+            VoiceOverrides values = CurrentOverrides(out string? inputNotice);
             VoiceSettingsPatch patch = new VoiceSettingsPatch(values, AllFields);
             switch (SelectedScope)
             {
@@ -446,7 +475,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             loadedOverrides = values;
             ApplyRuntimePresentationSettings();
             settingsChanged();
-            status.Text = "Saved to " + scope.Text + ".";
+            status.Text = inputNotice ?? "Saved to " + scope.Text + ".";
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
         { status.Text = "Settings were not saved: " + ex.Message; reportError(ex); }
@@ -471,7 +500,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(0, 13));
             ApplyRuntimeAudioSettings(OtherAudioPolicy.Off, 25);
             settingsChanged();
-            LoadScope(); status.Text = SelectedScope == SettingsEditScope.Global ? "Global defaults restored." : "Override cleared; inherited values are active.";
+            if (LoadScope()) status.Text = SelectedScope == SettingsEditScope.Global ? "Global defaults restored." : "Override cleared; inherited values are active.";
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
         { status.Text = "Reset failed: " + ex.Message; reportError(ex); }
@@ -481,7 +510,7 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     private async Task PreviewAsync()
     {
-        if (capabilityReport == null) return;
+        if (disposed || capabilityReport == null) return;
         SpeechWorkerHost? host = null;
         AudioPolicyScope? audio = null;
         CancellationTokenSource? run = null;
@@ -490,10 +519,11 @@ internal sealed class SettingsView : UserControl, IDisposable
             string? selected = ResolvePreviewVoice();
             if (selected == null || !capabilityReport.Voices.Any(v => v.Enabled && v.Name == selected)) throw new InvalidOperationException("No available speech voice is configured.");
             status.Text = "Starting Preview with " + selected + "...";
-            previewHost?.Dispose();
-            previewAudio?.Dispose();
+            CleanupOwned(previewHost, previewAudio);
+            previewHost = null; previewAudio = null;
             preview.IsEnabled = false;
-            host = await SpeechWorkerHost.LaunchAsync(workerPath, Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_SPEECH_SILENT") == "1", TimeSpan.FromSeconds(15)).ConfigureAwait(true);
+            host = await SpeechWorkerHost.LaunchAsync(workerPath, Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_SPEECH_SILENT") == "1", TimeSpan.FromSeconds(15), lifetime.Token).ConfigureAwait(true);
+            if (disposed) return;
             previewHost = host;
             audio = AudioPolicyScope.Begin(new AudioPolicySettings(
                 audioPolicy.SelectedIndex == 1 ? OtherAudioPolicy.Duck : audioPolicy.SelectedIndex == 2 ? OtherAudioPolicy.Suppress : OtherAudioPolicy.Off,
@@ -505,17 +535,17 @@ internal sealed class SettingsView : UserControl, IDisposable
             await SpeechPreview.SpeakAsync(host, "This is a preview of the selected Copilot voice settings.", new SpeechOptionsSnapshot(selected, (int)rate.Value, (int)volume.Value), TimeSpan.FromSeconds(60), run.Token).ConfigureAwait(true);
             status.Text = "Preview completed.";
         }
-        catch (Exception) when (run != null && run.IsCancellationRequested)
+        catch (OperationCanceledException) when ((run != null && run.IsCancellationRequested) || disposed)
         { /* Stop or closing ended the preview deliberately; Stop already reported its status. */ }
         catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is TimeoutException || ex is UnauthorizedAccessException || ex is OperationCanceledException || ex is Win32Exception || ex is AggregateException)
         { status.Text = "Preview failed: " + ex.Message; reportError(ex); }
         finally
         {
             stop.IsEnabled = false; preview.IsEnabled = capabilityReport != null && capabilityReport.Voices.Any(v => v.Enabled);
-            host?.Dispose(); if (ReferenceEquals(previewHost, host)) previewHost = null;
-            try { audio?.Dispose(); } finally { if (ReferenceEquals(previewAudio, audio)) previewAudio = null; }
+            if (ReferenceEquals(previewHost, host)) previewHost = null;
+            if (ReferenceEquals(previewAudio, audio)) previewAudio = null;
             if (ReferenceEquals(previewRun, run)) previewRun = null;
-            run?.Dispose();
+            CleanupOwned(host, audio, run);
         }
     }
 
@@ -530,8 +560,10 @@ internal sealed class SettingsView : UserControl, IDisposable
     private async Task StopPreviewAsync()
     {
         previewRun?.Cancel();
-        if (previewHost != null) { previewHost.Cancel(); previewHost.Dispose(); previewHost = null; }
-        if (previewAudio != null) { previewAudio.Dispose(); previewAudio = null; }
+        SpeechWorkerHost? host = previewHost; previewHost = null;
+        AudioPolicyScope? audio = previewAudio; previewAudio = null;
+        try { host?.Cancel(); }
+        finally { CleanupOwned(host, audio); }
         stop.IsEnabled = false; preview.IsEnabled = capabilityReport != null && capabilityReport.Voices.Any(v => v.Enabled); status.Text = "Preview stopped."; await Task.CompletedTask;
     }
 
@@ -542,8 +574,9 @@ internal sealed class SettingsView : UserControl, IDisposable
 #pragma warning restore VSTHRD109
         if (previewRun == null && previewHost == null && previewAudio == null) return Task.CompletedTask;
         previewRun?.Cancel();
-        previewHost?.Dispose(); previewHost = null;
-        previewAudio?.Dispose(); previewAudio = null;
+        SpeechWorkerHost? host = previewHost; previewHost = null;
+        AudioPolicyScope? audio = previewAudio; previewAudio = null;
+        CleanupOwned(host, audio);
         stop.IsEnabled = false;
         status.Text = "Preview stopped for voice capture.";
         return Task.CompletedTask;

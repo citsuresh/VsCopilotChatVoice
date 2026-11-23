@@ -1,6 +1,8 @@
 #nullable enable
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Threading;
 
 namespace VsCopilotChatVoice.Capture
 {
@@ -10,20 +12,22 @@ namespace VsCopilotChatVoice.Capture
     {
         internal const string FilePrefix = "vcv-record-";
         internal const string FileExtension = ".wav";
+        private static int diagnosticFailures;
+        internal static int DiagnosticFailures => Volatile.Read(ref diagnosticFailures);
 
         // Longest recording (30 s) plus the longest transcription (600 s) is well under this, so a file that is still
         // in use by another running controller is never old enough to be swept.
         internal static readonly TimeSpan StaleAfter = TimeSpan.FromHours(1);
 
         // Deletes only files named exactly like a controller recording (prefix, 32 hex digits, .wav) whose last write is
-        // older than the limit. Returns how many were deleted; a file that cannot be deleted is left alone.
+        // older than the limit. Returns how many were deleted; failed cleanup is reported without recording paths.
         internal static int SweepStale(string directory, DateTime utcNow, TimeSpan staleAfter)
         {
             int deleted = 0;
             string[] candidates;
             try { candidates = Directory.GetFiles(directory, FilePrefix + "*" + FileExtension); }
-            catch (IOException) { return 0; }
-            catch (UnauthorizedAccessException) { return 0; }
+            catch (IOException error) { ReportFailure("Stale recording enumeration", error); return 0; }
+            catch (UnauthorizedAccessException error) { ReportFailure("Stale recording enumeration", error); return 0; }
             foreach (string path in candidates)
             {
                 if (!IsRecordingName(Path.GetFileName(path))) continue;
@@ -33,11 +37,25 @@ namespace VsCopilotChatVoice.Capture
                     File.Delete(path);
                     deleted++;
                 }
-                catch (IOException) { }
-                catch (UnauthorizedAccessException) { }
+                catch (IOException error) { ReportFailure("Stale recording deletion", error); }
+                catch (UnauthorizedAccessException error) { ReportFailure("Stale recording deletion", error); }
             }
 
             return deleted;
+        }
+
+        internal static void ReportFailure(string operation, Exception error) =>
+            ReportDiagnostic(operation + " failed: " + error.GetType().Name + ".");
+
+        internal static void ReportDiagnostic(string message)
+        {
+            try { Console.Error.WriteLine(message); }
+            catch (Exception)
+            {
+                Interlocked.Increment(ref diagnosticFailures);
+                try { Trace.TraceError("External cleanup diagnostic unavailable."); }
+                catch (Exception) { Interlocked.Increment(ref diagnosticFailures); }
+            }
         }
 
         internal static bool IsRecordingName(string fileName)

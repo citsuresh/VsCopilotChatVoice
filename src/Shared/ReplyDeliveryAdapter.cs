@@ -30,7 +30,14 @@ internal sealed class ReplyDeliveryAdapter : IDisposable
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         thread.Enter();
         if (source.Origin == null || !origin.Matches(source.Origin)) throw new ArgumentException("The reply source belongs to another conversation.");
-        source.CompletedReply += OnReply;
+        try { source.CompletedReply += OnReply; }
+        catch (Exception initializationError)
+        {
+            disposed = true;
+            try { source.CompletedReply -= OnReply; }
+            catch (Exception retirementError) { throw new AggregateException(initializationError, retirementError); }
+            throw;
+        }
     }
 
     internal static ReplyDeliveryAdapter? Create(string? optIn, CapturedConversationIdentity origin, ICompletedReplySource source,

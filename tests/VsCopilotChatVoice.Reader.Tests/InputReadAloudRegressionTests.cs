@@ -82,6 +82,56 @@ internal static class InputReadAloudRegressionTests
         }
     }
 
+    private static void FailedStopFanout(Assembly extension)
+    {
+        Type registry = extension.GetType("VsCopilotChatVoice.VisualStudio.ReadAloudCaptureStop", true)!;
+        Type host = extension.GetType("VsCopilotChatVoice.Speech.SpeechWorkerHost", true)!;
+        MethodInfo register = registry.GetMethod("Register", BindingFlags.NonPublic | BindingFlags.Static)!;
+        MethodInfo stop = registry.GetMethod("StopAsync", BindingFlags.NonPublic | BindingFlags.Static)!;
+        foreach (bool missingAcknowledgement in new[] { false, true })
+        {
+            int laterStops = 0;
+            var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Func<Task> failure = () => missingAcknowledgement ? null! : throw new IOException("Synthetic reader stop failure.");
+            using var first = (IDisposable)register.Invoke(null, new object[] { failure })!;
+            using var later = (IDisposable)register.Invoke(null, new object[] { new Func<Task>(() => { laterStops++; return pending.Task; }) })!;
+            Task<IDisposable> acknowledgement = (Task<IDisposable>)stop.Invoke(null, new object[] { CancellationToken.None })!;
+            Check(laterStops == 1 && !acknowledgement.IsCompleted, "A synchronous stop failure skipped or prematurely acknowledged another reader.");
+            pending.SetResult(true);
+            Wait(() => acknowledgement.IsCompleted, "Failed stop fan-out did not settle after remaining reader retirement.");
+            bool failed = false;
+            try { acknowledgement.GetAwaiter().GetResult().Dispose(); }
+            catch (Exception error) when (missingAcknowledgement ? error is InvalidOperationException : error is IOException) { failed = true; }
+            Check(failed, "Failed or missing stop acknowledgement became success.");
+            Check((int)host.GetField("capturePauses", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)! == 0,
+                "Failed reader stop retained the capture pause lease.");
+        }
+    }
+
+    private static void CancelledStopFanout(Assembly extension)
+    {
+        Type registry = extension.GetType("VsCopilotChatVoice.VisualStudio.ReadAloudCaptureStop", true)!;
+        Type host = extension.GetType("VsCopilotChatVoice.Speech.SpeechWorkerHost", true)!;
+        var pending = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var failures = new ConcurrentQueue<Exception>();
+        using var cancellation = new CancellationTokenSource();
+        using var registration = (IDisposable)registry.GetMethod("Register", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { new Func<Task>(() => pending.Task) })!;
+        Task<IDisposable> stopping = (Task<IDisposable>)registry.GetMethod("StopCoreAsync", BindingFlags.NonPublic | BindingFlags.Static)!
+            .Invoke(null, new object[] { cancellation.Token, new Action<Exception>(failures.Enqueue) })!;
+        cancellation.Cancel();
+        Wait(() => stopping.IsCompleted, "Cancelled stop did not settle before the delayed reader.");
+        bool cancelled = false;
+        try { stopping.GetAwaiter().GetResult().Dispose(); }
+        catch (OperationCanceledException) { cancelled = true; }
+        Check(cancelled && failures.IsEmpty && (int)host.GetField("capturePauses", BindingFlags.NonPublic | BindingFlags.Static)!.GetValue(null)! == 0,
+            "Cancelled stop acknowledged silence or retained its pause before settlement.");
+        var lateFailure = new AggregateException(new IOException("Synthetic private C:\\isolated\\recording.wav"));
+        pending.SetException(lateFailure);
+        Wait(() => failures.Count == 1, "Late aggregate retirement failure was not observed.");
+        Check(ReferenceEquals(failures.Single(), lateFailure), "Late retirement diagnostics replaced the original aggregate failure.");
+    }
+
     private static void OwnedReader(Assembly extension)
     {
         Type hostType = extension.GetType("VsCopilotChatVoice.Speech.SpeechWorkerHost", true)!;
@@ -265,7 +315,7 @@ internal static class InputReadAloudRegressionTests
         {
             Application application = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Assembly extension = Assembly.LoadFrom(Path.GetFullPath(path));
-            OwnedReader(extension); NativeReader(extension); Wiring(extension);
+            FailedStopFanout(extension); CancelledStopFanout(extension); OwnedReader(extension); NativeReader(extension); Wiring(extension);
             GC.KeepAlive(application);
             Console.WriteLine("PASS: acknowledged read-aloud stop, " + assertions + " assertions; fake reader/controllers, no speech or microphone");
             return 0;

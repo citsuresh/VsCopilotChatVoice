@@ -1197,6 +1197,121 @@ dashboard regeneration. The checklist remains partial for live reopen, broad
 cleanup and final all-production-wired acceptance. No live VS/Exp, speech/microphone/chat/clipboard,
 Send, staging, commit or push. Protected graph/instruction files are untouched.
 
+### Phase 6 slice F (2026-11-23; offline error and cleanup review)
+
+The source catch/fallback review distinguishes explicit refusal/recovery, expected cancellation and
+optional capability degradation from hidden failures. Detailed preference fallback remains visible,
+does not overwrite the remembered choice, and retains paused current-reply version switching.
+Reader CLI/capability failure diagnostics now emit exception type and HRESULT only, never exception
+messages, stack traces, reply text, audio or paths. Functional result delivery is not diagnostic logging.
+
+Surgical fixes cover native subscription scheduling/refusal faults, reopen setup after timer ownership,
+read-aloud stop fan-out after a failed callback, truthful native cancellation, reported deferred audio
+restoration and all-resource settings/package/metadata teardown. Settings close cancels pending voice
+discovery/preview launches, flushes pending isolated preferences and fences stale save/timer callbacks.
+Invalid-colour fallback and failed scope refresh stay visible instead of being replaced by Saved,
+Loaded or reset-success labels. External Reader close attempts source, timer, speech and final driver
+retirement even after an earlier failure; a failed source unsubscribe cannot skip the playback Stop.
+Capture/transcription/pill/worker failure and cleanup regressions use fake resources or owned fake
+child processes only. The VSIX still hosts presentation and status transport, never capture or synthesis.
+No gate is enabled, no live source is selected, and the manifest remains0.5.16.
+
+New offline routes: `--error-boundaries-probe`, `--external-failure-cleanup-probe` and
+`--offline-sweep-probe`, registered in
+the existing serial sweep. One final57-route serial sweep after the last code/script edit passes
+14,430 assertions. Fresh isolated no-deploy Rebuild passes with zero changed-file warnings (the
+untouched toolbar line55 VSTHRD010 is pre-existing). Strict VSIX entries, four runtime hashes,
+forbidden references and manifest60/80/97 pass: version0.5.16,574,702 bytes. Independent source
+recheck closes F1-F7 with no remaining scoped finding; final documentation/dashboard parity also passes.
+Real microphone unplug, VS exit, foreground/
+clipboard interaction and final release acceptance remain separate supervisor checks. No live actions,
+installation, Send, staging, commit or push are performed by this slice.
+
+The external review fixes failed stdout/stderr drains becoming successful partial transcripts,
+unverified engine termination becoming a stopped result, raw worker/runner diagnostic content,
+requested transcription cancellation becoming Failed, pill stdin failure exiting successfully and
+throwing worker subscribers skipping notification/teardown. Offline scenarios cover an owned killed
+worker/pill, an engine crash with an owned descendant, simulated unplug after PCM readiness and
+owner exit during Listening. Optional unavailable geometry/style/model-list capabilities and
+fail-closed parsing remain intentional; they never authorize insertion or successful capture.
+
+The independent static review identified seven in-scope gaps: completed capture timeouts mistaken
+for pending cleanup retained recording ownership (medium lifecycle risk); failed capture-source
+event removals skipped remaining cleanup/completion (medium lifecycle risk); cancelled stop fan-out
+missed late aggregate diagnostics (small/low-risk correction); and synchronous subscription replay
+failure retained the partially constructed subscriber (medium callback risk). Its follow-up found
+the outer Reader runtime could poison ownership on wrong-thread disposal (low-risk correction)
+and skip entry-binding retirement after policy cleanup failed (low-to-medium risk). Expected native
+stderr also aborted the serial runner before exit/PASS checks (small/low-risk correction).
+Collection now preserves stderr while still refusing nonzero exits and missing/duplicate summaries;
+the fake-executable collector fixture has6 assertions. All seven are corrected and independently
+rechecked; the final full sweep passes every earlier route. Malformed speech-worker input intentionally uses Error/EOF
+as its failure channel; its established exit-zero contract is not treated as successful speech.
+
+Owned-WAV deletion failure is explicit and retryable, never an unnoticed Cancelled/success result.
+Completed capture timeouts release ownership; genuinely pending native cleanup retains its session
+and thread-affine mutex for retry. Each capture/operation event removal is attempted independently,
+then source/file cleanup and completion settlement continue. Optional stale sweeping and pill
+diagnostics cannot fail capture solely because reporting fails: fixed stderr/Trace attempts and
+atomic failure counters preserve evidence when every sink is unavailable. A permanently blocked
+native source and the existing pre-job-assignment child-spawn race remain release risks, not offline
+claims of complete native cleanup.
+
+#### Slice F final serial route counts
+
+| Route | Assertions | Route | Assertions |
+| --- | ---: | --- | ---: |
+| `--error-boundaries-probe` | 26 | `--external-failure-cleanup-probe` | 155 |
+| `--offline-sweep-probe` | 6 | `--vsix-payload-probe` | 15 |
+| `--reader-reopen-probe` | 31 | `--reader-reopen-cleanup-probe` | 61 |
+| `--reader-reply-binding-probe` | 68 | `--native-reply-subscription-probe` | 29 |
+| `--input-insertion-coordinator-probe` | 301 | `--speaker-persistence-probe` | 77 |
+| `--reply-delivery-probe` | 40 | `--playback-driver-probe` | 111 |
+| `--recovery-clipboard-probe` | 53 | `--reply-queue-probe` | 533 |
+| `--automatic-playback-probe` | 177 | `--speaker-state-probe` | 89 |
+| `--input-pill-probe` | 275 | `--input-pill-isolation-probe` | 223 |
+| `--input-read-aloud-probe` | 73 | `--input-capture-wiring-probe` | 219 |
+| `--input-backend-probe` | 426 | `--input-wiring-probe` | 221 |
+| `--input-foundation-probe` | 203 | `--input-capture-probe` | 214 |
+| `--input-commit-probe` | 198 | `--input-target-probe` | 55 |
+| `--input-recovery-probe` | 324 | `--input-helper-probe` | 66 |
+| `--input-clipboard-probe` | 43 | `--input-surface-probe` | 33 |
+| `--input-insertion-adapter-probe` | 563 | `--input-uia-provider-probe` | 2075 |
+| `--input-uia-paste-probe` | 363 | `--voice-runner-probe` | 193 |
+| `--capture-probe` | 250 | `--transcription-probe` | 96 |
+| `--settings-probe` | 439 | `--gesture-probe` | 209 |
+| `--toolbar` | 62 | `--native-reader-probe` | 626 |
+| `--reader-playback-probe` | 220 | `--speech-worker-probe` | 110 |
+| `--pill-probe` | 155 | `--pill-window-probe` | 111 |
+| `--pill-host-probe` | 88 | `--pill-host-protocol-probe` | 265 |
+| `--pill-anchor-probe` | 35 | `--pill-measure-probe` | 63 |
+| `--pill-style-probe` | 25 | `--speech-options-probe` | 422 |
+| `--reply-history-probe` | 651 | `--speech-capabilities-probe` | 152 |
+| `--bridge-probe` | 209 | `--contracts-probe` | 136 |
+| `--reader-model-probe` | 379 | `reader-self-test` | 1868 |
+| `reader-integration` | 320 | | |
+
+#### Slice F changed files
+
+- `src\Shared`: ExternalCaptureDriver.cs, NativeReplySubscription.cs, ReaderReopenCoordinator.cs,
+  ReaderReplyBinding.cs, ReplyDeliveryAdapter.cs, ReplyPolicyRuntime.cs, SpeechWorkerHost.cs and new OwnedResourceCleanup.cs.
+- `src\VsCopilotChatVoice.Capture`: CaptureSession.cs, RecordingHygiene.cs, RecordingOperation.cs and Transcription\TranscriptionRunner.cs.
+- External InputController CapturePill.cs; PillHost Program.cs; VoiceRunner PillRunnerBridge.cs, Program.cs and RunnerOptions.cs.
+- External Reader ReaderPrototype.cs, SpeechCapabilityDiscovery.cs and its project file.
+- VisualStudio ChatBridgePoc.cs, ChatMetadataBridge.cs, ReadAloudCaptureStop.cs, ReaderSpeechBackend.cs,
+  ReaderToolWindowControl.cs, SettingsView.cs, VoicePackage.cs and its project file.
+- Reader.Tests InputReadAloudRegressionTests.cs, ReaderRegressionTests.cs, ReaderReopenRegressionTests.cs,
+  ReaderReplyBindingRegressionTests.cs, ReplyIntegrationRegressionTests.cs, SettingsRegressionTests.cs,
+  new ErrorBoundaryRegressionTests.cs, new ExternalFailureCleanupRegressionTests.cs and its project file.
+- scripts\agent\Invoke-OfflineRegressionSweep.ps1 and new tests\Test-OfflineRegressionSweep.ps1.
+- README plus docs\CODE_SUMMARY.md, DESIGN_DECISIONS.md, FEATURE_CHECKLIST.md, FEATURE_DASHBOARD.md,
+  feature-dashboard.html, KEY_FLOWS.md, PROJECT_STATE.md and SCRIPTS.md.
+
+NativeReaderView.cs/AudioPolicy.cs, graph/dependency JSON and copilot-instructions are not edited by
+this slice. User-managed slice E Exp validation and wt-reader-a11y changes remain separate. Existing
+silent-output speech regression routes stay audio-suppressed; all preference/clipboard fixtures are
+isolated or fake. No source is staged, committed or pushed.
+
 ### Phase 5 slice 7 (2026-11-22; capture pill isolation and short-recording fix, fixed offline only)
 
 Live testing of the slice5 pill showed a late first-press pill, a pill that could stall capture,

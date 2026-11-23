@@ -127,31 +127,23 @@ internal static class Program
 
             Thread reader = new Thread(() =>
             {
-                try
+                int inputExit = ReadInput(Console.In, current =>
                 {
-                    string? line;
-                    while ((line = ReadBoundedLine(Console.In)) != null)
+                    dispatcher.BeginInvoke(new Action(() =>
                     {
-                        string current = line;
-                        dispatcher.BeginInvoke(new Action(() =>
+                        if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
+                        bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast, captureLifecycle);
+                        if (controller.Current.IsVisible)
                         {
-                            if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
-                            bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast, captureLifecycle);
-                            if (controller.Current.IsVisible)
-                            {
-                                Volatile.Write(ref pillShown, 1);
-                                MeasureWake.Set();
-                            }
-                            if (!running) Finish(0);
-                            else if (controller.Faulted) Finish(2);
-                        }));
-                    }
-                }
-                catch (Exception)
-                {
-                }
+                            Volatile.Write(ref pillShown, 1);
+                            MeasureWake.Set();
+                        }
+                        if (!running) Finish(0);
+                        else if (controller.Faulted) Finish(2);
+                    }));
+                });
                 // Input ended (the parent is gone or closed the pipe): hide and exit rather than linger on screen.
-                dispatcher.BeginInvoke(new Action(() => Finish(0)));
+                dispatcher.BeginInvoke(new Action(() => Finish(inputExit)));
             })
             { IsBackground = true, Name = "PillHostInput" };
             reader.Start();
@@ -243,6 +235,21 @@ internal static class Program
 
     // Reads one line, discarding anything beyond the protocol limit so a hostile writer cannot grow memory; an over-long
     // line is returned truncated plus a marker character and is therefore refused by the parser.
+    internal static int ReadInput(TextReader reader, Action<string> dispatch)
+    {
+        try
+        {
+            string? line;
+            while ((line = ReadBoundedLine(reader)) != null) dispatch(line);
+            return 0;
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine("The pill input failed: " + error.GetType().Name + ".");
+            return 3;
+        }
+    }
+
     private static string? ReadBoundedLine(TextReader reader)
     {
         var text = new System.Text.StringBuilder();

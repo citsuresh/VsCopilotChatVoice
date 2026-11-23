@@ -88,18 +88,29 @@ internal sealed class RecordingOperation
                 }
                 finally
                 {
-                    source.Ready -= readyHandler;
-                    if (!session.Completion.IsCompleted)
+                    Exception? unsubscribeError = null;
+                    try { source.Ready -= readyHandler; }
+                    catch (Exception error) { unsubscribeError = error; }
+                    try
                     {
-                        session.Cancel();
-                        try
+                        if (!session.Completion.IsCompleted)
                         {
-                            try { session.Completion.GetAwaiter().GetResult(); }
-                            catch (OperationCanceledException) { }
+                            session.Cancel();
+                            try
+                            {
+                                try { session.Completion.GetAwaiter().GetResult(); }
+                                catch (OperationCanceledException) { }
+                            }
+                            finally { ownsWave = session.OwnsWaveFile; session.Dispose(); }
                         }
-                        finally { ownsWave = session.OwnsWaveFile; session.Dispose(); }
+                        else { ownsWave = session.OwnsWaveFile; session.Dispose(); }
                     }
-                    else { ownsWave = session.OwnsWaveFile; session.Dispose(); }
+                    catch (Exception error)
+                    {
+                        if (unsubscribeError == null) throw;
+                        throw new AggregateException("Recording cleanup failed.", unsubscribeError, error);
+                    }
+                    if (unsubscribeError != null) throw new AggregateException("Recording cleanup failed.", unsubscribeError);
                 }
             }
             ownership.Release();

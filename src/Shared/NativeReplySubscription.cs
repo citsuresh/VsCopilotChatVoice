@@ -47,7 +47,7 @@ internal sealed class NativeReplySubscription : ICompletedReplySource, IDisposab
                 completedReply += value;
                 if (queue.Count != 0 && !scheduled) { scheduled = true; post = true; }
             }
-            if (post) dispatch(Drain);
+            if (post) Dispatch(Drain);
         }
         remove { lock (gate) completedReply -= value; }
     }
@@ -68,12 +68,13 @@ internal sealed class NativeReplySubscription : ICompletedReplySource, IDisposab
                 if (refusal == null && !scheduled) { scheduled = true; post = true; }
             }
         }
-        if (refusal != null) { dispatch(() => { lock (gate) { if (disposed) return; } report(refusal); }); return; }
-        if (post)
-        {
-            try { dispatch(Drain); }
-            catch { Dispose(); throw; }
-        }
+        if (refusal != null) { Dispatch(() => { lock (gate) { if (disposed) return; } report(refusal); }); return; }
+        if (post) Dispatch(Drain);
+    }
+    private void Dispatch(Action action)
+    {
+        try { dispatch(action); }
+        catch { Dispose(); throw; }
     }
     private void Drain()
     {

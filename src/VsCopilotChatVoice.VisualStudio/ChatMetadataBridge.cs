@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Threading;
 using Microsoft.VisualStudio.Shell;
 using VsCopilotChatVoice.Bridge;
+using VsCopilotChatVoice.Lifetime;
 
 namespace VsCopilotChatVoice.VisualStudio;
 
@@ -113,7 +114,9 @@ internal sealed class ChatMetadataBridge : IDisposable
         disposed = true;
         timer.Stop();
         timer.Tick -= Prune;
-        server.Dispose();
-        foreach (FrameworkElement root in observations.Keys.ToArray()) Retire(root);
+        var owned = new List<IDisposable> { server };
+        owned.AddRange(observations.Values);
+        observations.Clear();
+        OwnedResourceCleanup.DisposeAll(owned.ToArray());
     }
 }

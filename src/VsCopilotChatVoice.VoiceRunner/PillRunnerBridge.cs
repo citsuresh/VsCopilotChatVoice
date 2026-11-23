@@ -135,6 +135,10 @@ namespace VsCopilotChatVoice.VoiceRunner
             {
                 result = run(wavPath, cancel);
             }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+            {
+                result = new TranscriptionResult(TranscriptionStatus.Cancelled, string.Empty, "The transcription was cancelled.", -1);
+            }
             catch (Exception)
             {
                 result = new TranscriptionResult(TranscriptionStatus.Failed, string.Empty, "The transcription runner failed.", -1);

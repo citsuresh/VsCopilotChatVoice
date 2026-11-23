@@ -17,6 +17,9 @@ $reader = Join-Path $directory 'VsCopilotChatVoice.Reader.exe'
 $dll = Join-Path $directory 'VsCopilotChatVoice.VisualStudio.dll'
 $controller = Join-Path $directory 'VsCopilotChatVoice.InputController.exe'
 $specs = [ordered]@{
+    '--error-boundaries-probe' = 'dll'
+    '--external-failure-cleanup-probe' = 'plain'
+    '--offline-sweep-probe' = 'sweep'
     '--vsix-payload-probe' = 'package'
     '--reader-reopen-probe' = 'plain'
     '--reader-reopen-cleanup-probe' = 'plain'
@@ -93,6 +96,12 @@ try {
         $executable = $tests
         $arguments = @($route)
         switch ($specs[$route]) {
+            'sweep' {
+                $executable = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                $arguments = @('-NoProfile', '-NonInteractive', '-File',
+                    (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'tests\Test-OfflineRegressionSweep.ps1'),
+                    '-BinaryDirectory', $directory)
+            }
             'package' {
                 $executable = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
                 $arguments = @('-NoProfile', '-NonInteractive', '-File',
@@ -109,8 +118,13 @@ try {
             if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Required isolated binary is missing: $path" }
         }
         Write-Host "Running $route"
-        $output = @(& $executable @arguments 2>&1)
-        $exitCode = $LASTEXITCODE
+        $previousActionPreference = $ErrorActionPreference
+        try {
+            $ErrorActionPreference = 'Continue'
+            $output = @(& $executable @arguments 2>&1)
+            $exitCode = $LASTEXITCODE
+        }
+        finally { $ErrorActionPreference = $previousActionPreference }
         $lines = @($output | ForEach-Object { $_.ToString() })
         $lines | ForEach-Object { Write-Host $_ }
         if ($exitCode -ne 0) { throw "Offline route failed ($exitCode): $route" }

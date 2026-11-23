@@ -22,6 +22,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\SpeechOptions.cs" Link="Shared\SpeechOptions.cs" />
+    <Compile Include="..\Shared\OwnedResourceCleanup.cs" Link="Shared\OwnedResourceCleanup.cs" />
     <Compile Include="..\Shared\SpeechCapabilities.cs" Link="Shared\SpeechCapabilities.cs" />
     <Compile Include="..\Shared\SpeechCapabilityQuery.cs" Link="Shared\SpeechCapabilityQuery.cs" />
     <Compile Include="..\Shared\ReaderDocument.cs" Link="Shared\ReaderDocument.cs" />

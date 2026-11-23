@@ -1,11 +1,14 @@
 #nullable enable
 using System;
+using VsCopilotChatVoice.Gestures;
+using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 
 namespace VsCopilotChatVoice.History;
 
 internal sealed class ReplyPolicyRuntime : IDisposable
 {
+    private readonly SingleThreadGuard thread = new SingleThreadGuard();
     private readonly SpeakerStateModel speaker;
     private readonly ReplyDeliveryAdapter delivery;
     private bool disposed;
@@ -22,6 +25,7 @@ internal sealed class ReplyPolicyRuntime : IDisposable
             throw new ArgumentException("All runtime ports must retain the same originating conversation.");
         speaker = new SpeakerStateModel(preferenceRoot, solutionPath, SpeakerPreferences.Create("1", preferenceRoot)!);
         Driver = ReplyPolicyDriver.Create("1", origin, clock, reader)!;
+        thread.Enter();
         bool ready = false;
         try
         {
@@ -62,9 +66,9 @@ internal sealed class ReplyPolicyRuntime : IDisposable
 
     public void Dispose()
     {
+        thread.Enter();
         if (disposed) return;
-        delivery.Dispose();
-        Driver.Dispose();
         disposed = true;
+        OwnedResourceCleanup.DisposeAll(delivery, Driver);
     }
 }

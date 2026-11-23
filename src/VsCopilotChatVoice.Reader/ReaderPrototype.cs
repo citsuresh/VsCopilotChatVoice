@@ -203,11 +203,10 @@ namespace ReadAlongTrial
             Closing += OnClosing;
             Closed += delegate
             {
-                if (replyRuntime != null) replyRuntime.Dispose();
-                if (nativeReplies != null) nativeReplies.Dispose();
-                heartbeat.Stop(); activePrompt = null; speech.SpeakAsyncCancelAll(); speech.Dispose();
-                if (replyRuntime != null) replyRuntime.ReaderDisposed();
-                closed = true; phase = "closed"; WriteStatus();
+                closed = true; phase = "closed"; activePrompt = null;
+                VsCopilotChatVoice.Lifetime.OwnedResourceCleanup.RunAll(
+                    () => replyRuntime?.Dispose(), () => nativeReplies?.Dispose(), heartbeat.Stop,
+                    speech.SpeakAsyncCancelAll, () => { speech.Dispose(); replyRuntime?.ReaderDisposed(); }, WriteStatus);
             };
         }
 
@@ -659,7 +658,13 @@ namespace ReadAlongTrial
                 IntPtr owner = ParseOwner(args[3]);
                 Application app = new Application(); app.Run(new ReaderWindow(args[1], args.Length >= 6 ? args[5] : null, owner, args.Length == 8 ? args[7] : null)); return 0;
             }
-            catch (Exception ex) { Console.Error.WriteLine(ex.ToString()); return 1; }
+            catch (Exception ex) { return ReportFailure(ex, Console.Error); }
+        }
+
+        internal static int ReportFailure(Exception error, TextWriter output)
+        {
+            output.WriteLine("Reader operation failed: " + error.GetType().Name + " (" + error.HResult.ToString(CultureInfo.InvariantCulture) + ").");
+            return 1;
         }
 
         private static int SelfTest()

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
+    <Compile Include="..\..\src\Shared\OwnedResourceCleanup.cs" Link="Shared\OwnedResourceCleanup.cs" />
     <Compile Include="..\..\src\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />
     <Compile Include="..\..\src\Shared\ReplyPlaybackPolicy.cs" Link="Shared\ReplyPlaybackPolicy.cs" />
     <Compile Include="..\..\src\Shared\SpeakerStateModel.cs" Link="Shared\SpeakerStateModel.cs" />

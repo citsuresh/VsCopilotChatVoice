@@ -13,6 +13,7 @@ using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Threading;
 using VsCopilotChatVoice.Gestures;
+using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 
 namespace VsCopilotChatVoice.VisualStudio;
@@ -196,14 +197,10 @@ public sealed class VoicePackage : AsyncPackage
     protected override void Dispose(bool disposing)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (disposing)
+        try
         {
-            inputWiring?.Dispose();
-            metadataBridge?.Dispose();
-            gesturePoc?.Dispose();
-            bridgePoc?.Dispose();
-            toolbar?.Dispose();
+            if (disposing) OwnedResourceCleanup.DisposeAll(inputWiring, metadataBridge, gesturePoc, bridgePoc, toolbar);
         }
-        base.Dispose(disposing);
+        finally { base.Dispose(disposing); }
     }
 }

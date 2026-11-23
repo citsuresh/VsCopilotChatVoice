@@ -38,15 +38,19 @@ internal static class ReplyIntegrationRegressionTests
         public CapturedConversationIdentity Origin { get; set; } = OriginIdentity();
         private Action<CapturedReplyInput>? changed;
         internal int Subscribers;
-        internal bool FailSubscribe;
+        internal bool FailSubscribe, FailUnsubscribe;
+        internal CapturedReplyInput? Replay;
+        internal Action<CapturedReplyInput>? LastAttached;
         public event Action<CapturedReplyInput> CompletedReply
         {
             add
             {
                 if (FailSubscribe) throw new IOException("Synthetic subscription failure.");
                 changed += value; Subscribers++;
+                LastAttached = value;
+                if (Replay != null) value(Replay);
             }
-            remove { changed -= value; Subscribers--; }
+            remove { changed -= value; Subscribers = changed?.GetInvocationList().Length ?? 0; if (FailUnsubscribe) throw new IOException("Synthetic unsubscribe failure."); }
         }
         internal Action<CapturedReplyInput>? Saved => changed;
         internal void Emit(CapturedReplyInput input) => changed?.Invoke(input);
@@ -227,6 +231,24 @@ internal static class ReplyIntegrationRegressionTests
         Check(source.Subscribers == 0 && statuses.Count == count, "Detached delivery processed a late callback.");
         Throws<ArgumentException>(() => ReplyDeliveryAdapter.Create("1", origin, new Source(), catalog.Capture, statuses.Add),
             "Another source identity was bound.");
+        foreach (bool rollbackFails in new[] { false, true })
+        {
+            var replaying = new Source { Origin = origin, Replay = Input(origin, "replayed"), FailUnsubscribe = rollbackFails };
+            var replayFailure = new IOException("Synthetic replay receipt failure.");
+            int admitted = 0;
+            Exception? failure = null;
+            try
+            {
+                ReplyDeliveryAdapter.Create("1", origin, replaying, _ => { admitted++; return CaptureReplyResult.Added; }, _ => throw replayFailure);
+            }
+            catch (Exception error) { failure = error; }
+            Check(rollbackFails ? failure is AggregateException aggregate && ReferenceEquals(aggregate.InnerExceptions[0], replayFailure) &&
+                aggregate.InnerExceptions[1] is IOException : ReferenceEquals(failure, replayFailure),
+                "Replay rollback erased initialization/retirement failure or returned a successful adapter.");
+            Check(replaying.Subscribers == 0, "Failed replay construction retained its source subscriber.");
+            replaying.LastAttached!(Input(origin, "late-replay"));
+            Check(admitted == 1, "A retained callback revived a failed replay construction.");
+        }
     }
 
     private static ReplyPolicyDriver Driver(Clock clock, Reader reader)
@@ -401,6 +423,20 @@ internal static class ReplyIntegrationRegressionTests
         source.Emit(Input(origin, "future")); runtime.Dispose();
         Check(reader.Starts.Last() == "future" && !reader.Playing, "Reopened runtime did not handle only subsequent replies.");
         Check(statuses.All(status => status == ReplyDeliveryStatus.Added), "Composition changed delivery receipts.");
+        runtime = ReplyPolicyRuntime.Create("1", temp.Root, null, origin, clock, source, reader, statuses.Add)!;
+        source.Emit(Input(origin, "unsubscribe-failure"));
+        Exception? wrongThread = Task.Run(() =>
+        {
+            try { runtime.Dispose(); return null; }
+            catch (Exception error) { return error; }
+        }).GetAwaiter().GetResult();
+        Check(wrongThread is InvalidOperationException && reader.Playing && source.Subscribers == 1 && reader.Subscribers == 1,
+            "Wrong-thread disposal poisoned ownership or touched active reader resources.");
+        source.FailUnsubscribe = true;
+        Throws<AggregateException>(runtime.Dispose, "Failed source retirement became a successful runtime close.");
+        Check(!reader.Playing && reader.Subscribers == 0 && runtime.Driver.IsClosed && source.Subscribers == 0,
+            "Failed source retirement skipped reader Stop and driver disposal.");
+        runtime.Dispose(); source.FailUnsubscribe = false;
         source.FailSubscribe = true;
         Throws<IOException>(() => ReplyPolicyRuntime.Create("1", temp.Root, null, origin, clock, source, reader, statuses.Add),
             "Failed subscription returned a runtime.");

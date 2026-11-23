@@ -108,7 +108,7 @@ namespace VsCopilotChatVoice.Capture
 
                 if (stopped.HasValue)
                 {
-                    Terminate(process, job);
+                    if (!Terminate(process, job)) return Failed("The engine stop could not be confirmed.", -1);
                     DrainsFinished(output, error);
                     return new TranscriptionResult(stopped.Value, string.Empty,
                         stopped.Value == TranscriptionStatus.Cancelled ? "Cancelled; the engine was stopped." : "The engine did not finish in time and was stopped.", -1);
@@ -122,12 +122,7 @@ namespace VsCopilotChatVoice.Capture
                     if (!DrainsFinished(output, error)) return Failed("The engine output did not close.", exitCode);
                 }
 
-                // Engine stderr is deliberately not reported: an engine can echo recognized text or paths there.
-                if (exitCode != 0) return Failed("The engine exited with code " + exitCode + ".", exitCode);
-                if (output.Result.Overflow) return new TranscriptionResult(TranscriptionStatus.OutputTooLarge, string.Empty, "The engine output exceeded the allowed size.", exitCode);
-                string text = output.Result.Text.Trim();
-                if (text.Length == 0) return new TranscriptionResult(TranscriptionStatus.EmptyTranscript, string.Empty, "The engine reported success but produced no text.", exitCode);
-                return new TranscriptionResult(TranscriptionStatus.Succeeded, text, string.Empty, exitCode);
+                return Complete(exitCode, output.Result, error.Result);
             }
             catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception || error is IOException)
             {
@@ -154,6 +149,17 @@ namespace VsCopilotChatVoice.Capture
             return new TranscriptionResult(TranscriptionStatus.Failed, string.Empty, detail, exitCode);
         }
 
+        internal static TranscriptionResult Complete(int exitCode, Drained output, Drained error)
+        {
+            // Neither a partial stdout read nor stderr content is trustworthy completion evidence.
+            if (output.ReadFailed || error.ReadFailed) return Failed("The engine output could not be read completely.", exitCode);
+            if (exitCode != 0) return Failed("The engine exited with code " + exitCode + ".", exitCode);
+            if (output.Overflow) return new TranscriptionResult(TranscriptionStatus.OutputTooLarge, string.Empty, "The engine output exceeded the allowed size.", exitCode);
+            string text = output.Text.Trim();
+            if (text.Length == 0) return new TranscriptionResult(TranscriptionStatus.EmptyTranscript, string.Empty, "The engine reported success but produced no text.", exitCode);
+            return new TranscriptionResult(TranscriptionStatus.Succeeded, text, string.Empty, exitCode);
+        }
+
         private static bool SafeHasExited(Process process)
         {
             try { return process.HasExited; }
@@ -161,28 +167,30 @@ namespace VsCopilotChatVoice.Capture
         }
 
         // Closing the job ends the whole process tree; Kill covers a process the job could not hold.
-        private static void Terminate(Process process, ProcessJob? job)
+        private static bool Terminate(Process process, ProcessJob? job)
         {
             try { job?.Dispose(); } catch (Exception) { }
             try { if (!process.HasExited) process.Kill(); } catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
-            try { process.WaitForExit(ExitWaitMilliseconds); } catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
+            try { return process.WaitForExit(ExitWaitMilliseconds); }
+            catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { return false; }
         }
 
         private static bool DrainsFinished(Task<Drained> output, Task<Drained> error)
         {
             try { return Task.WaitAll(new Task[] { output, error }, DrainWaitMilliseconds); }
-            catch (AggregateException) { return true; }
+            catch (AggregateException) { return false; }
         }
 
-        private sealed class Drained
+        internal sealed class Drained
         {
             internal string Text = string.Empty;
             internal bool Overflow;
+            internal bool ReadFailed;
         }
 
         // Reads to the end so the engine never blocks on a full pipe. Keeps the first limit characters, or the
         // last limit characters when keepTail is set; excess output is discarded and flagged.
-        private static Drained Drain(StreamReader reader, int limit, bool keepTail)
+        internal static Drained Drain(TextReader reader, int limit, bool keepTail)
         {
             StringBuilder text = new StringBuilder();
             Drained result = new Drained();
@@ -201,7 +209,8 @@ namespace VsCopilotChatVoice.Capture
                     else result.Overflow = true;
                 }
             }
-            catch (Exception error) when (error is IOException || error is ObjectDisposedException || error is InvalidOperationException) { }
+            catch (Exception error) when (error is IOException || error is ObjectDisposedException || error is InvalidOperationException)
+            { result.ReadFailed = true; }
             result.Text = text.ToString();
             return result;
         }

@@ -161,7 +161,7 @@ namespace VsCopilotChatVoice.VoiceRunner
                 : Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.PillHost.exe");
             if (!File.Exists(hostPath))
             {
-                error = "The pill host was not found: " + hostPath + " (use --host, or --no-pill).";
+                error = "The pill host was not found (use --host, or --no-pill).";
                 return null;
             }
 
@@ -188,7 +188,7 @@ namespace VsCopilotChatVoice.VoiceRunner
             }
             catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
             {
-                error = "The pill host did not start: " + ex.Message;
+                error = "The pill host did not start: " + ex.GetType().Name + ".";
                 return null;
             }
         }
@@ -201,11 +201,16 @@ namespace VsCopilotChatVoice.VoiceRunner
                 if (!host.HasExited)
                 {
                     try { host.StandardInput.WriteLine("quit"); host.StandardInput.Flush(); host.StandardInput.Close(); } catch (IOException) { }
-                    if (!host.WaitForExit(HostExitWaitMilliseconds)) host.Kill();
+                    if (!host.WaitForExit(HostExitWaitMilliseconds))
+                    {
+                        host.Kill();
+                        if (!host.WaitForExit(HostExitWaitMilliseconds)) Console.Error.WriteLine("The owned pill host exit could not be confirmed.");
+                    }
                 }
             }
-            catch (InvalidOperationException)
+            catch (Exception ex) when (ex is InvalidOperationException || ex is System.ComponentModel.Win32Exception)
             {
+                Console.Error.WriteLine("The owned pill host cleanup failed: " + ex.GetType().Name + ".");
             }
             finally
             {

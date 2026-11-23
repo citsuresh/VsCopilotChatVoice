@@ -430,14 +430,16 @@ internal sealed class ChatBridgePoc : IDisposable
 
     public void Dispose()
     {
-        lifetime.Cancel();
-        lock (sync)
+        try { lifetime.Cancel(); }
+        finally
         {
-            activePipe?.Dispose();
-            ChatTargetObservation? current = observation;
-            observation = null;
-            if (current == null) return;
-            current.RequestDisposal();
+            lock (sync)
+            {
+                ChatTargetObservation? current = observation;
+                observation = null;
+                try { activePipe?.Dispose(); }
+                finally { current?.RequestDisposal(); }
+            }
         }
     }
 

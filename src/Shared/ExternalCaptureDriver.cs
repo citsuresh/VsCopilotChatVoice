@@ -48,6 +48,7 @@ internal sealed class ExternalCaptureDriver : IDisposable
     private readonly int threadId = System.Threading.Thread.CurrentThread.ManagedThreadId;
     private CaptureSession? session;
     private string? wavePath;
+    private string? pendingDeletion;
     private long generation;
     private bool readyReported;
     private bool recoveredAbandonment;
@@ -68,6 +69,7 @@ internal sealed class ExternalCaptureDriver : IDisposable
 
     internal bool Active => session != null;
     internal bool CaptureFinished => session?.Completion.IsCompleted ?? false;
+    internal bool CleanupPending => pendingDeletion != null;
 
     private void VerifyThread()
     {
@@ -100,16 +102,19 @@ internal sealed class ExternalCaptureDriver : IDisposable
     private CaptureOutcome? Begin(long operation)
     {
         if (session != null) throw new InvalidOperationException("A capture is already active.");
+        Exception? deletionError = TryDelete(pendingDeletion);
+        if (deletionError != null) return FailBeforeStart(operation, "CaptureCleanupFailed", deletionError);
         OwnershipResult acquired;
         try { acquired = ownership.TryAcquire(); }
         catch (Exception error) { return FailBeforeStart(operation, "OwnershipUnavailable", error); }
         if (acquired == OwnershipResult.Busy) return FailBeforeStart(operation, "RecordingBusy", null);
         IAudioSource? source = null;
         CaptureSession? created = null;
+        string? path = null;
         try
         {
             source = sourceFactory();
-            string path = Path.Combine(directory, "capture-" + Guid.NewGuid().ToString("N") + ".wav");
+            path = Path.Combine(directory, "capture-" + Guid.NewGuid().ToString("N") + ".wav");
             created = new CaptureSession(source, path, maximumDuration, maximumBytes);
             source = null;
             created.Start();
@@ -123,11 +128,16 @@ internal sealed class ExternalCaptureDriver : IDisposable
         catch (Exception error)
         {
             bool cleanupPending = false;
-            try { created?.Dispose(); } catch (TimeoutException) { cleanupPending = true; } catch { }
-            try { source?.Dispose(); } catch { }
+            Exception? cleanupError = null;
+            try { created?.Dispose(); }
+            catch (Exception disposeError) { cleanupPending = created?.NativeCleanupPending ?? false; cleanupError = disposeError; }
+            try { source?.Dispose(); }
+            catch (Exception disposeError) { cleanupError = Combine(cleanupError, disposeError); }
             // Native cleanup that has not finished keeps its ownership until the owner disposes it.
             if (!cleanupPending) ownership.Release();
-            return FailBeforeStart(operation, "CaptureStartFailed", error);
+            else { session = created; wavePath = path; generation = operation; }
+            return FailBeforeStart(operation, cleanupError == null ? "CaptureStartFailed" : "CaptureStartCleanupFailed",
+                Combine(error, cleanupError));
         }
     }
 
@@ -157,7 +167,7 @@ internal sealed class ExternalCaptureDriver : IDisposable
     private CaptureOutcome Retire(CaptureSession finished)
     {
         long operation = generation;
-        string? path = wavePath;
+        string? path = finished.OwnsWaveFile ? wavePath : null;
         bool recovered = recoveredAbandonment;
         Task<CaptureResult> completion = finished.Completion;
         CaptureResult? result = null;
@@ -174,19 +184,21 @@ internal sealed class ExternalCaptureDriver : IDisposable
         try { finished.Dispose(); }
         catch (Exception disposeError)
         {
-            cleanupPending = disposeError is TimeoutException;
-            if (error == null) error = disposeError;
+            cleanupPending = finished.NativeCleanupPending;
+            error = Combine(error, disposeError);
         }
         if (!cleanupPending) ownership.Release();
+        else { session = finished; wavePath = path; generation = operation; }
 
         if (error != null)
         {
-            TryDelete(path);
-            return Fail(operation, "CaptureFailed", error, recovered);
+            Exception? deletionError = TryDelete(path);
+            return Fail(operation, deletionError == null ? "CaptureFailed" : "CaptureCleanupFailed", Combine(error, deletionError), recovered);
         }
         if (cancelled || gestures.State == GestureState.Cancelling)
         {
-            TryDelete(path);
+            Exception? deletionError = TryDelete(path);
+            if (deletionError != null) return Fail(operation, "CaptureCleanupFailed", deletionError, recovered);
             if (gestures.State != GestureState.Cancelling) gestures.BackendFailed(operation, "CaptureCancelled");
             gestures.CaptureStopped(operation);
             return new CaptureOutcome(operation, CaptureOutcomeKind.Cancelled, "Cancelled",
@@ -201,8 +213,8 @@ internal sealed class ExternalCaptureDriver : IDisposable
         InputGestureDecision stopped = gestures.CaptureStopped(operation);
         if (stopped.State != GestureState.Transcribing)
         {
-            TryDelete(path);
-            return Fail(operation, "UnexpectedGestureState", null, recovered);
+            Exception? deletionError = TryDelete(path);
+            return Fail(operation, deletionError == null ? "UnexpectedGestureState" : "CaptureCleanupFailed", deletionError, recovered);
         }
         return new CaptureOutcome(operation, CaptureOutcomeKind.Completed,
             limit ? "LimitReached" : "Completed", path, result, stopped.ReviewOnly || limit, recovered);
@@ -216,10 +228,16 @@ internal sealed class ExternalCaptureDriver : IDisposable
             recoveredAbandonedOwnership: recovered, error: error);
     }
 
-    private static void TryDelete(string? path)
+    private static Exception? Combine(Exception? first, Exception? second) =>
+        first == null ? second : second == null || ReferenceEquals(first, second) ? first :
+        new AggregateException("Capture and cleanup operations failed.", first, second);
+
+    private Exception? TryDelete(string? path)
     {
-        if (path == null) return;
-        try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        if (path == null) return null;
+        try { File.Delete(path); if (pendingDeletion == path) pendingDeletion = null; return null; }
+        catch (IOException error) { pendingDeletion = path; return new IOException("Owned capture WAV deletion failed.", error); }
+        catch (UnauthorizedAccessException error) { pendingDeletion = path; return new IOException("Owned capture WAV deletion failed.", error); }
     }
 
     public void Dispose()
@@ -227,25 +245,33 @@ internal sealed class ExternalCaptureDriver : IDisposable
         if (disposed) return;
         VerifyThread();
         CaptureSession? current = session;
-        if (current == null) { disposed = true; return; }
+        if (current == null)
+        {
+            Exception? deletionError = TryDelete(pendingDeletion);
+            if (deletionError != null) throw new AggregateException("Capture cleanup failed.", deletionError);
+            disposed = true;
+            return;
+        }
         current.Cancel();
         // Native audio calls cannot be interrupted: stay usable and keep ownership if retirement does not finish.
         if (!SafeWait(current.Completion))
             throw new TimeoutException("Capture retirement did not finish; recording ownership was kept.");
-        disposed = true;
         long operation = generation;
         session = null;
-        string? path = wavePath;
+        string? path = current.OwnsWaveFile ? wavePath : null;
         wavePath = null;
         generation = 0;
         bool cleanupPending = false;
+        Exception? error = null;
         try { current.Dispose(); }
-        catch (TimeoutException) { cleanupPending = true; }
-        catch (Exception) { }
+        catch (Exception disposeError) { cleanupPending = current.NativeCleanupPending; error = disposeError; }
         if (!cleanupPending) ownership.Release();
-        TryDelete(path);
+        else { session = current; wavePath = path; generation = operation; }
+        error = Combine(error, TryDelete(path));
         gestures.BackendFailed(operation, "DriverDisposed");
         gestures.CaptureStopped(operation);
+        disposed = !cleanupPending && pendingDeletion == null;
+        if (error != null) throw new AggregateException("Capture cleanup failed.", error);
     }
 
     private static bool SafeWait(Task task)

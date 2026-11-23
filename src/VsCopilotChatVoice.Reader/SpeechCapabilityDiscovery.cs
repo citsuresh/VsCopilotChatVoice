@@ -38,10 +38,7 @@ internal static class SpeechCapabilityDiscovery
         catch (Exception ex)
         {
             // stdout is reserved for one successful report; failures are never empty success.
-            string message = ex.GetType().Name + ": " + ex.Message;
-            if (message.Length > 1000) message = message.Substring(0, 1000);
-            Console.Error.WriteLine(message);
-            return 1;
+            return Program.ReportFailure(ex, Console.Error);
         }
     }
 }

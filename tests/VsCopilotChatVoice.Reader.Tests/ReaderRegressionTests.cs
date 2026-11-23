@@ -481,6 +481,10 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "--error-boundaries-probe") return ErrorBoundaryRegressionTests.Run(args[1]);
+        if (args.Length == 1 && args[0] == "--external-failure-cleanup-probe") return ExternalFailureCleanupRegressionTests.Run(
+            Path.Combine(AppContext.BaseDirectory, "VsCopilotChatVoice.VoiceRunner.exe"), Path.Combine(AppContext.BaseDirectory, "VsCopilotChatVoice.PillHost.exe"));
+        if (args.Length >= 1 && args[0] == "--p6f-fake-child") return ExternalFailureCleanupRegressionTests.FakeChild(args);
         if (args.Length == 1 && args[0] == "--reader-reopen-probe") return ReaderReopenRegressionTests.Run(false);
         if (args.Length == 1 && args[0] == "--reader-reopen-cleanup-probe") return ReaderReopenRegressionTests.Run(true);
         if (args.Length == 1 && args[0] == "--reader-reply-binding-probe") return ReaderReplyBindingRegressionTests.Run(false);

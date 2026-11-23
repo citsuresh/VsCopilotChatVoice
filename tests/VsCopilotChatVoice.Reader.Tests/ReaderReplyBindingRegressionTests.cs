@@ -30,8 +30,9 @@ internal static class ReaderReplyBindingRegressionTests
         public CapturedConversationIdentity Origin { get; set; } = Identity();
         private Action<CapturedReplyInput>? completed;
         internal int Subscribers;
+        internal bool FailUnsubscribe;
         public event Action<CapturedReplyInput> CompletedReply
-        { add { completed += value; Subscribers++; } remove { completed -= value; Subscribers--; } }
+        { add { completed += value; Subscribers++; } remove { completed -= value; Subscribers--; if (FailUnsubscribe) throw new IOException("Synthetic delivery removal failure."); } }
         internal void Emit(CapturedReplyInput input) => completed?.Invoke(input);
         internal Action<CapturedReplyInput>? Saved => completed;
     }
@@ -39,8 +40,12 @@ internal static class ReaderReplyBindingRegressionTests
     {
         private Action<ReaderEntrySignal>? changed;
         internal int Subscribers;
+        internal bool FailSubscribe, FailUnsubscribe;
         public event Action<ReaderEntrySignal> StateChanged
-        { add { changed += value; Subscribers++; } remove { changed -= value; Subscribers--; } }
+        {
+            add { changed += value; Subscribers++; if (FailSubscribe) throw new IOException("Synthetic entry attachment failure."); }
+            remove { changed -= value; Subscribers--; if (FailUnsubscribe) throw new IOException("Synthetic entry removal failure."); }
+        }
         internal Action<ReaderEntrySignal>? Saved => changed;
         internal long Generation;
         internal bool AutoAck = true, Playing, Paused, FailStart;
@@ -148,6 +153,36 @@ internal static class ReaderReplyBindingRegressionTests
         lateSource?.Invoke(Input(source.Origin, "late")); lateEntry?.Invoke(new ReaderEntrySignal(entry.Generation, ReaderEntryState.Finished));
         Check(entry.Calls.Count == count, "A detached callback restarted Reader playback.");
         Check(!Directory.Exists(temp.Root), "Window-scoped tests wrote persistent preferences.");
+        var failedEntry = new Entry { FailSubscribe = true };
+        Throws<IOException>(() => new ReaderReplyBinding(source.Origin, failedEntry), "Failed entry attachment returned a binding.");
+        Check(failedEntry.Subscribers == 0, "Failed entry attachment retained its subscriber.");
+        foreach (bool cleanupFails in new[] { false, true })
+        {
+            var cleanupSource = new Source(); var cleanupEntry = new Entry();
+            using var cleanupRuntime = ReaderReplyRuntime.Create("1", temp.Root, null, cleanupSource.Origin,
+                new Clock(), cleanupSource, cleanupEntry, _ => { })!;
+            cleanupRuntime.Policy.SetSpeaker(SettingOrigin.Window, true);
+            cleanupSource.Emit(Input(cleanupSource.Origin, "outer-close"));
+            Exception? wrongThread = Task.Run<Exception?>(() =>
+            {
+                try { cleanupRuntime.Dispose(); return null; }
+                catch (Exception error) { return error; }
+            }).GetAwaiter().GetResult();
+            Check(wrongThread is InvalidOperationException && cleanupEntry.Playing && cleanupSource.Subscribers == 1 && cleanupEntry.Subscribers == 1,
+                "Wrong-thread outer disposal poisoned ownership or retired a live entry.");
+            cleanupEntry.SwitchVersionPaused();
+            Check(cleanupRuntime.Policy.Driver.Phase == ReplyPlaybackPhase.Paused,
+                "Rejected outer disposal removed the current-reply pause binding.");
+            cleanupSource.FailUnsubscribe = cleanupEntry.FailUnsubscribe = cleanupFails;
+            AggregateException? failure = null;
+            try { cleanupRuntime.Dispose(); }
+            catch (AggregateException error) { failure = error; }
+            Check(cleanupFails ? failure != null && failure.InnerExceptions.Count == 2 &&
+                failure.InnerExceptions[0] is AggregateException && failure.InnerExceptions[1] is IOException : failure == null,
+                "Outer disposal erased cleanup failures or reported ordinary close as failed.");
+            Check(!cleanupEntry.Playing && cleanupRuntime.Policy.Driver.IsClosed && cleanupSource.Subscribers == 0 && cleanupEntry.Subscribers == 0,
+                "Policy cleanup failure skipped immediate entry retirement without a Tick or physical-disposal workaround.");
+        }
 
         foreach (bool fail in new[] { false, true })
         {
@@ -269,6 +304,18 @@ internal static class ReaderReplyBindingRegressionTests
         failedDispatch.CompletedReply += _ => { };
         Throws<InvalidOperationException>(() => failedDispatchSource.Emit(Input(failedDispatchSource.Origin, "dispatch-failed")), "Dispatcher failure was hidden.");
         Check(failedDispatchSource.Disposals == 1, "Faulted scheduling left the native source subscribed.");
+        var failedRefusalSource = new Native();
+        using var failedRefusal = NativeReplySubscription.Create("1", failedRefusalSource.Origin, failedRefusalSource,
+            _ => throw new InvalidOperationException("Synthetic refusal dispatcher failure."), reports.Add)!;
+        Throws<InvalidOperationException>(() => failedRefusalSource.Emit(Input(Identity(), "refused-dispatch")), "Refusal scheduling failure was hidden.");
+        Check(failedRefusalSource.Disposals == 1, "Refusal scheduling failure left a native subscription active.");
+        var retainedSource = new Native(); retainedSource.Replay = Input(retainedSource.Origin, "retained-replay");
+        bool failAttachment = false;
+        using var retainedSubscription = NativeReplySubscription.Create("1", retainedSource.Origin, retainedSource,
+            action => { if (failAttachment) throw new InvalidOperationException("Synthetic attachment dispatcher failure."); action(); }, reports.Add)!;
+        failAttachment = true;
+        Throws<InvalidOperationException>(() => retainedSubscription.CompletedReply += _ => { }, "Consumer attachment scheduling failure was hidden.");
+        Check(retainedSource.Disposals == 1, "Consumer attachment failure leaked the native subscription and backlog.");
         var failedConsumerSource = new Native();
         using var failedConsumer = NativeReplySubscription.Create("1", failedConsumerSource.Origin, failedConsumerSource, dispatcher.Post, reports.Add)!;
         failedConsumer.CompletedReply += _ => throw new IOException("Synthetic consumer failure.");

@@ -304,6 +304,37 @@ internal static class SettingsRegressionTests
             key.SelectedIndex = 1;
             Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "LeftCtrl" && notifications == before + 1, "Explicit selection did not recover after the settings lock was released.");
             Check(File.ReadAllText(f.Legacy) == "Concise" && windowWrites == 0 && !timer.IsEnabled, "Editor changed the isolated legacy preference, Window scope or pending-save state.");
+            var color = EditorField<TextBox>(editor, "pillColor");
+            string? oldColor = Context.Value<string?>(c.Call(store, "ReadGlobal"), "PillColor");
+            color.Text = "#ZZZZZZ";
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Pill colour must be", StringComparison.Ordinal) &&
+                Context.Value<string?>(c.Call(store, "ReadGlobal"), "PillColor") == oldColor,
+                "A successful unrelated save hid invalid-colour fallback or replaced the previous colour.");
+            color.Text = oldColor ?? "";
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            string validGlobal = File.ReadAllText(f.Global);
+            File.WriteAllText(f.Global, "<broken-settings>");
+            int errorsBeforeLoad = errors.Count;
+            Check(!(bool)Invoke(editorType.GetMethod("LoadScope", Members)!, editor)! && errors.Count == errorsBeforeLoad + 1 &&
+                EditorField<TextBlock>(editor, "status").Text.StartsWith("Settings could not be loaded:", StringComparison.Ordinal),
+                "Failed scope refresh returned success or hid its load failure notice.");
+            File.WriteAllText(f.Global, validGlobal);
+            Check((bool)Invoke(editorType.GetMethod("LoadScope", Members)!, editor)!, "Restored isolated settings could not reload.");
+            rate.Value = 6;
+            Check(timer.IsEnabled, "Cleanup regression did not queue a pending isolated save.");
+            ((IDisposable)editor).Dispose();
+            Check(!timer.IsEnabled && EditorField<bool>(editor, "disposed") && EditorField<CancellationTokenSource>(editor, "lifetime").IsCancellationRequested,
+                "Settings disposal retained the timer or pending discovery/preview lifetime.");
+            string afterClose = File.ReadAllText(f.Global);
+            int afterNotifications = notifications;
+            rate.Value = 8; key.SelectedIndex = 2;
+            Invoke(editorType.GetMethod("UpdateSolutionPath", Members)!, editor, new object[] { null! });
+            ((IDisposable)editor).Dispose();
+            Check(!timer.IsEnabled && notifications == afterNotifications && File.ReadAllText(f.Global) == afterClose,
+                "Disposed settings callbacks wrote preferences, restarted the timer or repeated teardown.");
+            Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 6 && File.ReadAllText(f.Legacy) == "Concise",
+                "Disposal lost the pending save or changed the isolated legacy preference.");
         }
         finally
         {

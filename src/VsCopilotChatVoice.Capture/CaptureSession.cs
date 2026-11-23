@@ -48,9 +48,11 @@ namespace VsCopilotChatVoice.Capture
         private bool expectedStop;
         private bool retired;
         private bool disposed;
+        private bool cleanupCompleted;
         private bool ownsWaveFile;
 
         internal bool OwnsWaveFile { get { lock (gate) return ownsWaveFile; } }
+        internal bool NativeCleanupPending { get { lock (gate) return driver != null && !driver.IsCompleted; } }
 
         public CaptureSession(IAudioSource source, string wavePath, TimeSpan maximumDuration, int maximumBytes)
         {
@@ -226,9 +228,12 @@ namespace VsCopilotChatVoice.Capture
                     catch (Exception error) { lock (gate) RecordFailure(error); }
                 }
                 lock (gate) retired = true;
-                source.Ready -= OnReady;
-                source.DataAvailable -= OnData;
-                source.Stopped -= OnStopped;
+                try { source.Ready -= OnReady; }
+                catch (Exception error) { lock (gate) RecordFailure(error); }
+                try { source.DataAvailable -= OnData; }
+                catch (Exception error) { lock (gate) RecordFailure(error); }
+                try { source.Stopped -= OnStopped; }
+                catch (Exception error) { lock (gate) RecordFailure(error); }
                 try { source.Dispose(); }
                 catch (Exception error) { lock (gate) RecordFailure(error); }
 
@@ -265,15 +270,20 @@ namespace VsCopilotChatVoice.Capture
             Task running;
             lock (gate)
             {
-                if (disposed) return;
+                if (cleanupCompleted) return;
                 disposed = true;
                 Cancel();
                 running = driver ?? throw new InvalidOperationException("Capture cleanup was not scheduled.");
             }
             if (!running.Wait(TimeSpan.FromSeconds(4)))
                 throw new TimeoutException("Capture cleanup is still running; native audio calls cannot be forcibly interrupted.");
-            stopRequested.Dispose();
-            sourceStopped.Dispose();
+            lock (gate)
+            {
+                if (cleanupCompleted) return;
+                stopRequested.Dispose();
+                sourceStopped.Dispose();
+                cleanupCompleted = true;
+            }
             if (completion.Task.IsFaulted) completion.Task.GetAwaiter().GetResult();
         }
     }

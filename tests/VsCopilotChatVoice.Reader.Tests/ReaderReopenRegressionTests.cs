@@ -276,6 +276,17 @@ internal static class ReaderReopenRegressionTests
         using var failedStart = new Fixture(); failedStart.Timer.FailStart = true;
         Throws<IOException>(() => failedStart.Bind(), "Timer setup failure was hidden.");
         Check(failedStart.Source.Subscribers == 0, "Timer construction failure leaked the reply subscription.");
+        using var failedReplayIntent = new Fixture();
+        failedReplayIntent.Source.Replay = Input(failedReplayIntent.Source.Origin, "failed-replay-intent");
+        Throws<IOException>(() => ReaderReopenCoordinator.Create("1", failedReplayIntent.Source.Origin, failedReplayIntent.Root,
+            failedReplayIntent.Version, failedReplayIntent.Source, failedReplayIntent.Clock,
+            () => throw new IOException("Synthetic replay context failure."), _ => new Host(),
+            failedReplayIntent.Timer.Start, failedReplayIntent.Admissions.Add, failedReplayIntent.Status.Add),
+            "Post-timer replay setup failure was hidden.");
+        Check(failedReplayIntent.Source.Subscribers == 0 && failedReplayIntent.Timer.Starts == 1 && failedReplayIntent.Timer.Disposals == 1,
+            "Post-timer construction failure leaked its timer or source lease.");
+        failedReplayIntent.Timer.Fire();
+        Check(failedReplayIntent.Hosts.Count == 0 && !Directory.Exists(failedReplayIntent.Root), "A failed constructor's timer remained live.");
         using var failedTimerDispose = new Fixture(); failedTimerDispose.Bind(); failedTimerDispose.Source.Emit("timer-cleanup"); failedTimerDispose.Timer.FailDispose = true;
         Throws<IOException>(() => failedTimerDispose.Coordinator!.Dispose(), "Timer disposal failure was hidden.");
         Check(failedTimerDispose.Hosts[0].Disposals == 1 && failedTimerDispose.Source.Subscribers == 0, "Timer failure skipped host/source cleanup.");

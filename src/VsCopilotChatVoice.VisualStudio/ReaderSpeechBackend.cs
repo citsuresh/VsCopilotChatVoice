@@ -82,8 +82,8 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
             }
             catch
             {
-                ReleaseAudio();
-                host.Dispose();
+                try { ReleaseAudio(); }
+                finally { host.Dispose(); }
                 throw;
             }
         }
@@ -113,8 +113,8 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
             }
             _ = Task.Delay(CompletionReleaseGrace).ContinueWith(_ =>
             {
-                try { ReleaseAudio(ticket); }
-                catch { }
+                ReleaseAfterCompletion(() => ReleaseAudio(ticket), error => Microsoft.VisualStudio.Shell.ActivityLog.LogError(
+                    nameof(VsCopilotChatVoice), "Reader audio restoration failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
             }, TaskScheduler.Default);
         }
         private void ReleaseAudio(long? onlyIfTicket = null)
@@ -134,5 +134,11 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
             try { host.Dispose(); }
             finally { ReleaseAudio(); }
         }
+    }
+
+    internal static void ReleaseAfterCompletion(Action release, Action<Exception> reportError)
+    {
+        try { release(); }
+        catch (Exception error) { reportError(error); }
     }
 }

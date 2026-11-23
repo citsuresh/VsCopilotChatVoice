@@ -100,9 +100,7 @@ internal sealed class ReaderReopenCoordinator : IDisposable
         }
         catch
         {
-            disposed = true;
-            try { delivery?.Dispose(); }
-            finally { try { Retire(); } finally { catalog.Dispose(); } }
+            Dispose();
             throw;
         }
     }
@@ -244,7 +242,7 @@ internal sealed class ReaderReopenCoordinator : IDisposable
         thread.Enter(); if (disposed) return;
         disposed = true;
         IDisposable? ownedTimer = timer; timer = null;
-        try { delivery.Dispose(); }
+        try { delivery?.Dispose(); }
         finally
         {
             try { ownedTimer?.Dispose(); }

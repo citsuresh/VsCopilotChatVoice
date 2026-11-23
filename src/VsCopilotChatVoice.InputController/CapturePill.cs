@@ -10,6 +10,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Pill;
 using VsCopilotChatVoice.VoiceRunner;
 
@@ -37,6 +38,8 @@ internal sealed class CapturePill : IDisposable
     private long window;
     private long lastWindow;
     private bool disposed;
+    private int diagnosticCallbackFailures;
+    internal int DiagnosticCallbackFailures => Volatile.Read(ref diagnosticCallbackFailures);
 
     internal CapturePill(string hostPath, int owner, Action<string> unavailable, Func<long, bool>? validWindow = null,
         Func<long?>? prewarmWindow = null, Action<string>? trace = null)
@@ -114,7 +117,8 @@ internal sealed class CapturePill : IDisposable
         var waited = Stopwatch.StartNew();
         foreach (Host retiring in all)
             if (!retiring.WaitDone(Math.Max(0, RetireWaitMilliseconds - (int)waited.ElapsedMilliseconds))) retiring.Abort();
-        foreach (Host retiring in all) retiring.WaitDone(1000);
+        foreach (Host retiring in all)
+            if (!retiring.WaitDone(1000)) RecordingHygiene.ReportFailure("Optional pill retirement", new TimeoutException());
     }
 
     private void Call(Action<PillRunnerBridge> action)
@@ -132,7 +136,7 @@ internal sealed class CapturePill : IDisposable
     private void Launch(long handle)
     {
         if (!File.Exists(hostPath)) { Notify("MissingHost"); return; }
-        var created = new Host(hostPath, handle, trace, OnLost, OnEnded);
+        var created = new Host(hostPath, handle, Trace, OnLost, OnEnded);
         live.Add(created);
         host = created;
         window = handle;
@@ -175,13 +179,19 @@ internal sealed class CapturePill : IDisposable
     private void Notify(string reason)
     {
         try { unavailable(reason); }
-        catch (Exception) { }
+        catch (Exception error) { ReportCallbackFailure("notice", error); }
     }
 
     private void Trace(string message)
     {
-        try { trace?.Invoke(message); }
-        catch (Exception) { }
+        try { if (trace != null) trace(message); else RecordingHygiene.ReportDiagnostic(message); }
+        catch (Exception error) { ReportCallbackFailure("trace", error); }
+    }
+
+    private void ReportCallbackFailure(string callback, Exception error)
+    {
+        Interlocked.Increment(ref diagnosticCallbackFailures);
+        RecordingHygiene.ReportFailure("Optional pill " + callback + " callback", error);
     }
 
     private void Isolated(string where, Exception error) => Trace("pill-isolated where=" + where + " error=" + error.GetType().Name);
@@ -283,7 +293,8 @@ internal sealed class CapturePill : IDisposable
             {
                 if (!target.HasExited) target.Kill();
             }
-            catch (Exception error) when (error is InvalidOperationException || error is Win32Exception || error is NotSupportedException) { }
+            catch (Exception error) when (error is InvalidOperationException || error is Win32Exception || error is NotSupportedException)
+            { RecordingHygiene.ReportFailure("Optional pill process stop", error); }
         }
 
         private Process? StartProcess()
@@ -359,25 +370,23 @@ internal sealed class CapturePill : IDisposable
                             if (!started.WaitForExit(1000)) Trace("pill-exit-timeout");
                         }
                     }
-                    catch (Exception error) when (error is Win32Exception || error is InvalidOperationException) { }
+                    catch (Exception error) when (error is Win32Exception || error is InvalidOperationException)
+                    { RecordingHygiene.ReportFailure("Optional pill exit verification", error); Kill(); }
                 }
             }
             finally
             {
                 lock (processGate) process = null;
                 try { started?.Dispose(); }
-                catch (Exception error) when (error is InvalidOperationException || error is Win32Exception) { }
+                catch (Exception error) when (error is InvalidOperationException || error is Win32Exception)
+                { RecordingHygiene.ReportFailure("Optional pill process disposal", error); }
                 done.Set();
                 try { endedCallback(this); }
-                catch (Exception) { }
+                catch (Exception error) { RecordingHygiene.ReportFailure("Optional pill retirement callback", error); }
             }
         }
 
-        private void Trace(string message)
-        {
-            try { trace?.Invoke(message); }
-            catch (Exception) { }
-        }
+        private void Trace(string message) => trace?.Invoke(message);
 
         private static async Task WriteFrameAsync(Stream input, byte[] frame)
         {

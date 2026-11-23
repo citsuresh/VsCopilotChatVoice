@@ -69,7 +69,7 @@ namespace VsCopilotChatVoice.VoiceRunner
                         if (!Apply(options, name, value, ref engine, ref model, out error)) return false;
                         break;
                     default:
-                        return Fail(out error, "Unknown argument: " + Describe(name));
+                        return Fail(out error, "Unknown argument.");
                 }
             }
 
@@ -147,7 +147,7 @@ namespace VsCopilotChatVoice.VoiceRunner
                     return true;
             }
 
-            return Fail(out error, "Unknown argument: " + Describe(name));
+            return Fail(out error, "Unknown argument.");
         }
 
         // Rooted, no quotes or control characters, not a UNC or device path.
@@ -165,8 +165,6 @@ namespace VsCopilotChatVoice.VoiceRunner
                 return false;
             }
         }
-
-        private static string Describe(string name) => name.Length <= 40 ? name : name.Substring(0, 40) + "...";
 
         private static bool Fail(out string error, string message)
         {

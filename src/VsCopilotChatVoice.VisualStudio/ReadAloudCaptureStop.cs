@@ -30,7 +30,11 @@ internal static class ReadAloudCaptureStop
         }
     }
 
-    internal static async Task<IDisposable> StopAsync(CancellationToken cancellation)
+    internal static Task<IDisposable> StopAsync(CancellationToken cancellation) => StopCoreAsync(cancellation, error =>
+        Microsoft.VisualStudio.Shell.ActivityLog.LogError(nameof(VsCopilotChatVoice),
+            "Read-aloud retirement failed after capture cancellation: " + error.GetType().FullName + "."));
+
+    private static async Task<IDisposable> StopCoreAsync(CancellationToken cancellation, Action<Exception> reportRetirement)
     {
         cancellation.ThrowIfCancellationRequested();
         SpeechWorkerHost.CapturePause pause = SpeechWorkerHost.PauseForCapture();
@@ -40,7 +44,11 @@ internal static class ReadAloudCaptureStop
             var stops = new List<Task>();
             Func<Task>[] snapshot;
             lock (readers) snapshot = readers.ToArray();
-            foreach (Func<Task> stop in snapshot) stops.Add(stop());
+            foreach (Func<Task> stop in snapshot)
+            {
+                try { stops.Add(stop() ?? Task.FromException(new InvalidOperationException("Reader stop returned no acknowledgement."))); }
+                catch (Exception error) { stops.Add(Task.FromException(error)); }
+            }
             stops.Add(pause.StopOwnedAsync());
             Task acknowledgement = Task.WhenAll(stops);
             var cancelled = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -48,7 +56,7 @@ internal static class ReadAloudCaptureStop
             {
                 if (await Task.WhenAny(acknowledgement, cancelled.Task) != acknowledgement)
                 {
-                    _ = ObserveRetirementAsync(acknowledgement);
+                    _ = ObserveRetirementAsync(acknowledgement, reportRetirement);
                     throw new OperationCanceledException(cancellation);
                 }
                 await acknowledgement;
@@ -60,16 +68,11 @@ internal static class ReadAloudCaptureStop
         finally { if (!acknowledged) pause.Dispose(); }
     }
 
-    private static async Task ObserveRetirementAsync(Task task)
+    private static async Task ObserveRetirementAsync(Task task, Action<Exception> reportRetirement)
     {
 #pragma warning disable VSTHRD003 // Worker retirement runs independently of the dispatcher and must be observed after cancellation.
         try { await task; }
 #pragma warning restore VSTHRD003
-        catch (Exception error) when (error is System.IO.IOException || error is InvalidOperationException ||
-            error is OperationCanceledException || error is TimeoutException)
-        {
-            Microsoft.VisualStudio.Shell.ActivityLog.LogError(nameof(VsCopilotChatVoice),
-                "Read-aloud retirement failed after capture cancellation: " + error.GetType().FullName + ".");
-        }
+        catch (Exception error) { reportRetirement(error); }
     }
 }

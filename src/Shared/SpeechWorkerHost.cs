@@ -136,7 +136,11 @@ internal sealed class SpeechWorkerHost : IDisposable
             }
         }
         lock (sync) { if (disposed) throw new ObjectDisposedException(nameof(SpeechWorkerHost)); connected = true; }
-        _ = Task.Run(ReadLoopAsync);
+        _ = Task.Run(ReadLoopAsync).ContinueWith(task =>
+        {
+            _ = task.Exception;
+            Trace.TraceError("The speech event loop failed after cleanup.");
+        }, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
     }
 
     internal void Attach(Process worker)
@@ -443,6 +447,7 @@ internal sealed class SpeechWorkerHost : IDisposable
     {
         Action? raise = null;
         bool violation = false;
+        bool faultNotification = false;
         lock (sync)
         {
             if (disposed || faulted) return false;
@@ -499,7 +504,7 @@ internal sealed class SpeechWorkerHost : IDisposable
                     break;
                 case WorkerProtocol.Cancelled:
                     // A confirmation of our own cancel is expected and ignored; an unrequested stop is a fault.
-                    if (active && message.Generation == generation) { active = false; paused = false; EndPendingState(); EndPendingOptions("The speech worker stopped speech unexpectedly."); raise = () => Faulted?.Invoke("The speech worker stopped speech unexpectedly."); }
+                    if (active && message.Generation == generation) { active = false; paused = false; EndPendingState(); EndPendingOptions("The speech worker stopped speech unexpectedly."); faultNotification = true; raise = () => InvokeFaultHandlers("The speech worker stopped speech unexpectedly."); }
                     break;
                 case WorkerProtocol.Error:
                     if ((message.Command == 0 || (pendingState != null && message.Command == pendingState.Command)) &&
@@ -509,9 +514,10 @@ internal sealed class SpeechWorkerHost : IDisposable
                         paused = false;
                         completedGeneration = 0;
                         EndPendingState();
-                        string text = message.Message ?? "Speech failed.";
+                        string text = "The speech worker reported an error.";
                         EndPendingOptions(text);
-                        raise = () => Faulted?.Invoke(text);
+                        faultNotification = true;
+                        raise = () => InvokeFaultHandlers(text);
                     }
                     break;
                 default:
@@ -521,8 +527,32 @@ internal sealed class SpeechWorkerHost : IDisposable
             }
         }
         if (violation) { Fault("The speech worker sent an unexpected message."); return false; }
-        raise?.Invoke();
+        try { raise?.Invoke(); }
+        catch (Exception)
+        {
+            if (faultNotification)
+            {
+                lock (sync) faulted = true;
+                Teardown(false);
+                throw;
+            }
+            Fault("The speech event handler failed.");
+            return false;
+        }
         return true;
+    }
+
+    private void InvokeFaultHandlers(string reason)
+    {
+        Action<string>? handlers = Faulted;
+        if (handlers == null) return;
+        List<Exception>? failures = null;
+        foreach (Action<string> handler in handlers.GetInvocationList())
+        {
+            try { handler(reason); }
+            catch (Exception error) { (failures ??= new List<Exception>()).Add(error); }
+        }
+        if (failures != null) throw new AggregateException("Speech fault handlers failed.", failures);
     }
 
     private void Fault(string reason, long? expectedGeneration = null)
@@ -537,8 +567,8 @@ internal sealed class SpeechWorkerHost : IDisposable
             EndPendingState();
             EndPendingOptions(reason);
         }
-        Faulted?.Invoke(reason);
-        Teardown(false);
+        try { InvokeFaultHandlers(reason); }
+        finally { Teardown(false); }
     }
 
     public void Dispose()

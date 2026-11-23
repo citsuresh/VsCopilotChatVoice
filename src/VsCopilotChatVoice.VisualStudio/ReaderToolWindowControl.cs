@@ -147,9 +147,19 @@ internal sealed class ReaderToolWindowControl : UserControl, IDisposable
         uiGeneration = 0;
         cancelButton.IsEnabled = false;
         SetHighlight(-1);
-        try { host?.Cancel(); }
-        catch (Exception ex) when (ex is InvalidOperationException || ex is System.IO.IOException) { DropHost(); }
-        SetStatus("Cancelled");
+        CancelSpeech(() => host?.Cancel(), DropHost, SetStatus);
+    }
+
+    internal static void CancelSpeech(Action cancel, Action retire, Action<string> report)
+    {
+        try { cancel(); }
+        catch (Exception error) when (error is InvalidOperationException || error is System.IO.IOException)
+        {
+            try { retire(); }
+            finally { report("Speech cancellation failed: " + error.GetType().Name + "."); }
+            return;
+        }
+        report("Cancelled");
     }
 
     private Task StopForCaptureAsync()

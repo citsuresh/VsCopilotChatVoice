@@ -30,6 +30,7 @@
     <Compile Include="..\Shared\ReplyPolicyRuntime.cs" Link="Shared\ReplyPolicyRuntime.cs" />
     <Compile Include="..\Shared\ReaderReplyBinding.cs" Link="Shared\ReaderReplyBinding.cs" />
     <Compile Include="..\Shared\NativeReplySubscription.cs" Link="Shared\NativeReplySubscription.cs" />
+    <Compile Include="..\Shared\ReaderReopenCoordinator.cs" Link="Shared\ReaderReopenCoordinator.cs" />
     <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
   </ItemGroup>
   <ItemGroup>

@@ -1,8 +1,17 @@
 # Project state
 
-Updated: 2026-11-23. Working baseline HEADd3d8cde; prior slice C is committed. Phase6 slice D changes are uncommitted/unstaged. Pre-existing graph/instruction/speech artifacts are preserved.
+Updated: 2026-11-23. Working baseline HEAD74e91b8; slice D is committed. Slice E changes are uncommitted/unstaged. Pre-existing graph/instruction/speech artifacts are preserved. This file is refreshed at session end, not an append-only log.
 
-## Current focus: Phase6 slice D
+## Current focus: Phase6/7 slice E
+
+- External-only exact-opt-in ReaderReopenCoordinator reuses existing completed-reply admission/catalog, ordered immutable pending replies, Speaker/pause/dictation suppression and pinned injectable preference paths. No concrete window/process factory, native source or startup subscription is selected.
+- Correlated non-activating Show requires unchanged-focus acknowledgement within five seconds. Fresh replies after dismissal can reopen; duplicates/resume never replay old replies, presentation failure latches without retry. A future real host must apply the forwarded intent to existing playback/version behavior.
+- Focused fake cleanup covers timer/source/host ownership, timeout/fault/owner exit, stale callbacks/factory results and closure during delivery. Broader process/handle/clipboard/capture and live cleanup remain pending.
+- Existing read-only package script gains backward-compatible Build mode and synthetic fixture tests: strict runtime/metadata allowlist, four build hashes, forbidden references, manifest60/80/97, identity/version and measured size. No release-size threshold invented.
+- Approved audit fix fully disposes source/timer/host/catalog on terminal failure, preserving failure notices and inert saved callbacks; ordinary successful dismissal stays reusable. Independent focused recheck closes the finding with no significant new issues. One final54-route serial sweep after the last code edit passes14,159 assertions: reopen31/cleanup58/package15, provider2039 and all earlier probes. Fresh isolated Rebuild passes with zero new warnings; strict package/hash/reference/prefix checks pass (0.5.16,568,558 bytes). Documentation/backtick-corruption/whitespace checks pass and dashboard is regenerated. No live actions, staging, commit or push.
+- Changed: shared reopen coordinator and Reader/test source links; fake tests/dispatcher; package guard/fixtures/sweep; README/checklist/dashboard/summary/flows/decisions/state/script index. Protected graph/dependency/instruction files and existing capture/pill/recovery/insertion/audio code are untouched.
+
+## Previous completed focus: Phase6 slice D
 
 - Exact-opt-in external Reader factory now binds the existing delivery/runtime/driver to injected entry operations. No default CLI/startup activation, concrete native source, toolbar change, automatic reopen or live subscription.
 - Native-event subscription abstraction validates/defensively snapshots replies, marshals bounded delivery onto the owning dispatcher, retains synchronous replay, fences origin/disposal and surfaces refusals/faults. Source authority remains injected and unverified live.

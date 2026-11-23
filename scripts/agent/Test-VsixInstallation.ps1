@@ -1,15 +1,24 @@
 <#
-Purpose: Verify a packaged VSIX version/identity and its installed binary hashes.
-Parameters: VsixPath, InstalledDirectory, ExpectedVersion, BinaryNames and ManifestName.
+Purpose: Verify installed VSIX hashes, or an isolated build's strict package payload and assembly references.
+Parameters: VsixPath, InstalledDirectory or BuildDirectory, ExpectedVersion, BinaryNames, ManifestName,
+ExpectedEntries, PayloadFiles, ManifestPrefix and ForbiddenReferencePattern.
 Access: Read-only; does not install, extract, modify or delete files.
 #>
-[CmdletBinding()]
+[CmdletBinding(DefaultParameterSetName = 'Installed')]
 param(
     [Parameter(Mandatory = $true)][string]$VsixPath,
-    [Parameter(Mandatory = $true)][string]$InstalledDirectory,
+    [Parameter(Mandatory = $true, ParameterSetName = 'Installed')][string]$InstalledDirectory,
     [Parameter(Mandatory = $true)][string]$ExpectedVersion,
     [string[]]$BinaryNames = @('VsCopilotChatVoice.VisualStudio.dll', 'VsCopilotChatVoice.Reader.exe'),
-    [string]$ManifestName = 'extension.vsixmanifest'
+    [string]$ManifestName = 'extension.vsixmanifest',
+    [Parameter(Mandatory = $true, ParameterSetName = 'Build')][string]$BuildDirectory,
+    [string[]]$ExpectedEntries = @('extension.vsixmanifest', 'VsCopilotChatVoice.VisualStudio.dll',
+        'VsCopilotChatVoice.VisualStudio.pkgdef', 'Reader/VsCopilotChatVoice.Reader.exe',
+        'Reader/VsCopilotChatVoice.Reader.exe.config', '[Content_Types].xml', 'manifest.json', 'catalog.json'),
+    [string[]]$PayloadFiles = @('VsCopilotChatVoice.VisualStudio.dll', 'VsCopilotChatVoice.VisualStudio.pkgdef',
+        'Reader/VsCopilotChatVoice.Reader.exe', 'Reader/VsCopilotChatVoice.Reader.exe.config'),
+    [byte[]]$ManifestPrefix = @(60, 80, 97),
+    [string]$ForbiddenReferencePattern = 'Capture|NAudio|VoiceRunner|Pill|Launcher|InputController|Whisper|Model'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,6 +26,65 @@ if ($BinaryNames.Count -eq 0) { throw 'At least one binary name is required.' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $VsixPath).Path)
 try {
+    if ($PSCmdlet.ParameterSetName -eq 'Build') {
+        $build = (Resolve-Path -LiteralPath $BuildDirectory).Path
+        if ($ExpectedEntries.Count -eq 0 -or $PayloadFiles.Count -eq 0 -or $ManifestPrefix.Count -eq 0 -or
+            [string]::IsNullOrWhiteSpace($ForbiddenReferencePattern)) { throw 'Build guard boundaries must not be empty.' }
+        $seen = New-Object 'Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+        foreach ($entry in $zip.Entries) {
+            if (!$seen.Add($entry.FullName)) { throw "Repeated package path: $($entry.FullName)" }
+        }
+        if (@(Compare-Object @($ExpectedEntries | Sort-Object) @($zip.Entries.FullName | Sort-Object) -CaseSensitive).Count -ne 0) {
+            throw 'Package entry allowlist mismatch.'
+        }
+        foreach ($name in $PayloadFiles) {
+            if ($ExpectedEntries -cnotcontains $name -or !$zip.GetEntry($name)) { throw "Unlisted payload file: $name" }
+        }
+        $entry = $zip.GetEntry($ManifestName)
+        if (!$entry) { throw "Package manifest not found: $ManifestName" }
+        $stream = $entry.Open()
+        try {
+            foreach ($expected in $ManifestPrefix) {
+                if ($stream.ReadByte() -ne $expected) { throw 'Package manifest prefix mismatch.' }
+            }
+        }
+        finally { $stream.Dispose() }
+        $settings = New-Object Xml.XmlReaderSettings
+        $settings.DtdProcessing = [Xml.DtdProcessing]::Prohibit
+        $settings.XmlResolver = $null
+        $stream = $entry.Open()
+        $xmlReader = [Xml.XmlReader]::Create($stream, $settings)
+        try {
+            $document = New-Object Xml.XmlDocument
+            $document.XmlResolver = $null
+            $document.Load($xmlReader)
+            $identity = $document.PackageManifest.Metadata.Identity
+            if ([string]::IsNullOrWhiteSpace($identity.Id) -or $identity.Version -ne $ExpectedVersion) {
+                throw 'Package identity/version mismatch.'
+            }
+        }
+        finally { $xmlReader.Dispose(); $stream.Dispose() }
+        $hashes = foreach ($name in $PayloadFiles) {
+            $path = Join-Path $build (($name -split '/')[-1])
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing isolated payload: $name" }
+            $hash = [Security.Cryptography.SHA256]::Create()
+            $stream = $zip.GetEntry($name).Open()
+            try { $packagedHash = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '') }
+            finally { $stream.Dispose(); $hash.Dispose() }
+            if ($packagedHash -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) { throw "Payload hash mismatch: $name" }
+            if ([IO.Path]::GetExtension($name) -in @('.dll', '.exe')) {
+                $references = @([Reflection.Assembly]::ReflectionOnlyLoadFrom($path).GetReferencedAssemblies())
+                if ($references.Count -eq 0 -or @($references | Where-Object { $_.Name -match $ForbiddenReferencePattern }).Count -ne 0) {
+                    throw "Invalid or forbidden assembly references: $name"
+                }
+            }
+            [pscustomobject]@{ Binary = $name; SHA256 = $packagedHash }
+        }
+        [pscustomobject]@{ Version = $ExpectedVersion; Identity = $identity.Id;
+            PackageBytes = (Get-Item -LiteralPath $VsixPath).Length; RuntimeFiles = $PayloadFiles.Count;
+            ManifestPrefix = ($ManifestPrefix -join ','); Binaries = @($hashes) }
+        return
+    }
     $manifestEntry = $zip.GetEntry($ManifestName)
     if ($null -eq $manifestEntry) { throw "Package manifest not found: $ManifestName" }
     $reader = New-Object IO.StreamReader($manifestEntry.Open())

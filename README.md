@@ -1137,6 +1137,66 @@ Final slice D serial counts (all routes passed):
 | `reader-self-test` | 1,868 |
 | `reader-integration` | 320 |
 
+### Phase 6/7 slice E (2026-11-23; offline reopen lifecycle and acceptance guards)
+
+`ReaderReopenCoordinator` is an external Reader-only, exact injected opt-in `1` seam. It reuses
+`ReplyDeliveryAdapter` and the bounded immutable catalog rather than inventing reply authority.
+No CLI/startup consumer, concrete window/process factory, live reply source or VSIX behavior is
+enabled. A new accepted same-origin completed reply can request a host through an injected factory.
+Speaker Off, user pause and dictation suppress opening; enabling/resuming does not replay old replies.
+After dismissal, only a fresh accepted reply can reopen. Duplicate/conflicting/incomplete/wrong-origin
+or capacity-refused replies cannot create a host. A terminal failure fully disposes the coordinator's
+source, timer, host and catalog while retaining its failure notice; no retry or late callback is active.
+Ordinary dismissal still retires only the host, allowing a fresh future reply to reopen.
+
+The host must acknowledge the current generation's non-activating Show with unchanged focus within
+the existing five-second model bound before receiving any reply. Pending replies retain admission
+order and defensive snapshots, including rapid arrivals. Already-visible hosts receive the caller's
+current Speaker/pause/dictation intent without another Show. Pinned, absolute injected Speaker-root
+and version-preference paths travel only through the local host context; the coordinator never reads
+or writes preferences. A future concrete host must apply that intent to the existing playback policy
+and preserve version selection. This slice does not implement or claim real window/focus acceptance.
+
+The focused Phase 7 cleanup evidence covers the new owned-host lifecycle only: injected timer,
+subscription and host disposal, timeout/fault/owner exit, obsolete factory results, callbacks after
+shutdown, and closure during delivery. Expected host cleanup failures report explicitly; timer setup/
+disposal errors propagate while remaining ownership is retired. No real processes, handles, clipboard
+or capture resources are created by these new probes. Broader worker/clipboard and live exit acceptance
+remain pending; the existing routes remain part of the complete sweep.
+
+The existing read-only package checker now has a backward-compatible isolated-build mode:
+
+```powershell
+& .\scripts\agent\Test-VsixInstallation.ps1 -VsixPath '<isolated VSIX>' -BuildDirectory '<isolated OutDir>' -ExpectedVersion '0.5.16'
+```
+
+It checks the exact eight ZIP entries (four runtime files plus required metadata), all four payload
+hashes against the build, forbidden assembly references, identity/version and manifest prefix60/80/97;
+it reports package bytes without inventing a release-size threshold. Existing installed-verification
+mode remains available. Negative archive fixtures cover missing/extra/forbidden/duplicate paths,
+BOM, changed payload bytes, wrong version, forbidden references and missing build files. Fixtures
+and the installed-mode compatibility check use uniquely owned temporary directories only.
+
+| New offline route | Assertions |
+| --- | ---: |
+| `--reader-reopen-probe` | 31 |
+| `--reader-reopen-cleanup-probe` | 58 |
+| `--vsix-payload-probe` | 15 |
+| `--input-uia-provider-probe` (updated isolation inventory) | 2,039 |
+
+Targeted probes pass104 assertions; the serial runner now registers54 routes without a nested
+duplicate sweep. Fresh isolated no-deploy Rebuild passes with zero new warnings (baseline toolbar55
+only). Strict actual package checks pass: four runtime hashes/references, manifest60/80/97 and
+version0.5.16; package size is568,558 bytes. Independent review's terminal-failure cleanup finding
+was fixed with user approval; focused recheck closes it with no significant new issues. One final
+complete serial sweep after the last code edit passes **54 routes / 14,159 assertions**. All unchanged
+route counts remain as listed in the final slice D table above; the three new routes and changed
+provider isolation count are listed here. Existing preferences/version/driver/recovery/clipboard
+routes all remain green. Documentation/backtick-corruption and whitespace checks pass after the
+dashboard regeneration. The checklist remains partial for live reopen, broad
+cleanup and final all-production-wired acceptance. No live VS/Exp, speech/microphone/chat/clipboard,
+Send, staging, commit or push. Protected graph/instruction files are untouched.
+
 ### Phase 5 slice 7 (2026-11-22; capture pill isolation and short-recording fix, fixed offline only)
 
 Live testing of the slice5 pill showed a late first-press pill, a pill that could stall capture,

@@ -187,6 +187,14 @@ no startup/native feed activation. Existing unbound UI/default behavior stays un
 | `ReaderReplyDocuments` | `src\Shared\ReaderReplyBinding.cs` | In-memory paired-document preparation through the existing validated Reader schema; section correlation, remembered variant intent and absent-Concise fallback before presentation replacement. |
 | `NativeReplySubscription` / `INativeReplyEvents` | `src\Shared\NativeReplySubscription.cs` | Provider-injected completed-event subscription, origin/validation fences, defensive snapshots, bounded dispatcher backlog and explicit content-free refusals/disposal. No concrete live provider or default subscription. |
 | `ReaderReplyBindingRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderReplyBindingRegressionTests.cs` | Speech-free binding56 and native-subscription25 routes with fake clocks/entries/events/dispatchers, preference-error fallback and uniquely owned preference directories. |
+| `ReaderReopenCoordinator` / `IReaderReopenHost` / `ReaderReopenContext` / `ReaderReopenIntent` | `src\Shared\ReaderReopenCoordinator.cs` | Exact-opt-in external-only completed-reply/catalog admission, ordered pending delivery, correlated non-activating host-show acknowledgement, intent/path forwarding and owned timer/source/host cleanup. No concrete window/process factory, live subscription or preference IO. |
+| `ReaderReopenSignal` / `ReaderReopenStatus` | `src\Shared\ReaderReopenCoordinator.cs` | Content-free generation/presentation/focus acknowledgement and explicit suppression/timeout/origin/failure/cleanup outcomes. |
+| `ReaderReopenRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\ReaderReopenRegressionTests.cs` | Reopen31 and cleanup58 fake routes; immutable pending data, bounds/origin/gates, full terminal-failure disposal and callback inertness, ordinary dismissal/reopen, pinned temporary mode paths and dispatcher affinity. |
+
+Slice E acceptance tooling: `Test-VsixInstallation.ps1` retains installed mode and adds strict isolated
+build entry/hash/reference/prefix/size verification; `Test-VsixPayloadGuard.ps1` supplies15 archive
+fixture assertions and installed-mode compatibility. `Invoke-OfflineRegressionSweep.ps1` runs54
+allowed offline routes serially, with no nested sweep.
 
 ### VsCopilotChatVoice.InputController
 

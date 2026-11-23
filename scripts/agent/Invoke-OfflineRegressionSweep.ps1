@@ -17,6 +17,9 @@ $reader = Join-Path $directory 'VsCopilotChatVoice.Reader.exe'
 $dll = Join-Path $directory 'VsCopilotChatVoice.VisualStudio.dll'
 $controller = Join-Path $directory 'VsCopilotChatVoice.InputController.exe'
 $specs = [ordered]@{
+    '--vsix-payload-probe' = 'package'
+    '--reader-reopen-probe' = 'plain'
+    '--reader-reopen-cleanup-probe' = 'plain'
     '--reader-reply-binding-probe' = 'plain'
     '--native-reply-subscription-probe' = 'plain'
     '--input-insertion-coordinator-probe' = 'plain'
@@ -90,6 +93,12 @@ try {
         $executable = $tests
         $arguments = @($route)
         switch ($specs[$route]) {
+            'package' {
+                $executable = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+                $arguments = @('-NoProfile', '-NonInteractive', '-File',
+                    (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'tests\Test-VsixPayloadGuard.ps1'),
+                    '-BinaryDirectory', $directory)
+            }
             'dll' { $arguments += $dll }
             'controller' { $arguments += $controller }
             'both' { $arguments += @($dll, $controller) }

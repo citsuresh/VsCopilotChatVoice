@@ -318,6 +318,32 @@ internal sealed class UiaChatProvider : IDisposable
     internal UiaStaWorker Worker => worker;
     internal UiaProviderRefusal LastRefusal { get { lock (gate) return lastRefusal; } }
     internal long CurrentRevision => tracker.Current;
+    internal Func<bool>? MutationAdmission { get; set; }
+
+    internal UiaProviderRefusal FocusIdentifiedInput(IUiaInputFocuser focuser, ExternalDraftBinding expected,
+        System.Threading.CancellationToken cancellation)
+    {
+        if (focuser == null) throw new ArgumentNullException(nameof(focuser));
+        try
+        {
+            return Unwrap(() => worker.Run(() =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                Reading reading = ReadOnWorker(false);
+                UiaComposerObservation? obs = reading.Observation;
+                if (reading.Refusal != UiaProviderRefusal.None) return reading.Refusal;
+                if (obs == null || reading.Element == null || expected.InstanceId != obs.InstanceId ||
+                    !expected.Origin.Equals(obs.Origin) || expected.Window != obs.Window || expected.PromptId != obs.PromptId)
+                    return UiaProviderRefusal.IdentityMismatch;
+                if (obs.Revision != expected.Revision) return UiaProviderRefusal.RevisionChanged;
+                if (!obs.TextComplete || obs.Text == null) return UiaProviderRefusal.TextIncomplete;
+                if (obs.Text.Length != 0) return UiaProviderRefusal.DraftNotEmpty;
+                if (obs.Trusted != true || obs.Responding != false) return UiaProviderRefusal.ChatBusy;
+                return focuser.Focus(reading.Element, boundKey, window, ownerProcessId, ownerStartTicks, cancellation);
+            }, options.OperationTimeout));
+        }
+        catch (UiaProviderException error) { Note(error.Reason); return error.Reason; }
+    }
 
     // Explicit caller action after a stale or replaced element; the next observation binds afresh and the revision restarts.
     internal void Rebind()
@@ -672,6 +698,7 @@ internal sealed class UiaChatProvider : IDisposable
         if (obs == null || reading.Element == null) return new UiaSetOutcome(UiaWriteStatus.Rejected, reading.Refusal);
         UiaProviderRefusal refusal = Preflight(obs, expectedBaseline, expectedRevision, guard, UiaMechanism.ValuePattern);
         if (refusal != UiaProviderRefusal.None) return new UiaSetOutcome(UiaWriteStatus.Rejected, refusal);
+        if (MutationAdmission?.Invoke() == false) return new UiaSetOutcome(UiaWriteStatus.Rejected, UiaProviderRefusal.Cancelled);
         try { reading.Element.SetValue(newValue); }
         catch (Exception) { return new UiaSetOutcome(UiaWriteStatus.Uncertain, UiaProviderRefusal.WriteFailed); }
         return new UiaSetOutcome(UiaWriteStatus.Attempted, UiaProviderRefusal.None);
@@ -810,6 +837,7 @@ internal sealed class UiaChatProvider : IDisposable
         if (save.Status != UiaClipboardSaveStatus.Saved || save.Snapshot == null) return PasteRejected(report, UiaProviderRefusal.ClipboardFailed, null);
         UiaClipboardSnapshot snapshot = save.Snapshot;
         report.ClipboardSaved = true;
+        if (MutationAdmission?.Invoke() == false) return PasteRejected(report, UiaProviderRefusal.Cancelled, null);
 
         report.Stage = "ClipboardSet";
         report.ClipboardChanged = true;

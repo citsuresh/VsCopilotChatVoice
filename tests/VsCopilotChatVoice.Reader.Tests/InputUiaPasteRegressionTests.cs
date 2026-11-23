@@ -992,7 +992,8 @@ internal static class InputUiaPasteRegressionTests
         {
             if (type.IsInterface) continue;
             if (typeof(IUiaPasteClipboard).IsAssignableFrom(type) || typeof(IUiaKeySender).IsAssignableFrom(type))
-                Check(type.DeclaringType == typeof(InputUiaPasteRegressionTests), "A non-fake implements the paste clipboard or key sender: " + type.FullName);
+                Check(type.DeclaringType == typeof(InputUiaPasteRegressionTests) || type.DeclaringType == typeof(InputInsertionCoordinatorRegressionTests),
+                    "A non-fake implements the paste clipboard or key sender: " + type.FullName);
         }
 
         string root = FindRoot();

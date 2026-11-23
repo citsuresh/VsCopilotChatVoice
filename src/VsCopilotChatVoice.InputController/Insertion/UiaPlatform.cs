@@ -6,8 +6,8 @@ namespace VsCopilotChatVoice.Gestures;
 
 // The thin UI Automation layer behind the real provider (UiaChatProvider). Everything that touches the managed UI Automation client,
 // Win32 or processes sits behind these small interfaces so the provider logic is tested only against fakes. The one real
-// implementation (UiaRealPlatform.cs) is compiled only into the opt-in smoke executable, never into the controller, the
-// VSIX or the regression test executable.
+// implementation (UiaRealPlatform.cs) is compiled only into the external controller and opt-in smoke executable,
+// never into the Reader, VSIX or regression test executable.
 //
 // Deliberately absent from every interface: Invoke, click, focus, activate, select and window management. The Send button can
 // be found and described but never pressed, and nothing here can take focus. The only effect interfaces besides the element's
@@ -20,7 +20,7 @@ internal enum UiaProviderRefusal
     OwnerProcessChanged, ElementNotFound, ElementAmbiguous, ElementStale, ElementChanged, ElementHidden, HostMismatch,
     PasswordField, NotEnabled, ReadOnly, NotFocused, ForegroundChanged, NoReadablePattern, ReadFailed, TextIncomplete,
     BaselineChanged, RevisionChanged, ChatStateUnknown, ChatBusy, IdentityMismatch, WriteFailed, ReadBackFailed,
-    DraftNotEmpty, PayloadInvalid, ClipboardUnsupportedFormats, ClipboardBusy, ClipboardFailed, KeySendFailed
+    DraftNotEmpty, PayloadInvalid, ClipboardUnsupportedFormats, ClipboardBusy, ClipboardFailed, KeySendFailed, Cancelled
 }
 
 // Content-free by construction: the message never carries draft or transcript text.
@@ -129,7 +129,7 @@ internal interface IUiaTree
 }
 
 // ---- Opt-in clipboard paste support -------------------------------------------------------------------------
-// The real implementations exist only in UiaRealInput.cs (smoke executable). The provider uses them for the
+// The real implementations exist only in UiaRealInput.cs (external controller and smoke executable). The provider uses them for the
 // TextPatternClipboard mechanism only when UiaPasteServices is supplied at Attach; without it that mechanism refuses NotSupported.
 
 internal enum UiaClipboardSaveStatus { Saved, UnsupportedFormats, Busy, Failed }

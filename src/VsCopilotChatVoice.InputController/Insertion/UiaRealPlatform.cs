@@ -93,7 +93,7 @@ internal sealed class UiaRealTree : IUiaTree
     }
 }
 
-internal sealed class UiaRealElement : IUiaElement
+internal sealed partial class UiaRealElement : IUiaElement
 {
     private readonly AutomationElement element;
 

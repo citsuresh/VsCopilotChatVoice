@@ -17,6 +17,7 @@ $reader = Join-Path $directory 'VsCopilotChatVoice.Reader.exe'
 $dll = Join-Path $directory 'VsCopilotChatVoice.VisualStudio.dll'
 $controller = Join-Path $directory 'VsCopilotChatVoice.InputController.exe'
 $specs = [ordered]@{
+    '--input-insertion-coordinator-probe' = 'plain'
     '--speaker-persistence-probe' = 'dll'
     '--reply-delivery-probe' = 'dll'
     '--playback-driver-probe' = 'dll'

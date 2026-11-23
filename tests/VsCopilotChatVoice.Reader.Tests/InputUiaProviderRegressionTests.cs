@@ -1189,7 +1189,8 @@ internal static class InputUiaProviderRegressionTests
         string tests = File.ReadAllText(Path.Combine(root, "tests", "VsCopilotChatVoice.Reader.Tests", "VsCopilotChatVoice.Reader.Tests.csproj"));
         Check(tests.IndexOf("UiaRealPlatform", StringComparison.Ordinal) < 0 && tests.IndexOf("InsertSmoke", StringComparison.Ordinal) < 0, "The test executable links the real binding.");
         string controller = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.InputController.csproj"));
-        Check(controller.Contains("<Compile Remove=\"Insertion\\**\\*.cs\" />") && controller.IndexOf("InsertSmoke", StringComparison.Ordinal) < 0, "The controller project compiles the provider.");
+        Check(controller.Contains("<Compile Remove=\"Insertion\\**\\*.cs\" />") && controller.Contains("<Compile Include=\"Insertion\\UiaChatProvider.cs\" />") &&
+            controller.IndexOf("InsertSmoke", StringComparison.Ordinal) < 0, "The external provider include or smoke exclusion changed.");
         string vsix = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj"));
         foreach (string forbidden in new[] { "Insertion", "InsertSmoke", "UiaChat", "UiaStaWorker", "UiaReal", "UiaDraft", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.Capture", "NAudio", "VoiceRunner", "PillHost" })
             Check(vsix.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0, "The VSIX project references " + forbidden);
@@ -1199,8 +1200,6 @@ internal static class InputUiaProviderRegressionTests
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.VisualStudio.dll"),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.Reader.exe")
         };
-        string controllerBin = Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "bin");
-        if (Directory.Exists(controllerBin)) binaries.AddRange(Directory.GetFiles(controllerBin, "VsCopilotChatVoice.InputController.exe", SearchOption.AllDirectories));
         foreach (string binary in binaries.Where(File.Exists))
         {
             Assembly assembly = Assembly.ReflectionOnlyLoadFrom(binary);

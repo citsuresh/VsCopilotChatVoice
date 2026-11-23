@@ -20,6 +20,7 @@
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaPlatform.cs" Link="Insertion\UiaPlatform.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaStaWorker.cs" Link="Insertion\UiaStaWorker.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaChatProvider.cs" Link="Insertion\UiaChatProvider.cs" />
+    <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaInputFocuser.cs" Link="Insertion\UiaInputFocuser.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaSmokeRunner.cs" Link="Insertion\UiaSmokeRunner.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaRealPlatform.cs" Link="Insertion\UiaRealPlatform.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaRealInput.cs" Link="Insertion\UiaRealInput.cs" />

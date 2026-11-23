@@ -7,6 +7,7 @@ using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Input;
 using VsCopilotChatVoice.Pill;
 using VsCopilotChatVoice.VoiceRunner;
+using VsCopilotChatVoice.Gestures;
 
 namespace VsCopilotChatVoice.InputController;
 
@@ -35,6 +36,7 @@ internal static class CaptureControllerServer
             return true;
         }
         internal bool Seal() => Interlocked.CompareExchange(ref terminalState, 1, 0) == 2 || Cancel.IsCancellationRequested;
+        internal bool AdmitInsertion() => Interlocked.CompareExchange(ref terminalState, 1, 0) == 0 && !Cancel.IsCancellationRequested;
         public void Dispose() => Cancel.Dispose();
     }
 
@@ -45,11 +47,11 @@ internal static class CaptureControllerServer
     // engine. trace receives content-free diagnostics only (generation, terminal state, status or exception type names).
     internal static async Task RunAsync(int owner, Func<RecordingOperation> recordingFactory, TranscriptionRunner engine,
         CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null,
-        TimeSpan minimumDuration = default, Action<string>? trace = null)
+        TimeSpan minimumDuration = default, Action<string>? trace = null, ICaptureInsertion? insertion = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
-        await connection.BindAsync(pill == null ? InputMessageKind.CaptureBackend : InputMessageKind.CaptureWindowMetadata,
+        await connection.BindAsync(pill == null && insertion == null ? InputMessageKind.CaptureBackend : InputMessageKind.CaptureWindowMetadata,
             lifetime.Token, ready).ConfigureAwait(false);
         pill?.Prewarm();
         Request? active = null;
@@ -68,9 +70,21 @@ internal static class CaptureControllerServer
                 if (command.Kind == InputMessageKind.Start && active == null && command.Generation > last)
                 {
                     last = command.Generation;
+                    bool prepared = true;
+                    if (insertion != null)
+                    {
+                        try { prepared = await insertion.PrepareAsync(last, command.WindowHandle, lifetime.Token).ConfigureAwait(false); }
+                        catch (Exception error) when (error is IOException || error is InvalidOperationException || error is UiaProviderException)
+                        { failed(error); prepared = false; }
+                    }
+                    if (!prepared)
+                    {
+                        await connection.SendAsync(InputMessageKind.Failed, last, lifetime.Token).ConfigureAwait(false);
+                        continue;
+                    }
                     active = new Request(last, recordingFactory(), lifetime.Token);
                     pill?.Begin(command.WindowHandle);
-                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill, minimumDuration, trace);
+                    active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill, minimumDuration, trace, insertion);
                 }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce()) continue;
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Cancel && active.CancelOnce())
@@ -92,11 +106,12 @@ internal static class CaptureControllerServer
     }
 
     private static async Task ExecuteAsync(Request request, InputControllerConnection connection, TranscriptionRunner engine,
-        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill, TimeSpan minimumDuration, Action<string>? trace)
+        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill, TimeSpan minimumDuration, Action<string>? trace, ICaptureInsertion? insertion)
     {
         InputMessageKind terminal;
         PillFailure pillFailure = PillFailure.WorkerFailure;
         bool tooShort = false;
+        string? transcript = null;
         string reason = "None";
         try
         {
@@ -122,6 +137,7 @@ internal static class CaptureControllerServer
                 result.Status == TranscriptionStatus.Succeeded ? InputMessageKind.Complete : InputMessageKind.Failed;
             pillFailure = PillRunnerBridge.FailureFor(result.Status);
             reason = tooShort ? "TooShort" : result.Status.ToString();
+            if (terminal == InputMessageKind.Complete) transcript = result.Text;
             if (terminal == InputMessageKind.Failed) failed(new IOException("External transcription failed: " + result.Status + "."));
         }
         catch (OperationCanceledException) when (request.Cancel.IsCancellationRequested) { terminal = InputMessageKind.Cancelled; reason = "Cancelled"; }
@@ -130,7 +146,26 @@ internal static class CaptureControllerServer
             failed(error); terminal = InputMessageKind.Failed; reason = error.GetType().Name;
             pillFailure = error is AggregateException ? PillFailure.WorkerFailure : PillFailure.DeviceLost;
         }
-        if (request.Seal() && terminal != InputMessageKind.Failed) terminal = InputMessageKind.Cancelled;
+        if ((insertion == null || terminal != InputMessageKind.Complete) && request.Seal() && terminal != InputMessageKind.Failed)
+            terminal = InputMessageKind.Cancelled;
+        if (insertion != null)
+        {
+            if (terminal == InputMessageKind.Complete)
+            {
+                try
+                {
+                    bool inserted = await insertion.CompleteAsync(request.Generation, transcript!, request.Cancel.Token, request.AdmitInsertion).ConfigureAwait(false);
+                    if (!inserted) { terminal = InputMessageKind.Failed; reason = "InsertionRecovery"; }
+                }
+                catch (OperationCanceledException) when (request.Cancel.IsCancellationRequested) { terminal = InputMessageKind.Cancelled; reason = "CancelledBeforeInsertion"; }
+                catch (Exception error) when (error is IOException || error is InvalidOperationException || error is UiaProviderException)
+                { failed(error); terminal = InputMessageKind.Failed; reason = "InsertionUnavailable"; }
+                if (request.Seal())
+                { terminal = InputMessageKind.Cancelled; reason = "CancelledBeforeInsertion"; await insertion.CancelAsync(request.Generation).ConfigureAwait(false); }
+            }
+            else await insertion.CancelAsync(request.Generation).ConfigureAwait(false);
+        }
+        transcript = null;
         trace?.Invoke("capture-terminal generation=" + request.Generation + " terminal=" + terminal + " reason=" + reason);
         if (terminal == InputMessageKind.Complete) pill?.Complete();
         else if (terminal == InputMessageKind.Cancelled)

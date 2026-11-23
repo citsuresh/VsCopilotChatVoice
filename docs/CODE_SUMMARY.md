@@ -186,13 +186,19 @@ Default-off injected factories add no startup/native feed/speech activation. Exi
 
 Slice8 source-links the existing GuardedCommitPolicy/ChatCommitSession/ExternalDraftContract/
 GuardedClipboardAdapter/OriginRecoveryPresenter unchanged into this external process (also Tests,
-still excluded from Reader/VSIX). No capture lifecycle or native UI integration is added.
+still excluded from Reader/VSIX). Slice C adds explicitly gated capture-to-insertion and standalone external recovery presentation; no VSIX/Reader insertion references.
 
 | Symbol | File | Responsibility |
 | --- | --- | --- |
 | `RecoveryClipboardBackend` / `IRecoveryClipboardPort` / `ClipboardSnapshot` / `ClipboardStamp` / `RecoveryClipboardReason` | `src\VsCopilotChatVoice.InputController\RecoveryClipboard.cs` | STA guarded backend with bounded pre-write lock retries, owner/sequence checks, supported-format preservation, exact receipts, persistent Copy and same-lock smoke/failed-write conditional restoration. Explicit content-free refusals; no preferences. |
 | `NativeRecoveryClipboard` | `src\VsCopilotChatVoice.InputController\NativeRecoveryClipboard.cs` | Real Win32 message-only owner/open-lock and movable-memory format read/preallocated publication/free. Refuses unsupported/rich-text snapshots before mutation; no speech/mic/draft/UI read. |
 | `RecoveryActionController` | `src\VsCopilotChatVoice.InputController\RecoveryActionController.cs` | Debug/capture/input/verified-Exp-owner gated composition of unchanged per-origin recovery and presenter with injected registry/surface. Exposes Copy/dismiss callbacks and visible adapter refusal. No concrete VS UI/origin feed registered. |
+| `InsertionCoordinator` / `InsertionTargetModel` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\InsertionCoordinator.cs` | Exact dual opt-in, frozen metadata/provider identity and revision, one best-effort empty-draft insertion, never Send, explicit Copy-only retained recovery with presentation retry. All effects injected. |
+| `ICaptureInsertion` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\CaptureInsertionContract.cs` | External Prepare/Complete/Cancel lifecycle port, fakeable without compiling native bindings into Tests. |
+| `CaptureInsertionHost` / `MetadataInsertionResolver` / `ProviderInsertionAdapter` / `InsertionRecoverySurfaces` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\CaptureInsertionHost.cs` | Gate-only external STA/recovery dispatcher, peer-verified sole-target metadata resolution, existing UIA adapter and bounded provider worker, guarded clipboard and non-activating Copy/Dismiss form; pending recovery refuses new recording. |
+| `UiaGuardedInputFocuser` / `IUiaInputFocuser` / `IUiaInputClicker` | `src\VsCopilotChatVoice.InputController\Insertion\UiaInputFocuser.cs` | Injected frozen-element focus with owner/lifetime/foreground/visibility/runtime-key preflight and post-click checks; no activation. |
+| `UiaRealInputClicker` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\UiaRealInputClicker.cs` | Controller-only bounded-point mouse click, frozen-input hit containment, owner/foreground/modifier guards and partial-button release; never keyboard Send. |
+| `InputInsertionCoordinatorRegressionTests` | `tests\VsCopilotChatVoice.Reader.Tests\InputInsertionCoordinatorRegressionTests.cs` |301 assertions through fake metadata/clipboard/keys/focus/recovery plus fake PCM/engine capture; actual controller inclusion and Reader/VSIX exclusion. |
 
 Standalone net48 x64 console endpoint, built by the solution but not referenced or packaged by the VSIX.
 `InputControllerOptions` preserves exact offline mode and adds explicit capture mode with user-supplied engine/
@@ -206,7 +212,7 @@ explicit PillHost, validates HWND ownership and queues bounded/flushed status-on
 content-free optional diagnostic, not capture failure. CaptureControllerServer maps shared recording Ready/
 levels/Stopped and post-cleanup terminal outcomes to the bridge. No host is launched without the option and
 a usable originating HWND. The VSIX capture frontend/read-aloud stop remain explicitly Debug/Exp gated;
-delivery/recovery are not connected. The HWND getter explicitly checks its owning dispatcher before native
+slice C separately gates capture transcript delivery to the external insertion/recovery runtime. It source-links the existing adapter/provider/platform/STA/clipboard-paste files and pure metadata protocols, excludes UiaSmokeRunner, and negotiates HWND metadata even without a pill. The HWND getter explicitly checks its owning dispatcher before native
 handle access; the coordinator needs no new affinity pragma. Slice5 is offline-verified; live acceptance
 remains separate.
 

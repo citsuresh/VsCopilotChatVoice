@@ -7,8 +7,27 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <!-- Offline, opt-in UIA draft adapter and provider: compiled only by the regression test exe and the smoke console, never by the controller or VSIX. -->
+    <!-- Explicit external insertion runtime; smoke runner stays outside the controller. No VSIX/Reader dependency. -->
     <Compile Remove="Insertion\**\*.cs" />
+    <Compile Include="Insertion\UiaDraftAdapter.cs" />
+    <Compile Include="Insertion\UiaPlatform.cs" />
+    <Compile Include="Insertion\UiaStaWorker.cs" />
+    <Compile Include="Insertion\UiaChatProvider.cs" />
+    <Compile Include="Insertion\UiaInputFocuser.cs" />
+    <Compile Include="Insertion\UiaRealPlatform.cs" />
+    <Compile Include="Insertion\UiaRealInput.cs" />
+    <Compile Include="..\Shared\BridgeCommitMapper.cs" Link="Shared\BridgeCommitMapper.cs" />
+    <Compile Include="..\Shared\ChatBridgeContracts.cs" Link="Shared\ChatBridgeContracts.cs" />
+    <Compile Include="..\Shared\ChatMetadataServer.cs" Link="Shared\ChatMetadataServer.cs" />
+    <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
+    <Compile Include="..\Shared\SpeechOptions.cs" Link="Shared\SpeechOptions.cs" />
+    <Compile Include="..\Shared\SpeechCapabilities.cs" Link="Shared\SpeechCapabilities.cs" />
+    <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="WindowsBase" />
     <Compile Include="..\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
     <Compile Include="..\Shared\SingleThreadGuard.cs" Link="Shared\SingleThreadGuard.cs" />
     <Compile Include="..\Shared\ChatCommitSession.cs" Link="Shared\ChatCommitSession.cs" />

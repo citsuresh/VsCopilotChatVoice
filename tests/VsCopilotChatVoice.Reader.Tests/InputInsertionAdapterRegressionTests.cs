@@ -865,7 +865,8 @@ internal static class InputInsertionAdapterRegressionTests
             "Adapter types escaped the gestures namespace.");
 
         string controller = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.InputController.csproj"));
-        Check(controller.Contains("<Compile Remove=\"Insertion\\**\\*.cs\" />"), "Controller project compiles the opt-in adapter.");
+        Check(controller.Contains("<Compile Remove=\"Insertion\\**\\*.cs\" />") && controller.Contains("<Compile Include=\"Insertion\\UiaDraftAdapter.cs\" />"),
+            "Controller must explicitly include the external adapter while excluding the smoke runner.");
         string vsix = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj"));
         foreach (string forbidden in new[] { "Insertion", "UiaDraft", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.Capture", "NAudio", "VoiceRunner", "PillHost", "VsCopilotChatVoice.Pill" })
             Check(vsix.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0, "The VSIX project references " + forbidden);
@@ -875,8 +876,6 @@ internal static class InputInsertionAdapterRegressionTests
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.VisualStudio.dll"),
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.Reader.exe")
         };
-        string controllerBin = Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "bin");
-        if (Directory.Exists(controllerBin)) binaries.AddRange(Directory.GetFiles(controllerBin, "VsCopilotChatVoice.InputController.exe", SearchOption.AllDirectories));
         foreach (string binary in binaries.Where(File.Exists))
         {
             Assembly assembly = Assembly.ReflectionOnlyLoadFrom(binary);

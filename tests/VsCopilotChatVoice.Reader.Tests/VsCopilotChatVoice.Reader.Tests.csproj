@@ -46,6 +46,9 @@
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaPlatform.cs" Link="InputController\UiaPlatform.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaStaWorker.cs" Link="InputController\UiaStaWorker.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaChatProvider.cs" Link="InputController\UiaChatProvider.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaInputFocuser.cs" Link="InputController\UiaInputFocuser.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InsertionRuntime\InsertionCoordinator.cs" Link="InputController\InsertionCoordinator.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InsertionRuntime\CaptureInsertionContract.cs" Link="InputController\CaptureInsertionContract.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\Insertion\UiaSmokeRunner.cs" Link="InputController\UiaSmokeRunner.cs" />
     <Compile Include="..\..\src\Shared\OriginRecoveryPresenter.cs" Link="Shared\OriginRecoveryPresenter.cs" />
     <Compile Include="..\..\src\Shared\PillPresentation.cs" Link="Shared\PillPresentation.cs" />

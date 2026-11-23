@@ -2101,7 +2101,7 @@ and waits/checks each official process. `-Replace` uninstalls only that verified
 builds or pushes. See `docs\SCRIPTS.md` for the parameterized invocation.
 
 The helper parses and its real-package `-WhatIf` returns `PackageVerified=True` and
-`InstallationAttempted=False`. `tests\Test-ExpVsixDeployment.ps1` passes **21 assertions**
+`InstallationAttempted=False`. `tests\Test-ExpVsixDeployment.ps1` passes **23 assertions**
 using the real package guard and fake processes: fixed Exp/identity/quoted-path arguments,
 ordered wait/disposal, nonzero-exit short-circuiting, no-install preview and live/unreadable-instance
 refusals. Run it with explicit `-BinaryDirectory`, `-ExpectedVersion` and `-ExpectedIdentity`.

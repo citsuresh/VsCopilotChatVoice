@@ -57,7 +57,7 @@ try {
         Check ($state.Calls.Count -eq $step -and $state.Waits -eq $step -and $state.Disposals -eq $step) 'Failed deployment started a later step or leaked its process handle.'
     }
 
-    foreach ($suffix in @('/RootSuffix Exp', '/rootSuffix:Exp', '/RootSuffix "Exp"')) {
+    foreach ($suffix in @('/RootSuffix Exp', '/rootSuffix:Exp', '/RootSuffix "Exp"', '"/RootSuffix" "Exp"', '"/RootSuffix:Exp"')) {
         Reset-State; $state.Rows = @([pscustomobject]@{ ExecutablePath = Join-Path $fixture 'devenv.exe'; CommandLine = "devenv.exe $suffix"; ProcessId = 12345 }); $failure = $null
         try { & $HelperPath @arguments -Replace | Out-Null } catch { $failure = $_.Exception.Message }
         Check ($null -ne $failure -and $failure.StartsWith('Close the experimental Visual Studio process') -and $state.Calls.Count -eq 0) 'Running Exp was not refused before any mutation.'

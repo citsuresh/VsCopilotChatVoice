@@ -33,7 +33,7 @@ foreach ($process in Get-CimInstance Win32_Process -Filter "Name='devenv.exe'") 
     if (!$process.ExecutablePath) { throw "Cannot inspect Visual Studio process $($process.ProcessId); experimental-instance state is unverified." }
     if ($process.ExecutablePath -ieq $devenv) {
         if (!$process.CommandLine) { throw "Cannot inspect the command line of Visual Studio process $($process.ProcessId)." }
-        if ($process.CommandLine -match '(?i)(?:^|\s)/RootSuffix(?::|\s+)"?Exp"?(?:\s|$)') {
+        if ($process.CommandLine -match '(?i)(?:^|\s)"?/RootSuffix"?(?::|\s+)"?Exp"?(?:\s|$)') {
             throw "Close the experimental Visual Studio process $($process.ProcessId) gracefully before deployment. No process was closed."
         }
     }

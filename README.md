@@ -2395,6 +2395,23 @@ or treat their completion as automatic approval of the full migration.
   response subscription; automatic capture requires a verified mechanism. Chat-scroll matching
   is an optional experiment and will be dropped if unreliable.
 
+### Isolated native-preview settings
+
+Package initialization reads scoped settings even when the Settings window is not opened.
+For an explicitly opted-in Debug `/RootSuffix Exp` native-reader preview, set
+`VSCOPILOTCHATVOICE_SETTINGS_ROOT` to a fully qualified isolated directory before launch,
+alongside `VSCOPILOTCHATVOICE_READER_PREVIEW=1`. Global and solution settings then stay inside
+that directory; legacy preference import is disabled, and missing reads do not create a settings
+XML file. Lock files may be created. Invalid configured roots fail explicitly rather than falling
+back to shared user preferences. Keep `VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH` separately
+pinned to an isolated reader preference file. Main instances, Release builds, disabled previews
+and unset/empty roots retain the existing settings paths and legacy migration behavior.
+The fresh no-deploy solution build and three targeted routes pass 1,169 assertions: Settings460,
+native accessibility83 and native reader626. Actual-DLL tests cover inactive/default gating,
+invalid-root refusal, process-environment selection, missing-read/no-import and isolated global/
+solution persistence. Shared defaults are inspected without reading or writing their files.
+This isolation does not enable microphone, insertion, reply delivery or automatic playback.
+
 No automatic main-instance installation, commits or pushes.
 
 ## Contributing and documentation

@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.Shell;
+using VsCopilotChatVoice.Settings;
 
 // FileAndForget observes the existing asynchronous owner tasks; no caller synchronously joins them.
 #pragma warning disable VSSDK007, VSTHRD003
@@ -13,6 +14,7 @@ internal static class NativeReaderPreview
 {
     internal const string GateVariable = "VSCOPILOTCHATVOICE_READER_PREVIEW";
     internal const string PreferenceVariable = "VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH";
+    internal const string SettingsRootVariable = "VSCOPILOTCHATVOICE_SETTINGS_ROOT";
     internal const string DetailedFixture = "[{\"id\":\"intro\",\"kind\":\"heading\",\"text\":\"Prepared native reader fixture — Detailed\"}," +
         "{\"id\":\"presentation\",\"kind\":\"paragraph\",\"text\":\"This labelled reply is a prepared fixture, not a Copilot reply. The native reader presents text while a separate worker speaks.\"}," +
         "{\"id\":\"controls\",\"kind\":\"step\",\"number\":1,\"text\":\"Choose a word, then Play. Pause and Resume keep the same prompt. Sentence and paragraph controls have distinct destinations.\"}," +
@@ -42,6 +44,14 @@ internal static class NativeReaderPreview
         string? configured = overridePath ?? Environment.GetEnvironmentVariable(PreferenceVariable);
         return IsEnabled(args, optIn) && !string.IsNullOrWhiteSpace(configured) ? configured! :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
+    }
+
+    internal static ScopedSettingsStore CreateSettingsStore(string[]? args = null, string? optIn = null, string? overrideRoot = null)
+    {
+        string? configured = overrideRoot ?? Environment.GetEnvironmentVariable(SettingsRootVariable);
+        return IsEnabled(args, optIn) && !string.IsNullOrEmpty(configured)
+            ? new ScopedSettingsStore(configured!, Path.Combine(configured!, "reader-version.txt"), false)
+            : new ScopedSettingsStore(ScopedSettingsStore.DefaultRoot, ScopedSettingsStore.DefaultLegacyPath);
     }
 
     internal static NativeReaderView Create(string workerPath, bool silent, Action hide, Action? openSettings = null)

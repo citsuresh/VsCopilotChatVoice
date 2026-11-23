@@ -317,6 +317,11 @@ existing private recovery form, without extracting it or adding it to the VSIX/R
 gets static action metadata, tab order and a Dismiss CancelButton; status retains its displayed
 notice as its accessible name. Offline callback checks are not physical Escape/Narrator proof.
 
+NativeReaderPreview also resolves the package's scoped settings store. An explicitly supplied
+settings root is honored only by the existing Debug/Exp/native-preview gate, with legacy import
+disabled and all global/solution files pinned there. Default storage and migration stay unchanged
+outside that opt-in; invalid active roots propagate failure rather than reading shared preferences.
+
 See `docs/KEY_FLOWS.md` for traced end-to-end call flows.
 
 Build/test commands, reply data contract and verified Exp installation steps are in `README.md`.

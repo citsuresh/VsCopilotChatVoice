@@ -136,7 +136,7 @@ public sealed class VoicePackage : AsyncPackage
     // Called by SettingsToolWindow once the pane has its package; the view reads the window overrides live.
     // VS can restore a persisted Settings window before InitializeAsync finishes, so the store is created on demand.
     private ScopedSettingsStore EnsureSettingsStore() =>
-        settingsStore ??= new ScopedSettingsStore(ScopedSettingsStore.DefaultRoot, ScopedSettingsStore.DefaultLegacyPath);
+        settingsStore ??= NativeReaderPreview.CreateSettingsStore();
 
     internal SettingsView CreateSettingsView()
     {

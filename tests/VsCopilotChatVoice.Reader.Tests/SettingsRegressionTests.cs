@@ -87,6 +87,10 @@ internal static class SettingsRegressionTests
             return Construct(patch, desired, fields);
         }
         internal object Store(string root, string legacy) => Construct(store, root, legacy);
+        internal object PreviewStore(string[] args, string optIn, string? root) =>
+            Invoke(assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReaderPreview", true)!.GetMethod("CreateSettingsStore", Members)!, null, args, optIn, root)!;
+        internal string DefaultRoot => (string)store.GetProperty("DefaultRoot", Members)!.GetValue(null)!;
+        internal static T Field<T>(object target, string name) => (T)target.GetType().GetField(name, Members)!.GetValue(target)!;
         internal object Call(object target, string name, params object?[] args) =>
             Invoke(target.GetType().GetMethod(name, Members) ?? throw new MissingMethodException(name), target, args) ??
             throw new InvalidOperationException("Missing settings result.");
@@ -97,6 +101,41 @@ internal static class SettingsRegressionTests
         {
             if (Dll != null) Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "System.Speech" || a.Name == "VsCopilotChatVoice.Reader"), "Settings pulled speech/Reader into VSIX.");
         }
+    }
+
+    private static void VerifyPreviewSettings(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        string[] exp = { "devenv.exe", "/RootSuffix", "Exp" }, main = { "devenv.exe" };
+        foreach (object inactive in new[] {
+            c.PreviewStore(main, "1", f.Root), c.PreviewStore(main, "1", "relative"),
+            c.PreviewStore(exp, "0", f.Root), c.PreviewStore(exp, "", f.Root), c.PreviewStore(exp, "1", "") })
+            Check(Context.Field<string>(inactive, "root") == c.DefaultRoot && Context.Field<bool>(inactive, "importLegacy"), "Inactive preview changed default settings storage or migration.");
+        foreach (string invalid in new[] { "   ", "relative", @"C:relative", @"\relative", "C:\\invalid\0root" })
+            Refused<ArgumentException>(() => c.PreviewStore(exp, "1", invalid), "Invalid isolated settings root silently fell back to shared preferences.");
+        object store = c.PreviewStore(exp, "1", f.Root);
+        string legacy = Path.Combine(f.Root, "reader-version.txt");
+        Check(Context.Field<string>(store, "root") == f.Root && Context.Field<string>(store, "legacyPath") == legacy && !Context.Field<bool>(store, "importLegacy"), "Active preview escaped its pinned settings root or enabled legacy import.");
+        File.WriteAllText(legacy, "Concise", new UTF8Encoding(false));
+        object initial = c.Call(store, "ReadGlobal");
+        Check(Property<long>(initial, "Revision") == 0 && Context.Value<bool?>(initial, "Concise") == null && !File.Exists(f.Global), "Isolated missing settings read imported or wrote preferences.");
+        const string variable = "VSCOPILOTCHATVOICE_SETTINGS_ROOT";
+        string? previous = Environment.GetEnvironmentVariable(variable);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, f.Root);
+            Check(Context.Field<string>(c.PreviewStore(exp, "1", null), "root") == f.Root, "Actual launch environment did not select isolated settings storage.");
+        }
+        finally { Environment.SetEnvironmentVariable(variable, previous); }
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(concise: true, volume: 20), "Concise", "Volume"));
+        object reopened = c.PreviewStore(exp, "1", f.Root), global = c.Call(reopened, "ReadGlobal");
+        Check(File.Exists(f.Global) && Property<long>(global, "Revision") == 1 && Context.Value<bool?>(global, "Concise") == true && Context.Value<int?>(global, "Volume") == 20, "Isolated global settings did not persist within the selected root.");
+        string solution = @"C:\Examples\Preview\Workspace.slnx";
+        c.Call(reopened, "UpdateSolution", solution, c.Patch(c.Values(volume: 47), "Volume"));
+        object effective = c.Call(reopened, "Load", solution, c.Values());
+        Check(Context.EffectiveValue<int>(effective, "Volume") == 47 && Context.Origin(effective, "Volume") == "Solution" && Directory.GetFiles(f.Root, "solution-*.xml").Length == 1, "Isolated solution settings escaped their scope or lost inheritance.");
+        Check(File.ReadAllText(legacy) == "Concise", "Isolated settings overwrote the separate reader preference.");
     }
 
     private static void VerifyIdentity(Context c)
@@ -581,7 +620,7 @@ internal static class SettingsRegressionTests
             foreach (string? dll in args.Length == 2 ? new string?[] { null, args[1] } : new string?[] { null })
             {
                 var c = new Context(dll);
-                VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyHoldKeyEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
+                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyHoldKeyEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
             }
             Console.WriteLine("PASS: " + assertions + " scoped-settings assertions; isolated files/processes, no VS/audio or production preferences.");
             return 0;

@@ -12,6 +12,7 @@ using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
+using Microsoft.VisualStudio.Shell.ServiceBroker;
 using Microsoft.VisualStudio.Threading;
 using VsCopilotChatVoice.Gestures;
 using VsCopilotChatVoice.History;
@@ -32,6 +33,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     internal static readonly Guid CommandSet = new Guid("6f2c4b1a-3d5e-4f7a-9b8c-1e2d3c4b5a69");
     private const int ShowReaderToolWindowCommandId = 0x0100;
     internal const int ShowSettingsToolWindowCommandId = 0x0101;
+    private const int ReadCopiedReplyCommandId = 0x0102;
 
     private ChatToolbarIntegration? toolbar;
     private ChatBridgePoc? bridgePoc;
@@ -41,6 +43,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private ExplicitReplyDelivery? explicitReplies;
     private NativeReplyPlayback? nativePlayback;
     private ExplicitReplySelection? playbackOrigin;
+    private CapturedReply? copiedReply;
+    private ReaderToolWindow? copiedReader;
     private readonly SemaphoreSlim playbackTransition = new SemaphoreSlim(1, 1);
     private DispatcherTimer? playbackTimer;
     private bool checkingPlaybackOrigin;
@@ -75,6 +79,9 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
             commands.AddCommand(new MenuCommand(
                 (sender, args) => ShowSettings(),
                 new CommandID(CommandSet, ShowSettingsToolWindowCommandId)));
+            commands.AddCommand(new MenuCommand(
+                (sender, args) => JoinableTaskFactory.RunAsync(ReadCopiedReplyAsync).FileAndForget("vscopilotchatvoice/copied-reply"),
+                new CommandID(CommandSet, ReadCopiedReplyCommandId)));
         }
         EnsureSettingsStore();
         try
@@ -137,6 +144,24 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     "Metadata bridge failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only metadata bridge enabled; no contents, edit, send or reply feed.");
+            if (PublicReplyConnectionProbe.IsEnabled())
+            {
+                ChatMetadataBridge probeMetadata = metadataBridge;
+                JoinableTaskFactory.RunAsync(async () =>
+                {
+                    await TaskScheduler.Default;
+                    try
+                    {
+                        var container = await GetServiceAsync(typeof(SVsBrokeredServiceContainer)) as IBrokeredServiceContainer
+                            ?? throw new InvalidOperationException("Public brokered service container unavailable.");
+                        await PublicReplyConnectionProbe.RunAsync(container.GetFullAccessServiceBroker(), probeMetadata,
+                            message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
+                            ReportPublicReplyProbeFailure, DisposalToken);
+                    }
+                    catch (Exception error) when (!(error is OperationCanceledException && DisposalToken.IsCancellationRequested))
+                    { ReportPublicReplyProbeFailure(error); }
+                }).FileAndForget("vscopilotchatvoice/public-reply-probe");
+            }
             if (ExplicitReplyDelivery.IsEnabled())
             {
                 explicitReplies = new ExplicitReplyDelivery(metadataBridge, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
@@ -158,6 +183,9 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     }
 
     private void ShowSettings() => JoinableTaskFactory.RunAsync(ShowSettingsToolWindowAsync).Task.Forget();
+
+    private static void ReportPublicReplyProbeFailure(Exception error) => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+        "Public reply probe failed: " + error.GetType().FullName + " (" + error.HResult + "); no feed.");
 
     private async Task ShowSettingsToolWindowAsync()
     {
@@ -220,11 +248,13 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         runtimeSettingsCurrent = false;
         try
         {
+            bool wasSpeakerEnabled = VoiceRuntimeSettings.SpeakerEnabled;
             EffectiveVoiceSettings effective = VoiceRuntimeSettings.Refresh(EnsureSettingsStore(), solution, windowSettings);
             runtimeSettingsCurrent = true;
             nativePlayback?.SetPreferences(effective.SpeakerEnabled.Value, QueuePolicy(effective.QueuePolicy.Value));
             toolbar?.RefreshSpeakerState();
-            if (!effective.SpeakerEnabled.Value && explicitReplies != null)
+            if (!effective.SpeakerEnabled.Value && (explicitReplies != null || copiedReader != null) &&
+                (copiedReply == null || wasSpeakerEnabled))
                 ObservePlayback(HideNativeReaderAsync);
         }
         catch { SuspendPlaybackForSettingsFailure(); throw; }
@@ -237,7 +267,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         try { nativePlayback?.SetPreferences(false, QueuePolicy(VoiceRuntimeSettings.QueuePolicy)); }
         catch (Exception error) { ReportPlaybackFailure(error); }
         toolbar?.RefreshSpeakerState();
-        if (explicitReplies != null) ObservePlayback(HideNativeReaderAsync);
+        if (explicitReplies != null || copiedReader != null) ObservePlayback(HideNativeReaderAsync);
     }
 
     private int RefreshSolutionSettings(bool hasSolution)
@@ -326,6 +356,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         try
         {
             await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            if (copiedReply != null) return;
             ExplicitReplyDelivery source = explicitReplies ?? throw new OperationCanceledException("The explicit reply source retired.");
             if (!await source.IsRetainedAsync(selection, DisposalToken)) return;
             await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
@@ -385,6 +416,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         if (source == null) return;
         ExplicitReplySelection? latest = await source.LatestAsync(DisposalToken);
         if (latest == null) return;
+        copiedReply = null;
         await ReceiveNativeReplyAsync(latest);
         await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
         UpdateRuntimeSettings();
@@ -442,6 +474,11 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     {
         try
         {
+            if (copiedReply is CapturedReply copied)
+            {
+                await PresentCopiedReplyAsync(copied, false);
+                return;
+            }
             if (explicitReplies != null)
             {
                 await playbackTransition.WaitAsync(DisposalToken);
@@ -486,6 +523,51 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         }
     }
 
+    private async Task ReadCopiedReplyAsync()
+    {
+        try
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            if (!NativeReaderPreview.IsEnabled())
+                throw new InvalidOperationException("Read copied reply currently requires the isolated Debug/Exp native preview.");
+            CapturedReply reply = CopiedReply.Read(() => Clipboard.GetText(TextDataFormat.UnicodeText));
+            await PresentCopiedReplyAsync(reply, true);
+        }
+        catch (OperationCanceledException) when (DisposalToken.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            ActivityLog.LogError(nameof(VsCopilotChatVoice), "Read copied reply failed: " + error.GetType().FullName + " (" + error.HResult + ").");
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            VsShellUtilities.ShowMessageBox(this,
+                error is ArgumentException || error is InvalidOperationException ? error.Message :
+                    "Could not read the copied reply. The clipboard or speech worker may be unavailable. Try again after checking the Reader status.",
+                "Read copied reply", OLEMSGICON.OLEMSGICON_WARNING, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+        }
+    }
+
+    private async Task PresentCopiedReplyAsync(CapturedReply reply, bool play)
+    {
+        await playbackTransition.WaitAsync(DisposalToken);
+        try
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            if (disposingPlayback || !runtimeSettingsCurrent || ReadAloudCaptureStop.IsCaptureHeld)
+                throw new InvalidOperationException("Reader settings are unavailable or microphone capture is active. Stop capture before reading copied text.");
+            await RetireNativePlaybackAsync();
+            copiedReply = reply;
+            ToolWindowPane pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken);
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            var window = (ReaderToolWindow)pane;
+            copiedReader = window;
+            await window.PresentAsync(reply, token => Task.FromResult(!disposingPlayback && ReferenceEquals(copiedReply, reply)), DisposalToken);
+            await ShowToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken);
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            if (play)
+                await (window.NativeView ?? throw new InvalidOperationException("The copied reply Reader is unavailable.")).TogglePlaybackAsync();
+        }
+        finally { playbackTransition.Release(); }
+    }
+
     private static void ConfigureTheme(FrameworkElement element)
     {
         if (element is Border group)
@@ -528,6 +610,13 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                     _ = retirement.ContinueWith(task => ReportPlaybackFailure(task.Exception!.GetBaseException()),
                         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
                 }
+                if (copiedReader?.NativeView is NativeReaderView copiedView)
+                {
+                    Task retirement = copiedView.RetirePlaybackAsync();
+                    _ = retirement.ContinueWith(task => ReportPlaybackFailure(task.Exception!.GetBaseException()),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                }
+                copiedReply = null; copiedReader = null;
                 OwnedResourceCleanup.DisposeAll(inputWiring, explicitReplies, metadataBridge, gesturePoc, bridgePoc, toolbar);
             }
         }

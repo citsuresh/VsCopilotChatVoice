@@ -2212,3 +2212,24 @@ On a fresh Exp instance with a new chat session, the chat input clicked and a pl
 - **Rationale:** Ctrl+Alt+Shift can activate desktop click-through modifier modes. Neither new
   step uses Alt; the current live VS profile reports no exact existing match. Source28 is a
   shortcut-only package revision; earlier25/27 live receipts do not validate the new chords.
+
+## 2026-11-25 - Explicit copied-text delivery bridge, without native completion claims
+
+- **Decision:** Implement the user-approved Read copied reply preview behind the existing
+  Debug/Exp gate. Read Unicode clipboard text once on explicit invocation; validate bounded
+  text and keep a fresh immutable Detailed-only reply in memory. Use the existing native
+  pane/controller and external speech, with explicit start, stopped retained reopening and
+  package-owned strong retirement. Label source/completion as unverified, without a fabricated
+  native identity, catalog admission, monitoring, logging or persistence.
+- **Rationale:** The bounded29 public active-session getter returned null despite a native chat
+  target. An explicit manual bridge can deliver usable reading without treating UIA transcript
+  polling, a supplied completed flag, Idle or a pre-final hook as native completion authority.
+  Existing automatic-source and live acceptance requirements remain open.
+- **Alternatives:** Do not keep extending source research before delivering this approved
+  bridge. Do not apply paired-reply Markdown parsing to arbitrary copied code/markup or invent
+  Concise text; use a separate literal path while preserving existing default parsing and the
+  saved-choice/missing-version fallback. Supplied arrivals must not interrupt manual selection;
+  an explicit Speaker enable with an available supplied reply can return to native policy.
+- **Verification:** No-deploy solution build and focused native1,164/standalone320 assertions
+  pass with isolated preferences and fake clipboard/backend. Actual menu, clipboard and external
+  speech acceptance awaits a separately approved Exp-only replacement; no main installation.

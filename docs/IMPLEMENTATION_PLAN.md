@@ -9,6 +9,19 @@ reviewable phase at a time, keeping it within approved scope.
 This is a living plan: update it from implementation/testing evidence and user-approved
 enhancements as work proceeds. Do not treat every design suggestion as approved scope.
 
+### Approved delivery bridge (2026-11-25)
+
+After the bounded public active-session diagnostic returned null, the user approved an explicit
+copy-finished-reply -> Read copied reply -> native Reader/external-speech preview instead of
+blocking delivery on further automatic-source research. Candidate0.5.30 implements this behind
+the existing Debug/Exp gate; focused offline checks pass. The user accepted actual copied speech,
+closing while speaking and silent reopening with the retained highlight in installed Exp30.
+The command intentionally reads clipboard text once, labels source/completion as
+unverified, retains only an in-memory literal Detailed reply and preserves saved version choices
+and stopped reopening. No native identity is fabricated, no automatic capture is claimed and no
+UIA transcript polling becomes authoritative. Automatic reply-source and later acceptance gates
+below remain open; this bridge does not replace them or enable main-instance installation.
+
 ## 1. Architecture and distribution
 
 - Keep the approved `Mic | Speaker | Settings | Customize AI` chat-toolbar layout and sizing.

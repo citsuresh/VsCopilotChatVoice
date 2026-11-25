@@ -10,6 +10,12 @@
           <ButtonText>Copilot Voice Reader (Preview)</ButtonText>
         </Strings>
       </Button>
+      <Button guid="guidVoiceCmdSet" id="ReadCopiedReplyCommandId" priority="0x0102" type="Button">
+        <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
+        <Strings>
+          <ButtonText>Read copied reply (Preview)</ButtonText>
+        </Strings>
+      </Button>
       <Button guid="guidVoiceCmdSet" id="ShowSettingsToolWindowCommandId" priority="0x0101" type="Button">
         <Parent guid="guidSHLMainMenu" id="IDG_VS_WNDO_OTRWNDWS1" />
         <Strings>
@@ -27,6 +33,7 @@
     <GuidSymbol name="guidVoiceCmdSet" value="{6f2c4b1a-3d5e-4f7a-9b8c-1e2d3c4b5a69}">
       <IDSymbol name="ShowReaderToolWindowCommandId" value="0x0100" />
       <IDSymbol name="ShowSettingsToolWindowCommandId" value="0x0101" />
+      <IDSymbol name="ReadCopiedReplyCommandId" value="0x0102" />
     </GuidSymbol>
   </Symbols>
 </CommandTable>

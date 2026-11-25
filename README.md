@@ -3,21 +3,95 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
-## Current status: toolbar-shell preview under validation
+## Current status: manual copied-reply preview accepted in Exp
 
-Source candidate0.5.28 replaces the Reader/Settings shortcuts with Alt-free two-step chords;
-one Visual Studio no-deploy project build and the exact chord XML check pass. It is not installed.
-Official Exp remains0.5.27 with all four hashes matching; no full-suite rerun was needed for28.
-The approved dashboard refresh now matches the current checklist:92/113 complete (81%),
-16 in progress, two blocked and three open. The old114-item header was stale; no item was
-added, removed or promoted by regeneration. Reviewed source/tests/docs/helpers are approved
-for a local commit; instruction/graph/dependency changes and retained artifacts stay excluded.
+Source candidate0.5.30 implements the approved explicit **Read copied reply (Preview)** workflow
+in the native Reader, with speech still external. The no-deploy solution build passes; focused
+actual-DLL native Reader checks pass1,164 assertions and the standalone Reader route passes320
+assertions/seven progress mappings with speech suppressed. The approved official Exp-only30
+replacement/configuration completed with exit0 at each step; the719,730-byte/eight-entry package
+passes its strict guard and all four installed payload hashes match. Owned Exp39876 is open and
+responsive with this solution and isolated preferences. Windows reports FullScreenOrPresenting,
+so automated input stopped before the copied-reply command. The user subsequently confirmed
+audible copied-reply playback, closing while speaking and silent reopening with the highlight
+exactly at its retained position. This accepts the scoped manual workflow, not automatic native
+capture or broader release gates; no new Send was requested. The final live read found seven
+complete package entries/zero errors, no direct speech worker and unchanged seven shared/three
+private preference hashes. Exp remains open; final closed-log/shutdown verification is separate.
+It retains28's Alt-free shortcuts. Main installation remains untouched.
+Previous Exp29 closed after its bounded public-service diagnostic returned no active session:
+exit0,120 package entries/zero errors, no surviving direct children and seven shared/three private
+preference hashes unchanged. All four installed29 payload hashes match. Candidate27 remains the
+last full-sweep candidate; no full-suite rerun was performed for29/30.
+The approved dashboard refresh includes the manual30 acceptance in the existing Phase 6 row:
+92/113 complete (81%),16 in progress, two blocked and three open. No checklist item was added,
+removed or promoted; automatic native capture remains incomplete. The previous reviewed local
+checkpoint is4df52f8. This reviewed29/30 milestone includes source/tests/docs and the launcher;
+instruction/graph/dependency changes and retained artifacts stay excluded.
 Private Exp46084 is closed after scoped live27 Reader/established-speech shutdown acceptance;
 its exact final worker35944 also exited0. Reader and Settings shortcuts were live-verified on25 below.
 Prior24 established active-reader shutdown and26 observed-Starting shutdown passed with exact worker exit,
 zero package errors and unchanged shared/private preferences. Automatic native reply
 capture and broader release acceptance remain open. No main installation
 or push.
+
+### Accepted delivery milestone: manual copied reply in Reader
+
+The explicit copied-reply path now reaches Reader and external speech without fixture delivery,
+with user-accepted playback and retained silent reopening. Use one focused build/check per change
+and one approved Exp acceptance run per milestone;
+reserve the full offline sweep for integration/release checkpoints.
+
+### Manual copied-reply preview (0.5.30, scoped live acceptance passed)
+
+1. Copy a finished reply or a smaller selection as text.
+2. Choose **View > Other Windows > Read copied reply (Preview)**. This explicit command reads
+   Unicode clipboard text once, opens the native Reader and starts external speech.
+3. Use the existing Reader transport to pause, navigate or stop. Reopening **Copilot Voice
+   Reader (Preview)** uses the in-memory reply and retained position without reading the
+   clipboard again or automatically restarting stopped playback.
+
+The Debug/Exp native-reader opt-in is still required; this is not yet a normal-instance feature.
+The heading explicitly says that copied text's source and completion are unverified. There is
+no clipboard monitoring, clipboard writing, automatic native capture or fabricated chat identity.
+Copied content is held in memory only, not logged or persisted. Speech uses scoped audio settings
+and stays outside devenv.exe; explicit reading works with automatic Speaker Off and refuses active
+microphone capture or unavailable settings.
+
+Text is literal, including Markdown markers, code and XML-looking text. The limit is100,000 UTF-16
+code units and128 nonblank lines, each presented as a paragraph section; CR/LF is normalized,
+blank lines are omitted, and invalid Unicode/unsupported controls are rejected visibly.
+Only Detailed is available. A saved Concise choice remains saved and displays the existing
+missing-version warning/fallback rather than invented concise content. Supplied-reply arrivals
+do not replace manually selected text; explicit Speaker enable with an available supplied reply
+returns to the existing native policy. Focused offline checks use isolated preferences and fake
+clipboard/speech seams; they do not prove the actual clipboard/menu or audible runtime behavior.
+
+### Bounded public-contract investigation (0.5.29)
+
+A bounded public-contract pass confirms that installed18.13 exposes
+`ICopilotService.GetActiveChatSessionAsync`, session identity through
+`ICopilotSession.GetSessionInfoAsync` and `CopilotSessionInfo.Id.Guid`, and
+`ICopilotSession.SubscribeInteractionsAsync`. The documented `CopilotResponse` is final and no
+longer updating; response-state Idle and the pre-final response-end hook are not substitutes.
+Whether this public service reaches the actual VS-owned SDK-backed chat remains the specific
+unproved link. Candidate29's `VSCOPILOTCHATVOICE_PUBLIC_REPLY_PROBE=1` additionally requires the
+Debug/Exp native-reader opt-in. It waits at most three minutes for a trusted sole native target,
+obtains only the public broker proxy/active session, compares session/client identities and,
+only on a match, observes interaction event counts for fifteen seconds. It never reads reply
+content or delivers anything, and disposes its subscription/session/proxy. Replay counts do not
+prove a new reply. No native session creation, resume, Send or private-backend invocation occurs.
+The approved live29 run reached the public proxy and active-session getter, which returned null;
+identity comparison and subscription were therefore not reached. One Send succeeded and its input
+cleared; an earlier user-input guard stopped before typing, independently verified empty before
+resuming. No prompt or uncertain delivery was duplicated. Both installation/Send approvals are
+consumed. No reply content was read, fixture delivered, Reader opened or speech started;
+automatic capture remains disabled. Further API investigation is stopped at this bounded result.
+The user approved the explicit manual-read fallback above after this bounded result.
+`Start-IsolatedExp.ps1` now accepts optional `-SolutionPath` to open the solution at launch and
+`-PublicReplyProbe` to enable this diagnostic; existing defaults and private preference guards remain.
+Automatic native capture remains unproved; do not extend the investigation or substitute
+authoritative UIA transcript polling for that missing connection.
 
 ### Explicit-reply refusal and pipe shutdown (0.5.27, offline and scoped live acceptance)
 

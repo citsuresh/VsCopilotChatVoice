@@ -69,13 +69,17 @@ internal sealed class NativeReaderView : UserControl, IDisposable
 
     private NativeReaderView(IReaderSpeechBackend backend, string preferencePath, string detailedFixture,
         string? conciseFixture, Action hide, Action<Task> observe, bool delivered)
+        : this(backend, preferencePath, detailedFixture, conciseFixture, hide, observe, delivered, false) { }
+
+    private NativeReaderView(IReaderSpeechBackend backend, string preferencePath, string detailedFixture,
+        string? conciseFixture, Action hide, Action<Task> observe, bool delivered, bool plainText)
     {
         Dispatcher.VerifyAccess();
         this.preferencePath = preferencePath ?? throw new ArgumentNullException(nameof(preferencePath));
         this.hide = hide ?? throw new ArgumentNullException(nameof(hide));
         this.observe = observe ?? throw new ArgumentNullException(nameof(observe));
         detailedDocument = NewDocument();
-        detailed = Load(detailedDocument, detailedFixture);
+        detailed = Load(detailedDocument, detailedFixture, plainText);
         if (conciseFixture != null)
         {
             conciseDocument = NewDocument();
@@ -93,7 +97,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         controller.BackgroundWork += ObserveBackground;
 
         AutomationProperties.SetAutomationId(this, "NativeVoiceReader");
-        AutomationProperties.SetName(this, delivered ? "Explicitly delivered native voice reader reply" : "Prepared single-reply native voice reader preview");
+        AutomationProperties.SetName(this, plainText ? "Manually copied reply voice reader" : delivered ? "Explicitly delivered native voice reader reply" : "Prepared single-reply native voice reader preview");
         Identify(reader, "NativeReaderDocument", delivered ? "Delivered reply text; select a word to seek" : "Prepared reply text; select a word to seek");
         IdentifyText(status, "NativeReaderStatus");
         IdentifyText(sectionProgress, "NativeReaderSectionProgress", AutomationLiveSetting.Off);
@@ -101,7 +105,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         IdentifyText(frameNotice, "NativeReaderFrameNotice");
         // POC arrangement: header (title left, Follow right), version strip top-left, paragraph rail beside the
         // text, sentence transport centered at the bottom with Stop at the right, then status and notices.
-        var heading = new TextBlock { Text = delivered ? "Explicitly delivered reply — automatic capture is not connected" : "Prepared fixture only — not a Copilot reply", TextWrapping = TextWrapping.Wrap,
+        var heading = new TextBlock { Text = plainText ? "Manually copied text - completion and source are not verified" : delivered ? "Explicitly delivered reply — automatic capture is not connected" : "Prepared fixture only — not a Copilot reply", TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
         var header = new DockPanel { Margin = new Thickness(8, 6, 8, 4), LastChildFill = true };
         AddButton(header, follow, "Following speech", "NativeReaderFollow", "\uE73E", () => { SetFollowing(!following); return Task.CompletedTask; });
@@ -214,7 +218,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
             return Encoding.UTF8.GetString(stream.ToArray());
         }
         return new NativeReaderView(backend, preferencePath, Json(reply.Detailed),
-            reply.Concise == null ? null : Json(reply.Concise), hide, observe, true);
+            reply.Concise == null ? null : Json(reply.Concise), hide, observe, true, reply.Metadata == CopiedReply.SourceMetadata);
     }
     internal ReaderPlaybackController Controller { get { Dispatcher.VerifyAccess(); return controller; } }
     internal bool Following { get { Dispatcher.VerifyAccess(); return following; } }
@@ -223,9 +227,10 @@ internal sealed class NativeReaderView : UserControl, IDisposable
 
     private static FlowDocument NewDocument() => new FlowDocument
     { PagePadding = new Thickness(4), FontFamily = new FontFamily("Segoe UI"), FontSize = 13, ColumnWidth = double.PositiveInfinity };
-    private static List<Segment> Load(FlowDocument document, string fixture)
+    private static List<Segment> Load(FlowDocument document, string fixture, bool plainText = false)
     {
-        using (var input = new MemoryStream(Encoding.UTF8.GetBytes(fixture))) return DocumentBuilder.LoadReply(document, input);
+        using (var input = new MemoryStream(Encoding.UTF8.GetBytes(fixture)))
+            return plainText ? DocumentBuilder.LoadPlainReply(document, input) : DocumentBuilder.LoadReply(document, input);
     }
     private static bool PreferenceFailure(Exception ex) => ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException;
     private static void Identify(DependencyObject element, string id, string name)

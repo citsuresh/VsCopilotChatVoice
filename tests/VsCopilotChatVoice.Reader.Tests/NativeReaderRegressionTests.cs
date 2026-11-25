@@ -65,6 +65,7 @@ internal static class NativeReaderRegressionTests
             ReentrantNotifications();
             Gates();
             ExplicitDeliveredContent();
+            CopiedReplyContent();
             NativeReplyPlaybackPreferencesAndDuplicates();
             NativeReplyPlaybackColdStartup();
             NativeReplyPlaybackQueuePolicies();
@@ -102,6 +103,65 @@ internal static class NativeReaderRegressionTests
             SynchronizationContext.SetSynchronizationContext(original);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
         }
+    }
+
+    private static void CopiedReplyContent()
+    {
+        Type type = assembly.GetType("VsCopilotChatVoice.VisualStudio.CopiedReply", true);
+        MethodInfo read = type.GetMethod("Read", Static);
+        object Read(string value) => read.Invoke(null, new object[] { new Func<string>(() => value) });
+        int reads = 0;
+        const string text = "Literal ** marker <tag> & code.\r\n\r\n  Second line \uD83D\uDE00.";
+        object reply = read.Invoke(null, new object[] { new Func<string>(() => { reads++; return text; }) });
+        Check(reads == 1, "Manual action did not read its supplied clipboard exactly once.");
+        Check(((IList)Get(reply, "Detailed")).Count == 2 && Get(reply, "Concise") == null &&
+            (string)Get(reply, "Metadata") == "ManuallyCopiedPlainText", "Copied text fabricated variants, origin or empty sections.");
+        foreach (string invalid in new[] { null, "", " \r\n\t", new string('x', 100001), "bad\0text", "bad\uD800", string.Join("\n", Enumerable.Repeat("line", 129)) })
+            Reject(() => Read(invalid), typeof(ArgumentException), "Invalid copied reply");
+        Check(((IList)Get(Read(new string('x', 100000)), "Detailed")).Count == 1 &&
+            ((IList)Get(Read(string.Join("\n", Enumerable.Repeat("line", 128))), "Detailed")).Count == 128,
+            "Copied text limits rejected exact supported boundaries.");
+        Check((string)Get(Read("a\rb\nc\r\nd"), "Metadata") == "ManuallyCopiedPlainText" &&
+            ((IList)Get(Read("a\rb\nc\r\nd"), "Detailed")).Count == 4, "Copied text line endings were not normalized.");
+        Check((string)Get(Read(text), "ReplyId") != (string)Get(reply, "ReplyId"), "Two explicit imports shared a reply identity.");
+        string path = Path.Combine(directory, "copied-version.txt");
+        File.WriteAllText(path, "Concise");
+        var backend = new FakeBackend();
+        var observed = new ConcurrentBag<Task>();
+        object view = viewType.GetMethod("CreateDelivered", Static).Invoke(null,
+            new object[] { backend.Proxy, path, reply, new Action(() => { }), new Action<Task>(observed.Add) });
+        try
+        {
+            Check(AutomationProperties.GetName((DependencyObject)view) == "Manually copied reply voice reader",
+                "Copied reply was presented as an automatically captured native reply.");
+            RichTextBox reader = Field<RichTextBox>(view, "reader");
+            string displayed = new TextRange(reader.Document.ContentStart, reader.Document.ContentEnd).Text;
+            Check(displayed.Contains("Literal ** marker <tag> & code.") && displayed.Contains("Second line \uD83D\uDE00."),
+                "Copied literal markers, XML-looking text or Unicode were interpreted/lost.");
+            Check(File.ReadAllText(path) == "Concise" && !(bool)Get(Owner(view), "IsConcise") &&
+                Field<TextBlock>(view, "preferenceNotice").Text.Contains("unchanged"),
+                "Missing copied Concise content overwrote the remembered choice or lacked a warning.");
+            Void(view, "SetFrameAvailable", true, null);
+            Check(backend.Launches.Count == 0 && Phase(view) == "Stopped", "Importing copied text automatically started speech.");
+            Await(Call(view, "TogglePlaybackAsync"));
+            Check(Phase(view) == "Speaking" && backend.Latest.Last.Text == "Literal ** marker <tag> & code.",
+                "Explicit copied-reply playback did not use the literal text through the existing backend.");
+            Await(Call(view, "HideAsync", true));
+            Await(Call(view, "NavigateAsync", 1, true));
+            using (var prepared = new Fixture())
+            using (var pane = new PaneFixture(prepared, reply))
+            {
+                pane.Host.Content = view;
+                int launches = backend.Launches.Count;
+                Await(pane.Present(reply, token => Task.FromResult(true)));
+                Check(ReferenceEquals(pane.Host.Content, view) && Phase(view) == "Stopped" && Segment(view) == 1 &&
+                    backend.Launches.Count == launches && File.ReadAllText(path) == "Concise",
+                    "Reopening copied text lost position/preferences or restarted speech.");
+            }
+            Await(Call(view, "RetirePlaybackAsync"));
+            Check(backend.Latest.Disposals == 1, "Copied view retirement lost its owned external session cleanup.");
+        }
+        finally { ((IDisposable)view).Dispose(); foreach (Task work in observed) Await(work); }
     }
 
     private static void ExplicitDeliveredContent()

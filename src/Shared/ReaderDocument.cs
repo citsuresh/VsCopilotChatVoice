@@ -104,6 +104,12 @@ namespace ReadAlongTrial
         }
 
         public static List<Segment> LoadReply(FlowDocument document, Stream input)
+            => LoadReplyCore(document, input, false);
+
+        public static List<Segment> LoadPlainReply(FlowDocument document, Stream input)
+            => LoadReplyCore(document, input, true);
+
+        private static List<Segment> LoadReplyCore(FlowDocument document, Stream input, bool plainText)
         {
             byte[] data;
             using (MemoryStream buffer = new MemoryStream()) { input.CopyTo(buffer); data = buffer.ToArray(); }
@@ -121,7 +127,7 @@ namespace ReadAlongTrial
             {
                 if (block == null) throw new ArgumentException("A reply block cannot be null.");
                 ReaderBlockValidation.AddSectionId(ids, block.Id);
-                segments.Add(Add(document, block.Id, block.Kind, block.Text, block.Number));
+                segments.Add(AddCore(document, block.Id, block.Kind, block.Text, block.Number, plainText));
             }
             return segments;
         }
@@ -162,6 +168,9 @@ namespace ReadAlongTrial
         }
 
         public static Segment Add(FlowDocument document, string id, string kind, string text, int number)
+            => AddCore(document, id, kind, text, number, false);
+
+        private static Segment AddCore(FlowDocument document, string id, string kind, string text, int number, bool plainText)
         {
             ReaderBlockValidation.ValidateHeader(id, kind, text);
             Segment segment = new Segment { Id = id, Paragraph = new Paragraph() };
@@ -184,7 +193,7 @@ namespace ReadAlongTrial
                 }
             }
             StringBuilder spoken = new StringBuilder(spokenPrefix);
-            foreach (ReaderBlockValidation.TextToken token in ReaderBlockValidation.ReadTokens(id, text))
+            foreach (ReaderBlockValidation.TextToken token in ReaderBlockValidation.ReadTokens(id, text, plainText))
             {
                 Run run = new Run(token.Text);
                 if (token.Bold) run.FontWeight = FontWeights.Bold;

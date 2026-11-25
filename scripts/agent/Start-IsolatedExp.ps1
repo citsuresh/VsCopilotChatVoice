@@ -1,6 +1,7 @@
 # Purpose: launch and monitor one explicitly approved native-reader Exp run.
 # Parameters: IdeDirectory, RunDirectory, SettingsRoot, PreferencePath,
-# SharedReceiptPath (CSV Path/Hash), ExpectedSharedCount, StartupTimeoutSeconds and SilentSpeech.
+# SharedReceiptPath (CSV Path/Hash), ExpectedSharedCount, StartupTimeoutSeconds, SilentSpeech,
+# optional SolutionPath and PublicReplyProbe (content-free public API diagnostic).
 # Modifies: creates a new run directory/log, starts Exp with private preferences,
 # and monitors its exit. No installation, main VS, input, microphone or Send.
 # The observed startup HWND is advisory; rediscover it before UI interaction.
@@ -13,10 +14,16 @@ param(
     [Parameter(Mandatory = $true)][string]$SharedReceiptPath,
     [ValidateRange(1, 256)][int]$ExpectedSharedCount = 7,
     [ValidateRange(1, 600)][int]$StartupTimeoutSeconds = 60,
-    [switch]$SilentSpeech
+    [switch]$SilentSpeech,
+    [string]$SolutionPath,
+    [switch]$PublicReplyProbe
 )
 
 $ErrorActionPreference = 'Stop'
+if ($SolutionPath -and ($SolutionPath -notmatch '^[A-Za-z]:\\' -or
+    $SolutionPath -match '["\r\n]' -or !(Test-Path -LiteralPath $SolutionPath -PathType Leaf))) {
+    throw 'SolutionPath must be an existing absolute local solution path without quotes or newlines.'
+}
 foreach ($path in @($IdeDirectory, $RunDirectory, $SettingsRoot, $PreferencePath, $SharedReceiptPath)) {
     if ($path -notmatch '^[A-Za-z]:\\') {
         throw 'Use explicit absolute local paths for the isolated run.'
@@ -61,8 +68,11 @@ $env:VSCOPILOTCHATVOICE_EXPLICIT_REPLIES = '1'
 $env:VSCOPILOTCHATVOICE_SETTINGS_ROOT = $SettingsRoot
 $env:VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH = $PreferencePath
 if ($SilentSpeech) { $env:VSCOPILOTCHATVOICE_SPEECH_SILENT = '1' }
+if ($PublicReplyProbe) { $env:VSCOPILOTCHATVOICE_PUBLIC_REPLY_PROBE = '1' }
 $log = Join-Path $RunDirectory 'runtime.xml'
-$owned = Start-Process -FilePath $ide -ArgumentList @('/RootSuffix', 'Exp', '/Log', ('"' + $log + '"')) -PassThru
+$arguments = @('/RootSuffix', 'Exp', '/Log', ('"' + $log + '"'))
+if ($SolutionPath) { $arguments += ('"' + $SolutionPath + '"') }
+$owned = Start-Process -FilePath $ide -ArgumentList $arguments -PassThru
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
     do {

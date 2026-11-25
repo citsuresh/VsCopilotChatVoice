@@ -27,8 +27,13 @@ namespace ReadAlongTrial
             if (kind == "step" && number < 1) throw new ArgumentOutOfRangeException("number");
         }
 
-        internal static IEnumerable<TextToken> ReadTokens(string id, string text)
+        internal static IEnumerable<TextToken> ReadTokens(string id, string text, bool plainText = false)
         {
+            if (plainText)
+            {
+                foreach (Match token in Regex.Matches(text, "\\s+|\\S+")) yield return new TextToken(token.Value, false);
+                yield break;
+            }
             bool bold = false;
             foreach (string part in Regex.Split(text, "(\\*\\*)"))
             {

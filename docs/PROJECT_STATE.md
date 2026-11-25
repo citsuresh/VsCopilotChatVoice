@@ -1,11 +1,19 @@
 # Project state
 
-Updated: 2026-11-25. Commit parent f3e1ff4; this snapshot accompanies the approved local
-source/tests/docs/helper commit. Unrelated instructions, graph/dependency changes and retained
-build/runtime artifacts remain outside its scope. No push or main installation.
-Source candidate:0.5.28, shortcut-default replacement only; one no-deploy VS project build and
-exact command/scope/chord XML check pass. Not installed; no full-suite rerun for this change.
-Latest fully verified candidate:0.5.27 in .n27-o89/.n27-t89; officially installed in Exp. No-deploy/IDE project builds,
+Updated: 2026-11-25. Checkpoint: approved0.5.30 manual copied-reply milestone, following the
+previous reviewed local commit4df52f8. This checkpoint includes the approved manual preview
+and bounded29 public connection diagnostic, which failed to expose an active session.
+Unrelated instructions, graph/dependency changes and retained build/runtime artifacts remain
+outside its scope. No push or main installation.
+Source candidate:0.5.30, explicit copied-reply reading plus29's diagnostic/28's shortcut defaults.
+No-deploy solution build passes after correcting the initial command-method placement. Focused
+actual-DLL native Reader route passes1,164 assertions; standalone Reader passes320 assertions/seven
+progress mappings with speech suppressed. No full-suite rerun. The approved official30 Exp-only
+replacement completed: uninstall51052/install32500/configuration37136 each exit0; strict719,730-byte
+package/eight entries/four payloads pass and all installed hashes match. Installation approval is
+consumed. User live acceptance now passes copied speech, close while speaking and silent reopening
+with the exact retained highlight. No repeat check is needed; automatic capture/release gates remain.
+Latest full-sweep candidate:0.5.27 in .n27-o89/.n27-t89, with historical official Exp acceptance. No-deploy/IDE project builds,
 the approved final60-route/16,284-assertion offline sweep and strict697,714-byte package check pass.
 Earlier four targeted routes pass2,055 assertions.
 Two additional explicit-route repetitions each pass480 assertions. Prior26 retains its
@@ -13,7 +21,26 @@ seven targeted routes/2,381 assertions and scoped live Starting-state shutdown r
 Installed25 shortcut contract/routing checks pass; prior24's seven routes passed2,174.
 Scoped manual runtime/test/helper review and the bounded live Exp27 Reader/shutdown run pass;
 automatic native capture and broader release gates remain.
-Installed Exp candidate:0.5.27, all four installed hashes match in Extensions\vp2fsk53.ugp.
+Installed Exp candidate:0.5.30, all four installed hashes match in Extensions\lyppz2j5.d5a.
+Owned Exp30 PID39876 is OPEN/responsive, launched directly with VsCopilotChatVoice.slnx and the
+existing isolated19 settings/version paths. Original native30-exp92-monitor remains attached;
+startup verified seven unchanged shared hashes. Fresh UI discovery observed HWND0x5918F8, not
+the launcher's advisory startup HWND; rediscover before further interaction.
+At handoff, Windows input guard reported FullScreenOrPresenting; the agent had not invoked the
+copied-reply command, clipboard read, playback or new Send. At21:08 the user confirmed that
+reopening Reader placed the highlight exactly where it had stopped. At21:10 the user confirmed
+it was speaking when closed and stayed silent on reopening. Scoped manual copied-reply playback/
+close/retained silent reopen acceptance passes; do not infer a separate explicit Stop-button test.
+Frozen package: session files/native30-build-o92; runtime log: session files/native30-exp-o92.
+Last live read: seven complete package-source entries/zero errors, no direct owned speech worker;
+seven shared and all three private preference hashes remain unchanged. The stock closed-log verifier refused the still-owned
+runtime file; a shared live read counted only completed entries without emitting descriptions.
+Closed-log verification awaits later Exp shutdown. UI session indicator is cleared; monitor stays
+attached while Exp remains open after the accepted manual check.
+Previous installed29 was in Extensions\tbx1l5ce.etu; its closed evidence follows.
+Owned Exp29 PID33696 is CLOSED; lifecycle monitor native29-exp91-monitor confirms exit0 and seven
+unchanged shared hashes. Closed log120 package entries/zero errors, no surviving direct children,
+three private hashes unchanged. No Reader/speech worker was requested. Window/native IDs are retired.
 Owned private normal-audio27 Exp46084 is CLOSED: observed Speaking/Detailed on section two with
 exact worker35944 immediately before graceful close; both exit0. Closed log1,484 package entries/
 zero errors, no children, seven shared/three private hashes unchanged and four installed hashes match.
@@ -36,7 +63,92 @@ Old audible Exp41552 closed exit0/no children/seven unchanged hashes; its IDs ar
 Main installation remains the user's final action; no push.
 Protected instruction/graph/dependency/speech artifacts and frozen0.5.16 evidence are untouched.
 
-## Current focus: source28 Alt-free Reader/Settings shortcut defaults
+## Current focus: approved manual copied reply -> native Reader -> external speech
+
+- Candidate30 adds View > Other Windows > Read copied reply (Preview), command0x0102 with no
+  shortcut. It deliberately reads Unicode clipboard text once; validates100,000 UTF-16 units,
+  valid Unicode/controls and128 nonblank lines; and creates an immutable in-memory Detailed-only
+  reply with an explicit unverified-source/completion label. No clipboard monitor/writer, native
+  identity fabrication, inbox admission, reply logging or persistence.
+- The separate literal shared-document path preserves Markdown/XML-looking text and code while
+  leaving existing paired/prepared parsing unchanged. Saved Concise stays saved with the existing
+  missing-version fallback. The actual command uses the existing pane/controller/external backend,
+  starts only on explicit Read, rejects capture/unavailable settings and caches ordinary reopening
+  without clipboard reread or restart. Supplied arrivals cannot interrupt selected copied mode;
+  explicit Speaker enable with a supplied latest reply returns to native policy.
+- Passive Speaker-Off refresh does not hide manual playback; actual On-to-Off/settings failure
+  stops/hides it. Package shutdown strongly retires the copied view, including pending launches.
+  Scoped manual source review is complete. Focused offline coverage includes boundaries, literal
+  text, retained section two, saved choice, no-autoplay reopen and exactly-once fake-session disposal.
+- User approved one30 Exp-only replacement and bounded copied-reply check. Official deployment
+  and installed-hash verification pass; Exp39876 opens the solution with private preferences.
+  The restored window initially had no exposed Chat/Copy action. A View-menu read observed
+  GitHub Copilot Chat, but the main-root command lookup did not reach it; no copy/read was invoked.
+  An earlier input-stamp guard also stopped before acting. A fresh quiet guard now refuses input
+  with FullScreenOrPresenting; do not bypass it or keep retrying UI navigation.
+- Manual milestone PASSED: user confirms actual copied speech, closing while speaking and silent
+  reopening at the exact retained highlight. Final read-only receipts: seven complete package
+  entries/zero errors, no direct speech worker and unchanged seven shared/three private hashes.
+	Do not repeat passed component/live checks. User approved one dashboard refresh and scoped local
+  commit at21:28. The refresh completed once:92/113 complete,16 in progress, two blocked and three
+  open; updated Phase 6 wording now includes manual30 acceptance without promoting native capture.
+  Reviewed29/30 source/tests/docs/launcher changes form this checkpoint; protected dirty files/
+  artifacts stay excluded. Next: agree the next delivery milestone rather than resume unbounded
+  API research or repeat accepted checks. No new Send, full sweep, push or main installation.
+  Exp was left open; final
+  closed-log/shutdown evidence and automatic native completion remain separate release gates.
+- README, plan, code summary, key flows and design decision updated; checklist counts remain
+  unchanged. ReaderToolWindow graph metadata predates the current source; current source was used
+  and protected graph/dependency files were not regenerated. No reusable script was written.
+
+## Bounded public-contract diagnostic (29, completed)
+
+- User approved a delivery-first execution policy: time-box the supported native-completion
+  connection check, one focused build/check per change and one approved Exp acceptance run per
+  milestone. No repeated component sweeps; full regression belongs at integration/release gates.
+- The bounded installed18.13 public metadata/XML pass confirms GetActiveChatSessionAsync returns
+  an ICopilotSession, GetSessionInfoAsync exposes Id.Guid for exact native session comparison,
+  and SubscribeInteractionsAsync delivers interaction collections. CopilotResponse is documented
+  as final/no longer updating. Initial interaction replay must not become new captured replies.
+  These contracts do not prove that the current SDK-backed chat is served by that public service.
+- User approved one Exp-only diagnostic installation and one harmless chat reply. Added the
+  separately gated PublicReplyConnectionProbe: three-minute native-target budget, public-only
+  proxy/session calls, exact session/client comparison, fifteen-second event-shape observation
+  on a match and owned proxy/subscription disposal. It never reads reply content or feeds Reader;
+	keep replyFeed=false. Package29 builds without deployment; strict guard passes711,026 bytes/eight
+  entries/four payloads. Official uninstall31396/install24380/configuration10216 each exit0; all four
+  installed hashes match. Installation approval is consumed; no main installation or full sweep.
+- Extended Start-IsolatedExp with optional SolutionPath and PublicReplyProbe parameters, preserving
+  old defaults and parameter order. The solution can open directly at launch as requested; the
+  helper parses successfully. Seven shared and three private preference guards remain in force.
+- If the exact SDK session cannot be obtained through the public contract, report that concrete
+  failure promptly and ask before changing product scope. Do not treat
+  Idle, a pre-final hook, supplied completed flags or UIA transcript polling as native completion.
+- Graph lookup failed with: An item with the same key has already been added. Key:
+  VsCopilotChatVoice.Speech.SpeechOptionsSnapshot. Used current source; protected graph files are
+  unchanged. The public metadata helper initially could not load Microsoft.VisualStudio.Text.Data,
+  Version=18.0.0.0 (HRESULT0x80131501); adding the existing installed Editor dependency directory
+  to its arguments resolved the read. No dependency installation or helper change was needed.
+- Live29 result: trusted sole native target observed -> public ICopilotService proxy obtained ->
+  GetActiveChatSessionAsync returns null (ActiveSessionUnavailable). Public/native identity matching
+  and interaction subscription were not reached. This proves this entry point did not expose a
+  session in this run; it does not rule out GetSessionAsync/other contracts or prove a permanent
+  platform limitation. Do not extend the investigation without a new reason/decision.
+- One approved Ready-only prompt was sent once with exact sender read-back, independently cleared
+  input and restored focus. An earlier UserInput guard stopped before typing; independent TextPattern
+  showed an empty input before resuming under a fresh quiet-input guard. Send approval is consumed.
+  No response content, transcript polling, supplied reply, Reader or speech was used. Exp33696
+  closed gracefully; its lifecycle monitor independently records exit0/seven shared hashes unchanged.
+  Closed runtime.xml has120 package entries/zero errors; three private hashes unchanged and no
+  surviving direct children. Runtime evidence: session files/native29-exp-o91; package receipts:
+  session files/native29-build-o91. All29 runtime/native IDs are retired.
+- User subsequently approved the explicit manual-read fallback; candidate30 implementation and
+  remaining live acceptance are recorded above. It is not authoritative native completion proof.
+- Start-IsolatedExp's script-index entry is current. Dashboard counts remain92/113 complete,
+  16 in progress, two blocked and three open; no refresh script or new commit/push/main installation.
+  Protected dirty files/artifacts are untouched.
+
+## Source28 Alt-free Reader/Settings shortcut defaults (committed)
 
 - User approved Ctrl+K then Ctrl+Shift+R for Reader and Ctrl+K then Ctrl+Shift+S for Settings.
   A read-only live VS command-binding enumeration found no exact existing match. Replaced only
@@ -46,8 +158,8 @@ Protected instruction/graph/dependency/speech artifacts and frozen0.5.16 evidenc
 - User explicitly approved refresh and commit. Ran New-FeatureDashboard once:92/113 complete
   (81%),16 in progress, two blocked, three open. Independent marker counting matches;113 is
   the current checklist size, correcting its old114 header without adding/removing/promoting items.
-  The one-run refresh approval is consumed. Commit reviewed source/tests/docs and three acceptance
-  helpers locally, excluding instructions, graph/dependency JSON and all retained artifacts.
+	The one-run refresh approval is consumed. Committed reviewed source/tests/docs and three acceptance
+  helpers locally as4df52f8, excluding instructions, graph/dependency JSON and all retained artifacts.
   No additional build/full-suite rerun is needed for this documentation-only follow-up. No push.
   Prior27 review/full-sweep/live receipts remain below; source28 is not installed/live-routed.
 

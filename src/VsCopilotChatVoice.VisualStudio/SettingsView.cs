@@ -33,6 +33,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly ComboBox scope = new ComboBox();
     private readonly ComboBox voice = new ComboBox();
     private readonly ComboBox holdKey = new ComboBox();
+    private readonly ComboBox queuePolicy = new ComboBox();
     private readonly Slider rate = new Slider { Minimum = -10, Maximum = 10, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly Slider volume = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true };
     private readonly TextBlock rateValue = NumericValue("Rate value");
@@ -49,7 +50,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly TextBox pillColor = new TextBox { MaxLength = 7 };
     private readonly Slider pillTransparency = new Slider { Minimum = VoiceOverrides.MinimumPillTransparency, Maximum = VoiceOverrides.MaximumPillTransparency, TickFrequency = 5, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultPillTransparency };
     private readonly TextBlock pillTransparencyValue = NumericValue("Pill transparency value");
-    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey };
+    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey, VoiceSetting.QueuePolicy };
+    private readonly HashSet<VoiceSetting> pendingFields = new HashSet<VoiceSetting>();
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button preview = new Button { Content = "Preview", IsEnabled = false };
     private readonly Button stop = new Button { Content = "Stop", IsEnabled = false };
@@ -71,6 +73,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     private EffectiveVoiceSettings inheritedValues = new EffectiveVoiceSettings(new VoiceOverrides(), new VoiceOverrides(), new VoiceOverrides());
 
     private VoiceOverrides windowOverrides => windowOverridesProvider();
+
+    internal event Action? SpeakerEnableRequested;
 
     internal SettingsView(ScopedSettingsStore store, string? solutionPath, string workerPath,
         Func<VoiceOverrides> windowOverridesProvider, Action<VoiceOverrides> setWindowOverrides, Action settingsChanged, Action<Exception> reportError)
@@ -98,19 +102,23 @@ internal sealed class SettingsView : UserControl, IDisposable
         reset.Click += (sender, args) => { saveTimer.Stop(); Observe(ResetAsync()); };
         audioPolicy.SelectionChanged += (sender, args) => UpdateAudioVisibility();
         saveTimer.Tick += (sender, args) => { saveTimer.Stop(); SaveNow(); };
-        foreach (CheckBox box in new[] { speaker, concise })
-        {
-            box.Checked += (sender, args) => SaveNow();
-            box.Unchecked += (sender, args) => SaveNow();
-            box.Indeterminate += (sender, args) => SaveNow();
-        }
-        voice.SelectionChanged += (sender, args) => SaveNow();
+        speaker.Checked += (sender, args) => SaveSpeakerNow();
+        speaker.Unchecked += (sender, args) => SaveField(VoiceSetting.SpeakerEnabled);
+        speaker.Indeterminate += (sender, args) => SaveField(VoiceSetting.SpeakerEnabled);
+        concise.Checked += (sender, args) => SaveField(VoiceSetting.Concise);
+        concise.Unchecked += (sender, args) => SaveField(VoiceSetting.Concise);
+        concise.Indeterminate += (sender, args) => SaveField(VoiceSetting.Concise);
+        voice.SelectionChanged += (sender, args) => SaveField(VoiceSetting.VoiceName);
         holdKey.SelectionChanged += (sender, args) => SaveHoldKey();
-        audioPolicy.SelectionChanged += (sender, args) => SaveNow();
-        theme.SelectionChanged += (sender, args) => SaveNow();
-        foreach (Slider slider in new[] { rate, volume, duckPercent, fontSize, pillTransparency })
-            slider.ValueChanged += (sender, args) => { if (disposed || loading) return; saveTimer.Stop(); saveTimer.Start(); };
-        pillColor.TextChanged += (sender, args) => { if (disposed || loading) return; saveTimer.Stop(); saveTimer.Start(); };
+        queuePolicy.SelectionChanged += (sender, args) => SaveQueuePolicy();
+        audioPolicy.SelectionChanged += (sender, args) => SaveField(VoiceSetting.AudioPolicy);
+        theme.SelectionChanged += (sender, args) => SaveField(VoiceSetting.Theme);
+        rate.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.Rate);
+        volume.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.Volume);
+        duckPercent.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.DuckPercent);
+        fontSize.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.FontSize);
+        pillTransparency.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.PillTransparency);
+        pillColor.TextChanged += (sender, args) => ScheduleSave(VoiceSetting.PillColor);
         Loaded += (sender, args) =>
         {
             // Loaded fires again whenever the pane is re-docked; discover voices only once.
@@ -124,6 +132,7 @@ internal sealed class SettingsView : UserControl, IDisposable
     {
         if (disposed) return;
         disposed = true;
+        SpeakerEnableRequested = null;
         try { FlushPendingSave(); }
         finally
         {
@@ -212,6 +221,12 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddRow(section, "Rate", SliderRow(rate, rateValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)), rate);
         AddRow(section, "Volume", SliderRow(volume, volumeValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), volume);
         AddSpanning(section, speaker); AddSpanning(section, concise);
+        queuePolicy.Items.Add("Use inherited value");
+        queuePolicy.Items.Add("Finish current, then latest");
+        queuePolicy.Items.Add("Switch immediately to latest");
+        queuePolicy.Items.Add("Read every reply in order");
+        AddRow(section, "New replies", queuePolicy);
+        queuePolicy.ToolTip = "Controls subsequent reply playback when automatic read-aloud is enabled. Skipped replies remain in session history; changing this setting does not start speech.";
 
         section = Section(panel, "Input gestures", false);
         holdKey.Items.Add("Use inherited value");
@@ -329,8 +344,17 @@ internal sealed class SettingsView : UserControl, IDisposable
             Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value),
             CurrentPillColor(out inputNotice),
             Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value),
-            CurrentHoldKey());
+            CurrentHoldKey(), CurrentQueuePolicy());
     }
+
+    private VoiceReplyQueuePolicy? CurrentQueuePolicy() => queuePolicy.SelectedIndex switch
+    {
+        0 => null,
+        1 => VoiceReplyQueuePolicy.FinishCurrentThenLatest,
+        2 => VoiceReplyQueuePolicy.SwitchImmediatelyToLatest,
+        3 => VoiceReplyQueuePolicy.ReadEveryReplyInOrder,
+        _ => throw new InvalidOperationException("Select a reply queue policy or use the inherited value.")
+    };
 
     private HoldGestureKey? CurrentHoldKey() => holdKey.SelectedIndex switch
     {
@@ -358,6 +382,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     private bool LoadScope()
     {
         if (scope.SelectedItem == null) return false;
+        saveTimer.Stop();
+        pendingFields.Clear();
         loading = true;
         try
         {
@@ -383,7 +409,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             loadedOverrides = selected;
             ApplyOverrideControls(selected);
             EffectiveVoiceSettings effective = store.Load(solutionPath, windowOverrides);
-            status.Text = "Effective values: voice " + Origin(effective.VoiceName.Origin) + ", rate " + Origin(effective.Rate.Origin) + ", volume " + Origin(effective.Volume.Origin) + ".";
+            status.Text = "Effective values: voice " + Origin(effective.VoiceName.Origin) + ", rate " + Origin(effective.Rate.Origin) + ", volume " + Origin(effective.Volume.Origin) + ", Speaker " + (effective.SpeakerEnabled.Value ? "On" : "Off") + " (" + Origin(effective.SpeakerEnabled.Origin) + "), new replies " + QueuePolicyLabel(effective.QueuePolicy.Value) + " (" + Origin(effective.QueuePolicy.Origin) + ").";
             return true;
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException)
@@ -402,6 +428,8 @@ internal sealed class SettingsView : UserControl, IDisposable
         holdKey.Items[0] = "Use inherited value (" + (inheritedValues.HoldKey.Value == HoldGestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") + ")";
         holdKey.IsEnabled = SelectedScope != SettingsEditScope.Window;
         holdKey.SelectedIndex = selected.HoldKey.HasValue ? (int)selected.HoldKey.Value + 1 : 0;
+        queuePolicy.Items[0] = "Use inherited value (" + QueuePolicyLabel(inheritedValues.QueuePolicy.Value) + ")";
+        queuePolicy.SelectedIndex = selected.QueuePolicy.HasValue ? (int)selected.QueuePolicy.Value + 1 : 0;
         rate.Value = selected.Rate ?? 0; volume.Value = selected.Volume ?? 100;
         audioPolicy.SelectedIndex = selected.AudioPolicy ?? 0; duckPercent.Value = selected.DuckPercent ?? 25;
         theme.SelectedIndex = selected.Theme ?? 0; fontSize.Value = selected.FontSize ?? 13;
@@ -414,6 +442,14 @@ internal sealed class SettingsView : UserControl, IDisposable
     }
 
     private static string Origin(SettingOrigin origin) => origin == SettingOrigin.BuiltIn ? "built-in" : origin.ToString().ToLowerInvariant() + " override";
+
+    private static string QueuePolicyLabel(VoiceReplyQueuePolicy value) => value switch
+    {
+        VoiceReplyQueuePolicy.FinishCurrentThenLatest => "finish current, then latest",
+        VoiceReplyQueuePolicy.SwitchImmediatelyToLatest => "switch immediately to latest",
+        VoiceReplyQueuePolicy.ReadEveryReplyInOrder => "read every reply in order",
+        _ => throw new ArgumentOutOfRangeException(nameof(value))
+    };
 
     private async Task LoadCapabilitiesAsync()
     {
@@ -442,6 +478,28 @@ internal sealed class SettingsView : UserControl, IDisposable
         Observe(SaveAsync());
     }
 
+    private void SaveSpeakerNow()
+    {
+        if (disposed || loading) return;
+        pendingFields.Add(VoiceSetting.SpeakerEnabled);
+        Observe(SaveSettingsAsync(true));
+    }
+
+    private void SaveField(VoiceSetting field)
+    {
+        if (disposed || loading) return;
+        pendingFields.Add(field);
+        SaveNow();
+    }
+
+    private void ScheduleSave(VoiceSetting field)
+    {
+        if (disposed || loading) return;
+        pendingFields.Add(field);
+        saveTimer.Stop();
+        saveTimer.Start();
+    }
+
     private void SaveHoldKey()
     {
         if (disposed || loading || SelectedScope == SettingsEditScope.Window) return;
@@ -462,23 +520,52 @@ internal sealed class SettingsView : UserControl, IDisposable
         { status.Text = "Hold key was not saved: " + ex.Message; reportError(ex); }
     }
 
-    private async Task SaveAsync()
+    private void SaveQueuePolicy()
     {
+        if (disposed || loading) return;
         try
         {
+            var patch = new VoiceSettingsPatch(new VoiceOverrides(queuePolicy: CurrentQueuePolicy()), new[] { VoiceSetting.QueuePolicy });
+            if (SelectedScope == SettingsEditScope.Global) store.UpdateGlobal(patch);
+            else if (SelectedScope == SettingsEditScope.Solution)
+            {
+                if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be saved.");
+                store.UpdateSolution(solutionPath, patch);
+            }
+            else setWindowOverrides(patch.Apply(windowOverrides));
+            loadedOverrides = patch.Apply(loadedOverrides);
+            settingsChanged();
+            status.Text = "Reply queue policy saved to " + scope.Text + ".";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
+        { status.Text = "Reply queue policy was not saved: " + ex.Message; reportError(ex); }
+    }
+
+    private Task SaveAsync() => SaveSettingsAsync(false);
+
+    private async Task SaveSettingsAsync(bool speakerEnableRequested)
+    {
+        if (pendingFields.Count == 0) return;
+        try
+        {
+            bool wasEnabled = speakerEnableRequested && store.Load(solutionPath, windowOverrides).SpeakerEnabled.Value;
             VoiceOverrides values = CurrentOverrides(out string? inputNotice);
-            VoiceSettingsPatch patch = new VoiceSettingsPatch(values, AllFields);
+            VoiceSetting[] fields = pendingFields.ToArray();
+            VoiceSettingsPatch patch = new VoiceSettingsPatch(values, fields);
             switch (SelectedScope)
             {
                 case SettingsEditScope.Global: store.UpdateGlobal(patch); break;
                 case SettingsEditScope.Solution:
                     if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be saved.");
                     store.UpdateSolution(solutionPath, patch); break;
-                case SettingsEditScope.Window: setWindowOverrides(values); break;
+                case SettingsEditScope.Window: setWindowOverrides(patch.Apply(windowOverrides)); break;
             }
-            loadedOverrides = values;
+            loadedOverrides = patch.Apply(loadedOverrides);
+            pendingFields.ExceptWith(fields);
             ApplyRuntimePresentationSettings();
             settingsChanged();
+            if (speakerEnableRequested && !wasEnabled && store.Load(solutionPath, windowOverrides).SpeakerEnabled.Value)
+                SpeakerEnableRequested?.Invoke();
             status.Text = inputNotice ?? "Saved to " + scope.Text + ".";
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
@@ -590,8 +677,9 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     private void ApplyRuntimePresentationSettings()
     {
-        VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(theme.SelectedIndex, fontSize.Value));
-        ApplyRuntimeAudioSettings(audioPolicy.SelectedIndex == 1 ? OtherAudioPolicy.Duck : audioPolicy.SelectedIndex == 2 ? OtherAudioPolicy.Suppress : OtherAudioPolicy.Off, (int)duckPercent.Value);
+        EffectiveVoiceSettings effective = store.Load(solutionPath, windowOverrides);
+        VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(effective.Theme.Value, effective.FontSize.Value));
+        ApplyRuntimeAudioSettings((OtherAudioPolicy)effective.AudioPolicy.Value, effective.DuckPercent.Value);
     }
 
     private static void ApplyRuntimeAudioSettings(OtherAudioPolicy policy, int percent) =>

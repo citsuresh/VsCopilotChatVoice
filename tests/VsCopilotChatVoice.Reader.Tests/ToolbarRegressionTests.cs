@@ -77,7 +77,8 @@ internal static class ToolbarRegressionTests
                 Check(button != null && AutomationProperties.GetAutomationId(button) == ids[i], "Wrong toolbar order");
                 Check(i == 2 ? button.IsEnabled : !button.IsEnabled, i == 2 ? "Settings control was not enabled" : "Unconnected backend control was enabled");
                 Check(button.ActualWidth == 28 && button.ActualHeight == 22, "Theme minimums expanded an icon-only button");
-                Check(button.Content is TextBlock glyph && glyph.FontSize == 14 && glyph.ActualHeight <= button.ActualHeight,
+                Check(i == 0 ? button.Content is Grid micIcon && micIcon.Width == 14 && micIcon.Height == 14 :
+                    button.Content is TextBlock glyph && glyph.FontSize == 14 && glyph.ActualHeight <= button.ActualHeight,
                     "Tighter group changed the icon size or clipped its height");
                 Check(button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
                     "Toolbar icon has an individual dialog-style border or background");
@@ -87,16 +88,39 @@ internal static class ToolbarRegressionTests
             }
             Check(buttons.Children[1] is ToggleButton && ((ToggleButton)buttons.Children[1]).IsChecked == false,
                 "Speaker is not an unchecked preview toggle");
+            var microphone = (Grid)((Button)buttons.Children[0]).Content;
+            var recording = (Border)microphone.Children[0];
+            var canvas = (Canvas)microphone.Children[1];
+            var interior = (Grid)canvas.Children[0];
+            var fill = (System.Windows.Shapes.Rectangle)interior.Children[0];
+            var outline = (System.Windows.Shapes.Path)canvas.Children[1];
+            Geometry geometry = outline.Data;
+            MethodInfo feedback = type.GetMethod("UpdateMicrophoneFeedback", BindingFlags.Instance | BindingFlags.NonPublic);
+            Check(fill.Height == 0 && recording.Visibility == Visibility.Collapsed, "Default mic displayed fabricated amplitude/recording.");
+            feedback.Invoke(integration, new object[] { true, 0.0 });
+            Check(recording.Visibility == Visibility.Visible && fill.Height == 0, "Silent recording lost its distinct highlight.");
+            feedback.Invoke(integration, new object[] { true, 0.6 });
+            Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle);
+            System.Threading.Thread.Sleep(120);
+            Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle);
+            Check(Math.Abs(fill.Height - 4.2) < 0.01 && ReferenceEquals(outline.Data, geometry) && interior.Clip is RectangleGeometry,
+                "Mic amplitude did not fill its clipped interior or changed its fixed outline.");
+            feedback.Invoke(integration, new object[] { false, 1.0 });
+            Check(fill.Height == 0 && !fill.HasAnimatedProperties && recording.Visibility == Visibility.Collapsed,
+                "Mic reset retained an animated amplitude or recording highlight.");
             int reports = statuses.Count;
             update(new[] { window });
             Check(FindToolbar(host) == toolbar && themed == 3, "Repeated refresh duplicated or replaced the toolbar");
             Check(statuses.Count == reports, "Stable placement repeatedly logged the same status");
 
             Check(picker.IsLoaded && toolbar.IsLoaded, "Orientation test requires a settled attachment");
+            feedback.Invoke(integration, new object[] { true, 0.8 });
             host.Orientation = Orientation.Vertical;
             update(new[] { window });
             Check(FindToolbar(host) == null && statuses.Last().Contains("unsupported"),
                 "Attached toolbar survived an unsupported orientation change");
+            Check(fill.Height == 0 && !fill.HasAnimatedProperties && recording.Visibility == Visibility.Collapsed,
+                "Toolbar detach retained microphone amplitude/highlight on the retired visual.");
             host.Orientation = Orientation.Horizontal;
             update(new[] { window });
             Check(FindToolbar(host) != null, "Restored orientation did not recover placement");
@@ -204,6 +228,8 @@ internal static class ToolbarRegressionTests
             update(new[] { window });
             Check(FindToolbar(host) == null, "Hidden chat retained attached controls");
             Check(errors.Count == 0, "Normal lifecycle produced an exception notification");
+            integration.Dispose();
+            VerifySpeaker(type, configureTheme);
             Console.WriteLine("PASS: " + assertions + " toolbar placement/lifecycle assertions; real VSIX assembly; no speech or user preferences.");
             return 0;
         }
@@ -213,6 +239,125 @@ internal static class ToolbarRegressionTests
             if (second != null) second.Close();
             window.Close();
             GC.KeepAlive(application);
+        }
+    }
+
+    private static void VerifySpeaker(Type type, Action<FrameworkElement> configureTheme)
+    {
+        Action<FrameworkElement> theme = element =>
+        {
+            configureTheme(element);
+            if (element is Control control) control.Foreground = control.IsEnabled ? Brushes.Black : Brushes.Gray;
+        };
+        const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+        ConstructorInfo constructor = type.GetConstructor(members, null, new[] {
+            typeof(Action<FrameworkElement>), typeof(Action<string>), typeof(Action<Exception>), typeof(Action), typeof(Action<bool>), typeof(Func<bool>) }, null);
+        MethodInfo refresh = type.GetMethod("Refresh", members);
+        MethodInfo refreshSpeaker = type.GetMethod("RefreshSpeakerState", members);
+        PropertyInfo speakerProperty = type.GetProperty("SpeakerButton", members);
+        bool state = true, failSave = false, failRead = false;
+        int callbacks = 0, settings = 0, reads = 0;
+        var errors = new List<Exception>();
+        Action<bool> save = value =>
+        {
+            callbacks++;
+            if (failSave) throw new IOException("Injected Speaker save failure.");
+            state = value;
+        };
+        Func<bool> current = () =>
+        {
+            reads++;
+            if (failRead) throw new IOException("Injected Speaker state failure.");
+            return state;
+        };
+        try
+        {
+            constructor.Invoke(new object[] { theme, new Action<string>(_ => { }), new Action<Exception>(errors.Add), new Action(() => settings++), save, null });
+            throw new InvalidOperationException("Enabled Speaker accepted a missing current-state provider.");
+        }
+        catch (TargetInvocationException error) when (error.InnerException is ArgumentNullException)
+        { Check(true, "Speaker state provider is required for opt-in."); }
+
+        var host = new StackPanel { Orientation = Orientation.Horizontal };
+        var picker = new HarnessToolPicker();
+        host.Children.Add(picker);
+        var window = TestWindow(host);
+        IDisposable integration = null;
+        try
+        {
+            window.Show();
+            void Update()
+            {
+                refresh.Invoke(integration, new object[] { new[] { window } });
+                Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle);
+            }
+            integration = (IDisposable)constructor.Invoke(new object[] { theme, new Action<string>(_ => { }), new Action<Exception>(errors.Add), new Action(() => settings++), null, current });
+            Update();
+            var button = (ToggleButton)speakerProperty.GetValue(integration);
+            Check(!button.IsEnabled && button.IsChecked == false && reads == 0, "Provider alone activated Speaker or changed disabled preview state.");
+            integration.Dispose();
+            integration = (IDisposable)constructor.Invoke(new object[] { theme, new Action<string>(_ => { }), new Action<Exception>(errors.Add), new Action(() => settings++), save, current });
+            Update();
+            button = (ToggleButton)speakerProperty.GetValue(integration);
+            Border toolbar = FindToolbar(host);
+            Check(button.IsEnabled && button.IsChecked == true && callbacks == 0 && button.Foreground == Brushes.Black, "Opt-in Speaker did not restore current state/theme silently.");
+            Check(button.ActualWidth == 28 && button.ActualHeight == 22 && toolbar.ActualHeight == 24 && button.MinWidth == 0 && button.MinHeight == 0,
+                "Opt-in Speaker expanded compact/theme dimensions.");
+            Check(AutomationProperties.GetName(button) == "Automatic read-aloud on" && AutomationProperties.GetHelpText(button).Contains("stop playback") && button.ToolTip != null,
+                "Enabled Speaker lacks current-state accessibility/help.");
+            Check(button.Content is TextBlock glyph && glyph.FontSize == 14 && button.Background == Brushes.Transparent && button.BorderThickness == new Thickness(0),
+                "Opt-in Speaker replaced the existing glyph/theme presentation.");
+            state = false;
+            Update();
+            Check(ReferenceEquals(button, speakerProperty.GetValue(integration)) && button.IsChecked == false && callbacks == 0 && AutomationProperties.GetName(button) == "Automatic read-aloud off",
+                "Stable toolbar failed to synchronize state or saved during refresh.");
+            button.IsChecked = true;
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Check(state && callbacks == 1 && button.IsChecked == true, "Speaker click did not pass its desired state exactly once.");
+            button.IsChecked = false;
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Check(!state && callbacks == 2 && button.IsChecked == false, "Speaker Off click did not pass its desired state exactly once.");
+            state = true;
+            refreshSpeaker.Invoke(integration, null);
+            Check(button.IsChecked == true && callbacks == 2, "Explicit state refresh saved settings or lost state.");
+            failSave = true;
+            button.IsChecked = false;
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Check(state && callbacks == 3 && button.IsChecked == true && errors.Count == 1 && errors[0] is IOException, "Failed Speaker persistence left a false displayed state or hid the error.");
+            failSave = false;
+            failRead = true;
+            refreshSpeaker.Invoke(integration, null);
+            Check(!button.IsEnabled && button.IsChecked == false && button.Foreground == Brushes.Gray && errors.Count == 2 && AutomationProperties.GetName(button) == "Automatic read-aloud unavailable", "Failed state provider did not fail closed with disabled theme and a visible explanation.");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Check(callbacks == 3, "Disabled Speaker invoked the save callback.");
+            failRead = false;
+            refreshSpeaker.Invoke(integration, null);
+            Check(button.IsEnabled && button.IsChecked == true && button.Foreground == Brushes.Black && callbacks == 3, "Speaker did not recover current state/theme after state-provider failure.");
+            ((Button)((StackPanel)toolbar.Child).Children[2]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Check(settings == 1, "Opt-in Speaker displaced the Settings callback.");
+
+            host.Children.Remove(picker);
+            Update();
+            Check(speakerProperty.GetValue(integration) == null && FindToolbar(host) == null, "Detach retained Speaker reference or toolbar.");
+            button.IsChecked = false;
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
+            Check(callbacks == 3 && state, "Detached Speaker invoked a stale callback.");
+            picker = new HarnessToolPicker();
+            host.Children.Add(picker);
+            Update();
+            var recreated = (ToggleButton)speakerProperty.GetValue(integration);
+            Check(!ReferenceEquals(button, recreated) && recreated.IsEnabled && recreated.IsChecked == true && callbacks == 3,
+                "Toolbar recreation did not restore Speaker silently.");
+            integration.Dispose();
+            recreated.IsChecked = false;
+            recreated.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, recreated));
+            refreshSpeaker.Invoke(integration, null);
+            Check(callbacks == 3 && speakerProperty.GetValue(integration) == null && FindToolbar(host) == null, "Disposed Speaker saved state or retained controls.");
+        }
+        finally
+        {
+            if (integration != null) integration.Dispose();
+            window.Close();
         }
     }
 

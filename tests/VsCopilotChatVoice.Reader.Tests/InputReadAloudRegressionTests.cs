@@ -215,11 +215,12 @@ internal static class InputReadAloudRegressionTests
                 pause = stopping.GetAwaiter().GetResult();
                 Check(session.Disposals == 1 && (!pendingLaunch || session.Speeches.Count == 0),
                     "Stopped native reader leaked its session or spoke after a cancelled launch.");
+                Check(session.Cancels == 1, "Native retirement did not retire its exact session once, including a cancelled launch.");
                 pause.Dispose(); pause = null;
                 Task<IDisposable> idle = (Task<IDisposable>)stop.Invoke(null, new object[] { CancellationToken.None })!;
                 Wait(() => idle.IsCompleted, "Stopped native reader did not acknowledge idle stop.");
                 idle.GetAwaiter().GetResult().Dispose();
-                Check(backend.Launches.Count == 1 && session.Cancels == (pendingLaunch ? 0 : 1), "Idle native stop started/re-cancelled speech.");
+                Check(backend.Launches.Count == 1 && session.Cancels == 1, "Idle native stop started/re-cancelled speech.");
             }
             finally { pause?.Dispose(); ((IDisposable)owner).Dispose(); }
         }

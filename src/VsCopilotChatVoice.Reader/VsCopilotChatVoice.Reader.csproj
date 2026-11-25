@@ -22,6 +22,9 @@
     <Compile Include="..\Shared\SpeakerStateModel.cs" Link="Shared\SpeakerStateModel.cs" />
     <Compile Include="..\Shared\SpeakerPreferences.cs" Link="Shared\SpeakerPreferences.cs" />
     <Compile Include="..\Shared\ChatBridgeContracts.cs" Link="Shared\ChatBridgeContracts.cs" />
+    <Compile Include="..\Shared\ExplicitReplyProtocol.cs" Link="Shared\ExplicitReplyProtocol.cs" />
+    <Compile Include="..\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
+    <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />
     <Compile Include="..\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
     <Compile Include="..\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />

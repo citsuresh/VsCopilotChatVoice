@@ -38,6 +38,7 @@ internal sealed class ReplyPlaybackDecision
 internal sealed class ReplyPlaybackPolicy : IDisposable
 {
     internal static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(20);
     private readonly CapturedReplyCatalog catalog;
     private readonly IReplyPlaybackClock clock;
     private readonly SingleThreadGuard thread = new SingleThreadGuard();
@@ -78,7 +79,7 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
         thread.Enter();
         if (disposed) throw new ObjectDisposedException(nameof(ReplyPlaybackPolicy));
         TimeSpan now = clock.Now;
-        if (now < TimeSpan.Zero || now < lastTime || now > TimeSpan.MaxValue - CommandTimeout)
+        if (now < TimeSpan.Zero || now < lastTime || now > TimeSpan.MaxValue - StartupTimeout)
             throw new InvalidOperationException("The playback clock must be monotonic and allow a bounded deadline.");
         lastTime = now;
     }
@@ -96,7 +97,7 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
     {
         commandId = checked(++sequence);
         if (action == ReplyPlaybackAction.Start) generation = commandId;
-        deadline = lastTime + CommandTimeout;
+        deadline = lastTime + (action == ReplyPlaybackAction.Start ? StartupTimeout : CommandTimeout);
         Phase = action switch
         {
             ReplyPlaybackAction.Start => ReplyPlaybackPhase.Starting,
@@ -142,6 +143,20 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
         if (enabled) return None("SpeakerOnForFutureReplies");
         pending.Clear(); userPaused = false;
         return StopCurrent("SpeakerOff");
+    }
+
+    // Explicit local enable/replay only; refreshing a stored preference must not replay history.
+    internal ReplyPlaybackDecision PlayLatest()
+    {
+        Enter();
+        if (!speaker || captureHeld || failed) return None(failed ? "ReaderFailure" : captureHeld ? "Dictating" : "SpeakerOff");
+        CapturedReplySnapshot snapshot = catalog.Snapshot();
+        if (snapshot.Replies.Count == 0) return None("NoCapturedReply");
+        if (Phase != ReplyPlaybackPhase.Stopped && Phase != ReplyPlaybackPhase.Stopping) return None("ReaderBusy");
+        pending.Clear(); userPaused = false; afterCapture = false;
+        pending.Add(snapshot.Replies[snapshot.Replies.Count - 1]);
+        if (Phase == ReplyPlaybackPhase.Stopping) return None("ExplicitLatestAfterStop");
+        return Drive("ExplicitLatest");
     }
 
     internal ReplyPlaybackDecision SetPolicy(ReplyQueuePolicy policy)

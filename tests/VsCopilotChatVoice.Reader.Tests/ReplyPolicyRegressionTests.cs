@@ -195,6 +195,36 @@ internal static class ReplyPolicyRegressionTests
         Check(budget.Model.PendingReplyIds.Count == 9 && budget.Model.History.RetainedTextUnits == 1000000, "Text overflow partially mutated state.");
     }
 
+    private static void ExplicitLatestReplay()
+    {
+        using var f = new Fixture();
+        f.Model.SetSpeaker(false);
+        f.Add("A");
+        Check(f.Model.PlayLatest().Reason == "SpeakerOff" && f.Model.Phase == ReplyPlaybackPhase.Stopped,
+            "Explicit latest bypassed Speaker Off.");
+        f.Model.SetSpeaker(true);
+        Check(f.Model.Phase == ReplyPlaybackPhase.Stopped && f.Model.PendingReplyIds.Count == 0,
+            "Passive Speaker enable replayed history.");
+        f.Settle(f.Model.PlayLatest());
+        Check(f.Model.Current?.ReplyId == "A" && f.Model.Phase == ReplyPlaybackPhase.Playing,
+            "Explicit latest did not start the retained reply.");
+        ReplyPlaybackDecision stop = f.Model.SetSpeaker(false);
+        f.Model.SetSpeaker(true);
+        f.Add("B");
+        ReplyPlaybackDecision deferred = f.Model.PlayLatest();
+        Check(deferred.Action == ReplyPlaybackAction.None && deferred.Reason == "ExplicitLatestAfterStop" &&
+            f.Model.PendingReplyIds.SequenceEqual(new[] { "B" }), "Rapid Speaker re-enable lost or prematurely dispatched latest replay.");
+        f.Settle(stop);
+        Check(f.Model.Current?.ReplyId == "B" && f.Model.Phase == ReplyPlaybackPhase.Playing,
+            "Verified Stop did not release the deferred latest replay.");
+        stop = f.Model.Stop();
+        f.Model.PlayLatest();
+        f.Model.SetSpeaker(false);
+        f.Settle(stop);
+        Check(f.Model.Phase == ReplyPlaybackPhase.Stopped && f.Model.PendingReplyIds.Count == 0,
+            "Speaker Off did not cancel deferred explicit replay.");
+    }
+
     private static void Automatic()
     {
         using var f = new Fixture();
@@ -276,9 +306,14 @@ internal static class ReplyPolicyRegressionTests
         using (var f = new Fixture())
         {
             ReplyPlaybackDecision start = f.Add("A"); f.Reader.Apply(start);
-            f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout - TimeSpan.FromTicks(1);
-            Check(f.Model.Tick().Action == ReplyPlaybackAction.None, "Deadline fired early.");
+            Check(ReplyPlaybackPolicy.StartupTimeout == TimeSpan.FromSeconds(20) &&
+                ReplyPlaybackPolicy.CommandTimeout == TimeSpan.FromSeconds(5), "Startup and control deadline bounds changed.");
             f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout;
+            Check(f.Model.Tick().Action == ReplyPlaybackAction.None && f.Model.IsCurrentCommand(start),
+                "Cold startup was retired at the short control deadline.");
+            f.Clock.Now = ReplyPlaybackPolicy.StartupTimeout - TimeSpan.FromTicks(1);
+            Check(f.Model.Tick().Action == ReplyPlaybackAction.None, "Deadline fired early.");
+            f.Clock.Now = ReplyPlaybackPolicy.StartupTimeout;
             ReplyPlaybackDecision stop = f.Model.Tick();
             Check(stop.Action == ReplyPlaybackAction.Stop && stop.Reason == "ReaderTimeout", "Unacknowledged start did not fail boundedly.");
             Check(f.Model.Acknowledge(start.CommandId).Reason == "LateAcknowledgement", "Expired startup acknowledgement was accepted.");
@@ -334,10 +369,26 @@ internal static class ReplyPolicyRegressionTests
             Throws<ArgumentNullException>(() => f.Model.IsCurrentCommand(null!), "Null command was accepted.");
         }
 
+        foreach (bool resuming in new[] { false, true })
+        using (var f = new Fixture())
+        {
+            f.Settle(f.Add("control-deadline"));
+            if (resuming) f.Settle(f.Model.Pause());
+            ReplyPlaybackDecision control = resuming ? f.Model.Resume() : f.Model.Pause();
+            f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout - TimeSpan.FromTicks(1);
+            Check(f.Model.Tick().Action == ReplyPlaybackAction.None && f.Model.IsCurrentCommand(control),
+                "Pause/resume timed out before the control deadline.");
+            f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout;
+            ReplyPlaybackDecision stop = f.Model.Tick();
+            Check(stop.Action == ReplyPlaybackAction.Stop && stop.Reason == "ReaderTimeout",
+                "Pause/resume inherited the longer cold-start deadline.");
+            f.Settle(stop);
+        }
+
         using (var f = new Fixture())
         {
             ReplyPlaybackDecision start = f.Add("A");
-            f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout;
+            f.Clock.Now = ReplyPlaybackPolicy.StartupTimeout;
             Check(!f.Model.IsCurrentCommand(start), "Expired start remained dispatchable.");
             Check(f.Model.Acknowledge(start.CommandId).Reason == "ReaderTimeout", "Acknowledgement at the deadline was accepted.");
             f.Clock.Now = TimeSpan.MaxValue;
@@ -471,7 +522,10 @@ internal static class ReplyPolicyRegressionTests
         foreach (Type type in new[] { typeof(ReplyPlaybackPolicy), typeof(ReplyPlaybackDecision), typeof(ReplyQueuePolicy),
             typeof(ReplyPlaybackPhase), typeof(ReplyPlaybackAction), typeof(IReplyPlaybackClock), typeof(SpeakerStateModel), typeof(ISpeakerPreferences) })
         {
-            Check(extension.GetType(type.FullName!, false) == null, "New policy type leaked into the VSIX.");
+            Type? native = extension.GetType(type.FullName!, false);
+            bool externalStorage = type == typeof(SpeakerStateModel) || type == typeof(ISpeakerPreferences);
+            Check(externalStorage ? native == null : native != null && !native.IsPublic,
+                "Native policy sharing widened the API or imported external preference ownership.");
             Check(reader.GetType(type.FullName!, false) != null, "The external Reader is missing the gated production policy type.");
         }
     }
@@ -484,7 +538,7 @@ internal static class ReplyPolicyRegressionTests
             switch (route)
             {
                 case "queue": Queues(); AdmissionAndBounds(); break;
-                case "automatic": Automatic(); DictationAndDeadlines(); CompletionRaces(); break;
+                case "automatic": Automatic(); ExplicitLatestReplay(); DictationAndDeadlines(); CompletionRaces(); break;
                 case "speaker": Speaker(); break;
                 default: throw new ArgumentException("Unknown pure-policy probe.", nameof(route));
             }

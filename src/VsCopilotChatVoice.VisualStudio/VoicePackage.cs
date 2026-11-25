@@ -7,12 +7,14 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using Microsoft.VisualStudio;
 using Microsoft.VisualStudio.PlatformUI;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Shell.Interop;
 using Microsoft.VisualStudio.Threading;
 using VsCopilotChatVoice.Gestures;
+using VsCopilotChatVoice.History;
 using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 
@@ -25,7 +27,7 @@ namespace VsCopilotChatVoice.VisualStudio;
 [ProvideMenuResource("Menus.ctmenu", 1)]
 [ProvideToolWindow(typeof(ReaderToolWindow), Style = VsDockStyle.Float)]
 [ProvideToolWindow(typeof(SettingsToolWindow), Style = VsDockStyle.Float, Width = 640, Height = 600)]
-public sealed class VoicePackage : AsyncPackage
+public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
 {
     internal static readonly Guid CommandSet = new Guid("6f2c4b1a-3d5e-4f7a-9b8c-1e2d3c4b5a69");
     private const int ShowReaderToolWindowCommandId = 0x0100;
@@ -36,8 +38,19 @@ public sealed class VoicePackage : AsyncPackage
     private ChatGesturePoc? gesturePoc;
     private ChatInputWiring? inputWiring;
     private ChatMetadataBridge? metadataBridge;
+    private ExplicitReplyDelivery? explicitReplies;
+    private NativeReplyPlayback? nativePlayback;
+    private ExplicitReplySelection? playbackOrigin;
+    private readonly SemaphoreSlim playbackTransition = new SemaphoreSlim(1, 1);
+    private DispatcherTimer? playbackTimer;
+    private bool checkingPlaybackOrigin;
+    private bool disposingPlayback;
     private ScopedSettingsStore? settingsStore;
     private VoiceOverrides windowSettings = new VoiceOverrides();
+    private IVsSolution? solutionService;
+    private uint solutionEventsCookie;
+    private bool solutionEventsAdvised;
+    private bool runtimeSettingsCurrent;
 
     public override IVsAsyncToolWindowFactory? GetAsyncToolWindowFactory(Guid toolWindowType) =>
         toolWindowType == typeof(ReaderToolWindow).GUID || toolWindowType == typeof(SettingsToolWindow).GUID ? this : null;
@@ -64,12 +77,31 @@ public sealed class VoicePackage : AsyncPackage
                 new CommandID(CommandSet, ShowSettingsToolWindowCommandId)));
         }
         EnsureSettingsStore();
-        UpdateRuntimeSettings();
+        try
+        {
+            solutionService = await GetServiceAsync(typeof(SVsSolution)) as IVsSolution
+                ?? throw new InvalidOperationException("The native solution service is unavailable.");
+            await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+            ErrorHandler.ThrowOnFailure(solutionService.AdviseSolutionEvents(this, out solutionEventsCookie));
+            solutionEventsAdvised = true;
+        }
+        catch (Exception error)
+        {
+            ReportSolutionSettingsFailure("subscription", error);
+            throw;
+        }
+        try { UpdateRuntimeSettings(); }
+        catch (Exception error)
+        {
+            ReportSolutionSettingsFailure("initial refresh", error);
+            throw;
+        }
         toolbar = new ChatToolbarIntegration(ConfigureTheme,
             message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
             error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                 "Toolbar integration failed: " + error.GetType().FullName + " (" + error.HResult + ")."),
-            ShowSettings);
+            ShowSettings, ExplicitReplyDelivery.IsEnabled() ? SetSpeakerEnabled : (Action<bool>?)null,
+            ExplicitReplyDelivery.IsEnabled() ? () => runtimeSettingsCurrent && VoiceRuntimeSettings.SpeakerEnabled : (Func<bool>?)null);
         ActivityLog.LogInformation(nameof(VsCopilotChatVoice),
             "Toolbar preview loaded. Reader bundled; voice backends and delivery bridge are not connected yet.");
         bool captureInput = ChatInputWiring.IsCaptureEnabled();
@@ -98,13 +130,22 @@ public sealed class VoicePackage : AsyncPackage
                 holdKey == HoldGestureKey.LeftCtrl ? GestureKey.LeftCtrl : GestureKey.RightCtrl);
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only log-only Ctrl gesture PoC enabled; no microphone or delivery.");
         }
-        if (ChatMetadataBridge.IsEnabled())
+        if (ChatMetadataBridge.IsEnabled() || ExplicitReplyDelivery.IsEnabled())
         {
             metadataBridge = new ChatMetadataBridge(
                 message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     "Metadata bridge failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Exp-only metadata bridge enabled; no contents, edit, send or reply feed.");
+            if (ExplicitReplyDelivery.IsEnabled())
+            {
+                explicitReplies = new ExplicitReplyDelivery(metadataBridge, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+                    "Explicit reply delivery failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
+                explicitReplies.Added += OnExplicitReplyAdded;
+                playbackTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background,
+                    OnPlaybackTick, Dispatcher.CurrentDispatcher);
+                ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Explicit completed-reply inbox and native Speaker/queue wiring enabled separately; native automatic completion capture remains unconnected.");
+            }
         }
         if (ChatBridgePoc.IsEnabled())
         {
@@ -144,16 +185,22 @@ public sealed class VoicePackage : AsyncPackage
         ScopedSettingsStore store = EnsureSettingsStore();
         string packageFolder = Path.GetDirectoryName(typeof(VoicePackage).Assembly.Location) ?? "";
         string workerPath = Path.Combine(packageFolder, "Reader", "VsCopilotChatVoice.Reader.exe");
-        return new SettingsView(store, GetSolutionPath(), workerPath, () => windowSettings,
+        var view = new SettingsView(store, GetSolutionPath(), workerPath, () => windowSettings,
             values => { windowSettings = values; UpdateRuntimeSettings(); }, UpdateRuntimeSettings,
             error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                 "Settings operation failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
+        view.SpeakerEnableRequested += () =>
+        {
+            if (VoiceRuntimeSettings.SpeakerEnabled) ObservePlayback(EnableNativeSpeakerAsync);
+        };
+        return view;
     }
 
     private string? GetSolutionPath()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (GetService(typeof(SVsSolution)) is not IVsSolution solution) return null;
+        IVsSolution solution = solutionService ?? GetService(typeof(SVsSolution)) as IVsSolution
+            ?? throw new InvalidOperationException("The native solution service is unavailable.");
         ErrorHandler.ThrowOnFailure(solution.GetSolutionInfo(out _, out string file, out _));
         return string.IsNullOrWhiteSpace(file) ? null : file;
     }
@@ -161,16 +208,277 @@ public sealed class VoicePackage : AsyncPackage
     private void UpdateRuntimeSettings()
     {
         ThreadHelper.ThrowIfNotOnUIThread();
-        if (settingsStore == null) return;
+        string? solution;
+        try { solution = GetSolutionPath(); }
+        catch { SuspendPlaybackForSettingsFailure(); throw; }
+        UpdateRuntimeSettings(solution);
+    }
+
+    private void UpdateRuntimeSettings(string? solution)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        runtimeSettingsCurrent = false;
+        try
+        {
+            EffectiveVoiceSettings effective = VoiceRuntimeSettings.Refresh(EnsureSettingsStore(), solution, windowSettings);
+            runtimeSettingsCurrent = true;
+            nativePlayback?.SetPreferences(effective.SpeakerEnabled.Value, QueuePolicy(effective.QueuePolicy.Value));
+            toolbar?.RefreshSpeakerState();
+            if (!effective.SpeakerEnabled.Value && explicitReplies != null)
+                ObservePlayback(HideNativeReaderAsync);
+        }
+        catch { SuspendPlaybackForSettingsFailure(); throw; }
+    }
+
+    private void SuspendPlaybackForSettingsFailure()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        runtimeSettingsCurrent = false;
+        try { nativePlayback?.SetPreferences(false, QueuePolicy(VoiceRuntimeSettings.QueuePolicy)); }
+        catch (Exception error) { ReportPlaybackFailure(error); }
+        toolbar?.RefreshSpeakerState();
+        if (explicitReplies != null) ObservePlayback(HideNativeReaderAsync);
+    }
+
+    private int RefreshSolutionSettings(bool hasSolution)
+    {
+        if (disposingPlayback) return VSConstants.S_OK;
+        try
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            if (hasSolution) UpdateRuntimeSettings();
+            else UpdateRuntimeSettings(null);
+            return VSConstants.S_OK;
+        }
+        catch (Exception error)
+        {
+            ReportSolutionSettingsFailure("refresh", error);
+            return Marshal.GetHRForException(error);
+        }
+    }
+
+    private static void ReportSolutionSettingsFailure(string operation, Exception error) =>
+        ActivityLog.LogError(nameof(VsCopilotChatVoice), "Native solution settings " + operation + " failed: " +
+            error.GetType().FullName + " (" + error.HResult + ").");
+
+    int IVsSolutionEvents.OnAfterOpenSolution(object reserved, int newSolution)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return RefreshSolutionSettings(true);
+    }
+    int IVsSolutionEvents.OnAfterCloseSolution(object reserved)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return RefreshSolutionSettings(false);
+    }
+    int IVsSolutionEvents.OnAfterOpenProject(IVsHierarchy hierarchy, int added) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnQueryCloseProject(IVsHierarchy hierarchy, int removing, ref int cancel) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnBeforeCloseProject(IVsHierarchy hierarchy, int removed) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnAfterLoadProject(IVsHierarchy stub, IVsHierarchy real) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnQueryUnloadProject(IVsHierarchy real, ref int cancel) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnBeforeUnloadProject(IVsHierarchy real, IVsHierarchy stub) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnQueryCloseSolution(object reserved, ref int cancel) => VSConstants.S_OK;
+    int IVsSolutionEvents.OnBeforeCloseSolution(object reserved) => VSConstants.S_OK;
+
+    private static ReplyQueuePolicy QueuePolicy(VoiceReplyQueuePolicy value) => value switch
+    {
+        VoiceReplyQueuePolicy.FinishCurrentThenLatest => ReplyQueuePolicy.FinishCurrentThenLatest,
+        VoiceReplyQueuePolicy.SwitchImmediatelyToLatest => ReplyQueuePolicy.SwitchImmediately,
+        VoiceReplyQueuePolicy.ReadEveryReplyInOrder => ReplyQueuePolicy.ReadAll,
+        _ => throw new ArgumentOutOfRangeException(nameof(value))
+    };
+
+    private void SetSpeakerEnabled(bool enabled)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        ScopedSettingsStore store = EnsureSettingsStore();
         string? solution = GetSolutionPath();
-        EffectiveVoiceSettings effective = settingsStore.Load(solution, windowSettings);
-        VoiceRuntimeSettings.Set(effective, new AudioPolicySettings((OtherAudioPolicy)effective.AudioPolicy.Value, effective.DuckPercent.Value));
-        VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(effective.Theme.Value, effective.FontSize.Value));
+        EffectiveVoiceSettings effective = store.Load(solution, windowSettings);
+        var patch = new VoiceSettingsPatch(new VoiceOverrides(speakerEnabled: enabled), new[] { VoiceSetting.SpeakerEnabled });
+        switch (effective.SpeakerEnabled.Origin)
+        {
+            case SettingOrigin.Window: windowSettings = patch.Apply(windowSettings); break;
+            case SettingOrigin.Solution:
+                store.UpdateSolution(solution ?? throw new InvalidOperationException("The Speaker solution scope is unavailable."), patch);
+                break;
+            default: store.UpdateGlobal(patch); break;
+        }
+        UpdateRuntimeSettings();
+        if (enabled) ObservePlayback(EnableNativeSpeakerAsync);
+    }
+
+    private void OnExplicitReplyAdded(ExplicitReplySelection selection) =>
+        ObservePlayback(() => ReceiveNativeReplyAsync(selection));
+
+    private void ObservePlayback(Func<Task> operation) => JoinableTaskFactory.RunAsync(async () =>
+    {
+        try { await operation(); }
+        catch (OperationCanceledException) { /* Origin, settings or owner retirement superseded this intent. */ }
+        catch (Exception error) { ReportPlaybackFailure(error); }
+    }).Task.Forget();
+
+    private static void ReportPlaybackFailure(Exception error) => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+        "Native reply playback failed: " + error.GetType().FullName + " (" + error.HResult + ").");
+
+    private async Task ReceiveNativeReplyAsync(ExplicitReplySelection selection)
+    {
+        await playbackTransition.WaitAsync(DisposalToken);
+        try
+        {
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            ExplicitReplyDelivery source = explicitReplies ?? throw new OperationCanceledException("The explicit reply source retired.");
+            if (!await source.IsRetainedAsync(selection, DisposalToken)) return;
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            NativeReplyPlayback runtime = await EnsureNativePlaybackAsync(selection, source);
+            await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+            UpdateRuntimeSettings();
+            runtime.Receive(selection.Reply);
+        }
+        finally { playbackTransition.Release(); }
+    }
+
+    private async Task<NativeReplyPlayback> EnsureNativePlaybackAsync(ExplicitReplySelection selection, ExplicitReplyDelivery source)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        if (playbackOrigin != null && (playbackOrigin.SessionId != selection.SessionId ||
+            playbackOrigin.ClientId != selection.ClientId || playbackOrigin.Epoch != selection.Epoch))
+            await RetireNativePlaybackAsync();
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        UpdateRuntimeSettings();
+        if (nativePlayback == null)
+        {
+            playbackOrigin = selection;
+            nativePlayback = new NativeReplyPlayback(Dispatcher.CurrentDispatcher,
+                new CapturedConversationIdentity(source.InstanceId, selection.SessionId, selection.ClientId),
+                (reply, cancellation) => PresentNativeReplyAsync(source, selection.WithReply(reply), cancellation),
+                ReportPlaybackFailure, DisposalToken);
+            nativePlayback.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy));
+        }
+        return nativePlayback;
+    }
+
+    private async Task<NativeReaderView> PresentNativeReplyAsync(ExplicitReplyDelivery source,
+        ExplicitReplySelection selection, CancellationToken cancellation)
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
+        UpdateRuntimeSettings();
+        if (disposingPlayback || !runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld)
+            throw new OperationCanceledException("Automatic native presentation is disabled.");
+        ToolWindowPane pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, true, cancellation);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
+        UpdateRuntimeSettings();
+        if (!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld || disposingPlayback)
+            throw new OperationCanceledException("Automatic native presentation was superseded.");
+        var window = (ReaderToolWindow)pane;
+        await window.PresentAsync(selection.Reply, token => source.IsRetainedAsync(selection, token), cancellation);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
+        UpdateRuntimeSettings();
+        if (!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld || disposingPlayback)
+            throw new OperationCanceledException("Automatic native presentation was superseded.");
+        window.ShowWithoutActivation();
+        return window.NativeView ?? throw new InvalidOperationException("The delivered native reader is unavailable.");
+    }
+
+    private async Task EnableNativeSpeakerAsync()
+    {
+        ExplicitReplyDelivery? source = explicitReplies;
+        if (source == null) return;
+        ExplicitReplySelection? latest = await source.LatestAsync(DisposalToken);
+        if (latest == null) return;
+        await ReceiveNativeReplyAsync(latest);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        UpdateRuntimeSettings();
+        nativePlayback?.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy), true);
+    }
+
+    private async Task HideNativeReaderAsync()
+    {
+        ToolWindowPane? pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, false, DisposalToken);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        if ((!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled) && pane is ReaderToolWindow window && window.NativeView is NativeReaderView view)
+            await view.HideAsync(true);
+    }
+
+    private void OnPlaybackTick(object sender, EventArgs args)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (nativePlayback == null || disposingPlayback || checkingPlaybackOrigin) return;
+        nativePlayback.Tick();
+        checkingPlaybackOrigin = true;
+        ObservePlayback(async () =>
+        {
+            try
+            {
+                ExplicitReplySelection? selected = playbackOrigin;
+                ExplicitReplyDelivery? source = explicitReplies;
+                if (selected == null || source == null) return;
+                bool current = await source.IsOriginCurrentAsync(selected, DisposalToken);
+                await playbackTransition.WaitAsync(DisposalToken);
+                try
+                {
+                    await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                    if (!current && ReferenceEquals(selected, playbackOrigin)) await RetireNativePlaybackAsync();
+                }
+                finally { playbackTransition.Release(); }
+            }
+            finally
+            {
+                await JoinableTaskFactory.SwitchToMainThreadAsync();
+                checkingPlaybackOrigin = false;
+            }
+        });
+    }
+
+    private async Task RetireNativePlaybackAsync()
+    {
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        NativeReplyPlayback? previous = nativePlayback;
+        nativePlayback = null; playbackOrigin = null;
+        if (previous != null) await previous.RetireAsync();
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
     }
 
     private async Task ShowReaderToolWindowAsync()
     {
-        try { await ShowToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken); }
+        try
+        {
+            if (explicitReplies != null)
+            {
+                await playbackTransition.WaitAsync(DisposalToken);
+                try
+                {
+                    ExplicitReplyDelivery source = explicitReplies;
+                    ExplicitReplySelection? selection = await source.LatestAsync(DisposalToken);
+                    await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                    bool retained = selection != null && nativePlayback?.IsDisplaying(selection.Reply) == true;
+                    if (nativePlayback != null && !retained) await nativePlayback.StopAsync();
+                    await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                    if (selection != null)
+                    {
+                        NativeReplyPlayback runtime = await EnsureNativePlaybackAsync(selection, source);
+                        if (!retained) runtime.Receive(selection.Reply, false);
+                        ToolWindowPane pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken);
+                        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                        var window = (ReaderToolWindow)pane;
+                        await window.PresentAsync(selection.Reply, token => source.IsCurrentAsync(selection, token), DisposalToken);
+                        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                        if (!retained) runtime.AttachManualView(window.NativeView ?? throw new InvalidOperationException("The manual native view is unavailable."), selection.Reply);
+                    }
+                    else
+                    {
+                        ToolWindowPane? previous = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, false, DisposalToken);
+                        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+                        if (previous is ReaderToolWindow window && window.NativeView is NativeReaderView view) await view.HideAsync(true);
+                        VsShellUtilities.ShowMessageBox(this,
+                            "No explicitly delivered completed reply is available for one current, trusted, idle conversation. Automatic capture is not connected.",
+                            "Copilot Voice Reader", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+                        return;
+                    }
+                }
+                finally { playbackTransition.Release(); }
+            }
+            await ShowToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken);
+        }
         catch (Exception ex) when (!(ex is OperationCanceledException))
         {
             ActivityLog.LogError(nameof(VsCopilotChatVoice),
@@ -199,7 +507,29 @@ public sealed class VoicePackage : AsyncPackage
         ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
-            if (disposing) OwnedResourceCleanup.DisposeAll(inputWiring, metadataBridge, gesturePoc, bridgePoc, toolbar);
+            if (disposing)
+            {
+                disposingPlayback = true;
+                IVsSolution? solution = solutionService;
+                uint cookie = solutionEventsCookie;
+                bool advised = solutionEventsAdvised;
+                solutionService = null; solutionEventsCookie = 0;
+                solutionEventsAdvised = false;
+                if (solution != null && advised)
+                {
+                    try { ErrorHandler.ThrowOnFailure(solution.UnadviseSolutionEvents(cookie)); }
+                    catch (Exception error) { ReportSolutionSettingsFailure("unsubscription", error); }
+                }
+                playbackTimer?.Stop();
+                if (explicitReplies != null) explicitReplies.Added -= OnExplicitReplyAdded;
+                if (nativePlayback != null)
+                {
+                    Task retirement = nativePlayback.RetireAsync();
+                    _ = retirement.ContinueWith(task => ReportPlaybackFailure(task.Exception!.GetBaseException()),
+                        CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+                }
+                OwnedResourceCleanup.DisposeAll(inputWiring, explicitReplies, metadataBridge, gesturePoc, bridgePoc, toolbar);
+            }
         }
         finally { base.Dispose(disposing); }
     }

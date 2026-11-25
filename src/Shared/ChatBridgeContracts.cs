@@ -91,7 +91,7 @@ internal static class BridgeProtocol
         return stream.ToArray();
     }
 
-    private static T Parse<T>(string line, string[] allowed)
+    internal static T Parse<T>(string line, string[] allowed)
     {
         byte[] bytes = Utf8.GetBytes(line);
         if (bytes.Length == 0 || bytes.Length > MaxBytes) throw new InvalidDataException("Invalid metadata frame size.");

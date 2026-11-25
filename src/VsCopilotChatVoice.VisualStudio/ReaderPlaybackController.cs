@@ -33,7 +33,10 @@ internal sealed class ReaderPlaybackController : IDisposable
     private string? error;
     private IReaderSpeechSession? session;
     private PromptOperation? active;
+    private readonly List<Task> starting = new List<Task>();
     private Task retirement = Task.CompletedTask;
+    private Task workerRetirement = Task.CompletedTask;
+    private bool retirementUnverified;
     private readonly IDisposable captureStopRegistration;
 
     internal ReaderPlaybackController(Dispatcher dispatcher, IReaderSpeechBackend backend, Guid replyId,
@@ -155,6 +158,15 @@ internal sealed class ReaderPlaybackController : IDisposable
 
     internal Task HideAsync() => StopAsync();
 
+#pragma warning disable VSTHRD003, VSTHRD109 // Dispatcher-only synchronous entry; independent retirement never blocks its caller.
+    internal Task RetirePlaybackAsync()
+    {
+        dispatcher.VerifyAccess();
+        Task stopped = phase == ReaderPlaybackPhase.Disposed ? retirement : StopAsync();
+        return Task.WhenAll(stopped, workerRetirement, Task.WhenAll(starting));
+    }
+#pragma warning restore VSTHRD003, VSTHRD109
+
     private Task StopForCaptureAsync()
     {
 #pragma warning disable VSTHRD109 // Synchronous registry callbacks run on this owner's dispatcher, just like StopAsync.
@@ -168,7 +180,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         dispatcher.VerifyAccess();
         if (phase == ReaderPlaybackPhase.Disposed) return;
         captureStopRegistration.Dispose();
-        Task release = InvalidateAsync(true);
+        Task release = retirement = InvalidateAsync(true);
         phase = ReaderPlaybackPhase.Disposed;
         Notify();
         Track(release);
@@ -199,6 +211,8 @@ internal sealed class ReaderPlaybackController : IDisposable
         Notify();
         if (!Current(value)) return Task.CompletedTask;
         value.Start = StartAsync(value, session, retirement);
+        starting.RemoveAll(task => task.Status == TaskStatus.RanToCompletion);
+        starting.Add(value.Start);
         return value.Start;
     }
 
@@ -215,11 +229,14 @@ internal sealed class ReaderPlaybackController : IDisposable
                 Task<IReaderSpeechSession>? launch = null;
                 await OnDispatcherAsync(() =>
                 {
-                    if (Current(value)) launch = backend.LaunchAsync(value.Token);
+                    if (!Current(value)) return;
+                    if (retirementUnverified) throw new IOException("The previous speech worker's retirement could not be confirmed.");
+                    launch = backend.LaunchAsync(value.Token);
                 }).ConfigureAwait(false);
                 if (launch == null) return;
                 created = await launch.ConfigureAwait(false);
                 if (created == null) throw new InvalidOperationException("The speech backend returned no session.");
+                value.Token.ThrowIfCancellationRequested();
                 await OnDispatcherAsync(() =>
                 {
                     if (!Current(value)) return;
@@ -255,8 +272,20 @@ internal sealed class ReaderPlaybackController : IDisposable
         }
         finally
         {
-            // A cancelled launch may ignore its token. Dispose its local result, never the owner's newer session.
-            if (created != null) created.Dispose();
+            // Retire an ignored-cancellation launch's local result, never the owner's newer session.
+            if (created != null)
+            {
+                IReaderSpeechSession abandoned = created;
+                Task? release = null;
+                if (dispatcher.HasShutdownStarted) release = RetireWorkerAsync(abandoned);
+                else
+                {
+                    try { await OnDispatcherAsync(() => release = RetireWorkerAsync(abandoned)).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (dispatcher.HasShutdownStarted)
+                    { release = RetireWorkerAsync(abandoned); }
+                }
+                await release!.ConfigureAwait(false);
+            }
         }
     }
 
@@ -296,24 +325,35 @@ internal sealed class ReaderPlaybackController : IDisposable
         active = null;
         retiredAt = ++operation;
         previous?.Close();
-        if (!retire || session == null) return previous?.Start ?? Task.CompletedTask;
+        if (!retire || session == null) return previous?.Start ?? retirement;
         IReaderSpeechSession owned = session;
         session = null;
-        retirement = ReleaseAsync(owned, retiredAt);
+        retirement = ReleaseAsync(owned);
         return retirement;
     }
 
-    private async Task ReleaseAsync(IReaderSpeechSession owned, long retiredAt)
+    private async Task ReleaseAsync(IReaderSpeechSession owned)
     {
-        try { await owned.CancelAsync().ConfigureAwait(false); }
+        workerRetirement = RetireWorkerAsync(owned);
+        try { await workerRetirement.ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is OperationCanceledException || ex is TimeoutException)
         {
             if (!dispatcher.HasShutdownStarted)
                 await OnDispatcherAsync(() =>
                 {
-                    if (operation == retiredAt && (phase == ReaderPlaybackPhase.Stopped || phase == ReaderPlaybackPhase.Paused))
+                    retirementUnverified = true;
+                    if (phase == ReaderPlaybackPhase.Stopped || phase == ReaderPlaybackPhase.Paused)
                     { error = "Speech cancellation failed: " + ex.Message; phase = ReaderPlaybackPhase.Error; Notify(); }
                 }).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RetireWorkerAsync(IReaderSpeechSession owned)
+    {
+        try
+        {
+            if (!await owned.CancelAsync().ConfigureAwait(false))
+                throw new IOException("The speech worker's retirement was not acknowledged.");
         }
         finally { owned.Dispose(); }
     }

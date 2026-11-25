@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Runtime.Serialization.Json;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
@@ -16,6 +17,7 @@ using System.Windows.Media.Media3D;
 using System.Windows.Shapes;
 using Microsoft.VisualStudio.PlatformUI;
 using ReadAlongTrial;
+using VsCopilotChatVoice.History;
 
 // The owning WPF dispatcher, not a captured SynchronizationContext, governs every model/view continuation.
 #pragma warning disable VSTHRD001, VSTHRD003, VSTHRD010, VSTHRD109, VSSDK007
@@ -61,6 +63,12 @@ internal sealed class NativeReaderView : UserControl, IDisposable
 
     internal NativeReaderView(IReaderSpeechBackend backend, string preferencePath, string detailedFixture,
         string? conciseFixture, Action hide, Action<Task> observe)
+        : this(backend, preferencePath, detailedFixture, conciseFixture, hide, observe, false)
+    {
+    }
+
+    private NativeReaderView(IReaderSpeechBackend backend, string preferencePath, string detailedFixture,
+        string? conciseFixture, Action hide, Action<Task> observe, bool delivered)
     {
         Dispatcher.VerifyAccess();
         this.preferencePath = preferencePath ?? throw new ArgumentNullException(nameof(preferencePath));
@@ -85,15 +93,15 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         controller.BackgroundWork += ObserveBackground;
 
         AutomationProperties.SetAutomationId(this, "NativeVoiceReader");
-        AutomationProperties.SetName(this, "Prepared single-reply native voice reader preview");
-        Identify(reader, "NativeReaderDocument", "Prepared reply text; select a word to seek");
+        AutomationProperties.SetName(this, delivered ? "Explicitly delivered native voice reader reply" : "Prepared single-reply native voice reader preview");
+        Identify(reader, "NativeReaderDocument", delivered ? "Delivered reply text; select a word to seek" : "Prepared reply text; select a word to seek");
         IdentifyText(status, "NativeReaderStatus");
         IdentifyText(sectionProgress, "NativeReaderSectionProgress", AutomationLiveSetting.Off);
         IdentifyText(preferenceNotice, "NativeReaderPreferenceNotice");
         IdentifyText(frameNotice, "NativeReaderFrameNotice");
         // POC arrangement: header (title left, Follow right), version strip top-left, paragraph rail beside the
         // text, sentence transport centered at the bottom with Stop at the right, then status and notices.
-        var heading = new TextBlock { Text = "Prepared fixture only — not a Copilot reply", TextWrapping = TextWrapping.Wrap,
+        var heading = new TextBlock { Text = delivered ? "Explicitly delivered reply — automatic capture is not connected" : "Prepared fixture only — not a Copilot reply", TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
         var header = new DockPanel { Margin = new Thickness(8, 6, 8, 4), LastChildFill = true };
         AddButton(header, follow, "Following speech", "NativeReaderFollow", "\uE73E", () => { SetFollowing(!following); return Task.CompletedTask; });
@@ -132,7 +140,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         controlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         controlRow.ColumnDefinitions.Add(new ColumnDefinition());
         Grid.SetColumn(transport, 1); controlRow.Children.Add(transport);
-        AddButton(controlRow, stop, "Stop", "NativeReaderStop", "\uE71A", StopAsync);
+        AddButton(controlRow, stop, "Stop", "NativeReaderStop", "\uE71A", StopFromUserAsync);
         stop.HorizontalAlignment = HorizontalAlignment.Right; stop.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(stop, 2);
         var bottom = new StackPanel();
@@ -190,6 +198,24 @@ internal sealed class NativeReaderView : UserControl, IDisposable
 
     // Set by the hosting tool window; the reader itself owns no settings UI, it only asks the host to open it.
     internal Action? OpenSettings { get; set; }
+    internal Func<Task>? PolicyTogglePlayback { get; set; }
+    internal Action? PlaybackStopped { get; set; }
+    internal bool CanPlay { get { Dispatcher.VerifyAccess(); return !disposed && frameAvailable; } }
+    internal static NativeReaderView CreateDelivered(IReaderSpeechBackend backend, string preferencePath,
+        CapturedReply reply, Action hide, Action<Task> observe)
+    {
+        string Json(IReadOnlyList<CapturedReplyBlock> blocks)
+        {
+            var values = new List<ReplyBlock>();
+            foreach (CapturedReplyBlock block in blocks)
+                values.Add(new ReplyBlock { Id = block.Id, Kind = block.Kind, Text = block.Text, Number = block.Number });
+            using var stream = new MemoryStream();
+            new DataContractJsonSerializer(typeof(List<ReplyBlock>)).WriteObject(stream, values);
+            return Encoding.UTF8.GetString(stream.ToArray());
+        }
+        return new NativeReaderView(backend, preferencePath, Json(reply.Detailed),
+            reply.Concise == null ? null : Json(reply.Concise), hide, observe, true);
+    }
     internal ReaderPlaybackController Controller { get { Dispatcher.VerifyAccess(); return controller; } }
     internal bool Following { get { Dispatcher.VerifyAccess(); return following; } }
     internal bool IsDisposed { get { Dispatcher.VerifyAccess(); return disposed; } }
@@ -341,10 +367,19 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         Dispatcher.VerifyAccess();
         if (disposed || !frameAvailable) return Task.CompletedTask;
         unexpectedError = null;
+        if (PolicyTogglePlayback != null) return PolicyTogglePlayback();
         return controller.Phase == ReaderPlaybackPhase.Speaking ? controller.PauseAsync() : controller.PlayAsync();
     }
     internal Task StopAsync()
     { Dispatcher.VerifyAccess(); return disposed ? Task.CompletedTask : controller.StopAsync(); }
+    internal Task RetirePlaybackAsync()
+    { Dispatcher.VerifyAccess(); return controller.RetirePlaybackAsync(); }
+    private Task StopFromUserAsync()
+    {
+        Task task = StopAsync();
+        PlaybackStopped?.Invoke();
+        return task;
+    }
     internal Task NavigateAsync(int direction, bool paragraph)
     {
         Dispatcher.VerifyAccess();
@@ -398,6 +433,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         long hidingAt = controller.Operation + 1;
         Task task = controller.HideAsync();
         if (hideFrame && !disposed && controller.Operation == hidingAt) hide();
+        PlaybackStopped?.Invoke();
         return task;
     }
     internal void FrameClosed() { Dispatcher.VerifyAccess(); if (!disposed) Observe(() => HideAsync(false)); }

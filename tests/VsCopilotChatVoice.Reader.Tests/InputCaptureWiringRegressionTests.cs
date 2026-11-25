@@ -54,10 +54,14 @@ internal static class InputCaptureWiringRegressionTests
             new InputMessage(kind, session, generation, Pid), CancellationToken.None).GetAwaiter().GetResult();
         try
         {
-            Send(scenario == "offline" ? InputMessageKind.Offline : scenario == "window-metadata" ? InputMessageKind.CaptureWindowMetadata : InputMessageKind.CaptureBackend, Guid.Empty, 0);
+            bool levels = scenario.StartsWith("levels") && scenario != "levels-unadvertised";
+            Send(scenario == "offline" ? InputMessageKind.Offline : scenario == "window-metadata" ? InputMessageKind.CaptureWindowMetadata :
+                levels ? InputMessageKind.CaptureLevels : InputMessageKind.CaptureBackend, Guid.Empty, 0);
             InputMessage bind = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
-            Check(bind.Kind == InputMessageKind.Bind && bind.Peer == owner, "Fake capture binding malformed.");
+            Check(bind.Kind == (levels ? InputMessageKind.BindLevels : InputMessageKind.Bind) && bind.Peer == owner, "Fake capture binding malformed.");
             Send(InputMessageKind.Bound, bind.Session, 0);
+            void Level(long generation, int value, Guid? session = null, int? peer = null) => InputControllerProtocol.WriteAsync(pipe,
+                new InputMessage(InputMessageKind.Level, session ?? bind.Session, generation, peer ?? Pid, null, value), CancellationToken.None).GetAwaiter().GetResult();
             long active = 0, last = 0;
             while (true)
             {
@@ -70,9 +74,21 @@ internal static class InputCaptureWiringRegressionTests
                     if (scenario == "window-metadata")
                         File.WriteAllText(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE")!, command.WindowHandle!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     active = last = command.Generation;
+                    if (scenario == "levels-deadline")
+                    {
+                        for (int i = 0; i < 80; i++) { Level(active, 650); Thread.Sleep(100); }
+                        continue;
+                    }
+                    if (scenario == "levels-before-ready") Level(active, 1000);
                     if (scenario == "fail-start") { Send(InputMessageKind.Failed, bind.Session, active); active = 0; continue; }
                     if (scenario == "stall-start") continue;
                     Send(InputMessageKind.Ready, scenario == "wrong-session" ? Guid.NewGuid() : bind.Session, active);
+                    if (levels || scenario == "levels-unadvertised")
+                    {
+                        Level(active + 100, 1000);
+                        Level(active, 650, scenario == "levels-wrong-session" ? Guid.NewGuid() : (Guid?)null,
+                            scenario == "levels-wrong-peer" ? owner : (int?)null);
+                    }
                     if (scenario == "future") Send(InputMessageKind.Failed, bind.Session, active + 100);
                     if (scenario == "fail-listening") { Send(InputMessageKind.Failed, bind.Session, active); active = 0; }
                     else if (scenario == "cancel-listening") { Send(InputMessageKind.Cancelled, bind.Session, active); active = 0; }
@@ -81,11 +97,13 @@ internal static class InputCaptureWiringRegressionTests
                 }
                 else if (command.Kind == InputMessageKind.Stop && command.Generation == active)
                 {
+                    if (scenario == "levels-disconnect") return 0;
                     if (scenario == "stall-stop") continue;
                     Send(InputMessageKind.Stopped, bind.Session, active);
+                    if (levels) Level(active, 1000); // Deliberately late: must not repaint a retired capture.
                     if (scenario == "cancel-transcribing" || scenario == "cancel-complete" || scenario == "stall-cancel") continue;
                     if (scenario == "delayed") Thread.Sleep(6500);
-                    Send(scenario == "fail-transcribing" ? InputMessageKind.Failed : InputMessageKind.Complete, bind.Session, active);
+                    Send(scenario == "fail-transcribing" || scenario == "levels-failed" ? InputMessageKind.Failed : InputMessageKind.Complete, bind.Session, active);
                     active = 0;
                 }
                 else if (command.Kind == InputMessageKind.Cancel && command.Generation == active)
@@ -182,6 +200,41 @@ internal static class InputCaptureWiringRegressionTests
         }
     }
 
+    private static void LevelsClient()
+    {
+        foreach (string scenario in new[] { "levels", "levels-before-ready", "levels-wrong-session", "levels-wrong-peer", "levels-unadvertised", "levels-deadline" })
+        {
+            using Process child = Start(scenario);
+            var messages = new ConcurrentQueue<InputMessage>(); var failures = new ConcurrentQueue<Exception>();
+            using var client = new InputControllerClient(Pid, messages.Enqueue, value => { }, failures.Enqueue, captureBackend: true);
+            try
+            {
+                Task running = client.RunAsync();
+                Wait(() => client.Connected, "Amplitude capability did not bind.");
+                var clock = Stopwatch.StartNew();
+                client.SendAsync(InputMessageKind.Start, 1).GetAwaiter().GetResult();
+                if (scenario.Contains("wrong-") || scenario == "levels-unadvertised" || scenario == "levels-deadline")
+                {
+                    Wait(() => running.IsCompleted, "Invalid/unacknowledged amplitude stream did not retire.", 9000);
+                    Check(failures.Any(error => scenario == "levels-deadline" ? error is TimeoutException : error is InvalidDataException),
+                        "Amplitude bypassed capability, peer/session, or command deadline fences.");
+                    if (scenario == "levels-deadline") Check(clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000,
+                        "Amplitude activity extended the five-second Start acknowledgement deadline.");
+                    Check(!messages.Any(message => message.Kind == InputMessageKind.Level), "Invalid amplitude reached presentation.");
+                    continue;
+                }
+                Wait(() => messages.Any(message => message.Kind == InputMessageKind.Level), "Bound capture amplitude missing.");
+                Check(messages.Where(message => message.Kind == InputMessageKind.Level).All(message => message.Generation == 1 && message.Level == 650),
+                    "Future/pre-ready amplitude reached presentation.");
+                client.SendAsync(InputMessageKind.Stop, 1).GetAwaiter().GetResult();
+                Wait(() => messages.Any(message => message.Kind == InputMessageKind.Complete), "Amplitude capture did not complete.");
+                Check(!messages.Any(message => message.Kind == InputMessageKind.Level && message.Level == 1000) && failures.IsEmpty,
+                    "Stopped capture accepted late amplitude or failed spuriously.");
+            }
+            finally { client.Dispose(); Finish(child); }
+        }
+    }
+
     private sealed class HarnessSessionViewModel { }
     private sealed class HarnessToolPicker : Button { }
     private sealed class ChatSessionList : Border { }
@@ -218,7 +271,7 @@ internal static class InputCaptureWiringRegressionTests
             string offline = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, keyName), false })!;
             Check(offline.Contains("offline input lifecycle without using a microphone") && !offline.Contains("input to record"), "Offline guidance implied real microphone recording.");
         }
-        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session" })
+        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session", "levels", "levels-cancel", "levels-failed", "levels-disconnect", "levels-teardown" })
         {
             using Process child = Start(scenario);
             var picker = new HarnessToolPicker(); var input = new WpfTextViewHost { Text = "" };
@@ -241,6 +294,10 @@ internal static class InputCaptureWiringRegressionTests
                 object model = Field(wiring, "coordinator"), observer = Field(wiring, "observer");
                 Button mic = (Button)Property(toolbar, "MicrophoneButton")!;
                 string State() => Property(model, "State")!.ToString()!;
+                void FeedbackReset(string reason) => Check((double)Field(wiring, "microphoneLevel") == 0 &&
+                    ((System.Windows.Shapes.Rectangle)Field(toolbar, "microphoneFill")).Height == 0 &&
+                    ((Border)Field(toolbar, "microphoneRecording")).Visibility == Visibility.Collapsed, reason);
+                FeedbackReset("Unavailable mic retained amplitude or recording highlight.");
                 Check(!mic.IsEnabled && AutomationProperties.GetHelpText(mic).Contains("Capture input unavailable") && Guidance(mic, "Left Ctrl"),
                     "The unavailable mic lost its explanation or hold-key guidance.");
                 Wait(() => reports.Any(report => report.StartsWith("Capture input controller connected;")), "Actual DLL capture client did not bind.", dispatcher: true);
@@ -260,9 +317,29 @@ internal static class InputCaptureWiringRegressionTests
                 if (!immediate)
                 {
                     Wait(() => State() == "Listening", "Capture DLL did not reach Listening.", dispatcher: true);
+                    if (scenario.StartsWith("levels"))
+                    {
+                        Wait(() => (double)Field(wiring, "microphoneLevel") == 0.65, "Actual-DLL native mic did not receive capture amplitude.", dispatcher: true);
+                        Check(((Border)Field(toolbar, "microphoneRecording")).Visibility == Visibility.Visible,
+                            "Listening mic lacked a separate recording highlight.");
+                        if (scenario == "levels-teardown")
+                        {
+                            ((IDisposable)wiring).Dispose();
+                            FeedbackReset("Active wiring teardown retained amplitude or recording highlight.");
+                            Pump();
+                            FeedbackReset("A late callback revived microphone feedback after teardown.");
+                            continue;
+                        }
+                        if (scenario == "levels-cancel")
+                        {
+                            Call(observer, "InputCaptureLost");
+                            FeedbackReset("Cancel did not immediately reset microphone feedback.");
+                        }
+                    }
                     if (scenario == "future") Check(errors.IsEmpty && !AutomationProperties.GetName(mic).Contains("failed"), "Future failure retired the active generation.");
                     if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
-                    else Call(observer, "InputMouseUp", true);
+                    else if (scenario != "levels-cancel") Call(observer, "InputMouseUp", true);
+                    FeedbackReset("Stop/cancel did not immediately reset microphone feedback.");
                     if (scenario == "cancel-transcribing" || scenario == "cancel-complete")
                     {
                         Wait(() => State() == "Transcribing", "DLL did not acknowledge capture retirement.", dispatcher: true);
@@ -270,6 +347,7 @@ internal static class InputCaptureWiringRegressionTests
                     }
                 }
                 Wait(() => State() == "Idle", "Capture terminal left a stale active gesture state.", dispatcher: true);
+                FeedbackReset("Retired capture retained amplitude or recording highlight.");
                 if (metadata)
                 {
                     Check(InputBackendRegressionTests.ReadPidMarker(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE")!) ==
@@ -280,7 +358,7 @@ internal static class InputCaptureWiringRegressionTests
                         catch (TargetInvocationException error) { return error.InnerException is InvalidOperationException; }
                     }).GetAwaiter().GetResult(), "HWND metadata getter accepted a non-owning dispatcher thread.");
                 }
-                bool failed = scenario.StartsWith("fail-") || scenario == "bad-complete" || scenario == "wrong-session";
+                bool failed = scenario.StartsWith("fail-") || scenario == "bad-complete" || scenario == "wrong-session" || scenario == "levels-failed" || scenario == "levels-disconnect";
                 if (failed)
                 {
                     Check(!errors.IsEmpty && (AutomationProperties.GetName(mic).Contains("failed") || !mic.IsEnabled), "Failure had no visible notice or unavailable state.");
@@ -288,9 +366,9 @@ internal static class InputCaptureWiringRegressionTests
                     Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Failed operation accepted a result.");
                 }
                 else Check(errors.IsEmpty, "Valid capture terminal reported a failure.");
-                if (scenario == "success" || scenario == "keyboard" || scenario == "early" || scenario == "ceiling" || scenario == "future")
+                if (scenario == "success" || scenario == "keyboard" || scenario == "early" || scenario == "ceiling" || scenario == "future" || scenario == "levels")
                     Check(reports.Count(report => report.Contains("action=AcceptResult")) == 1, "Capture completion was not accepted exactly once.");
-                if (scenario == "cancel-listening" || scenario == "cancel-transcribing" || scenario == "cancel-complete")
+                if (scenario == "cancel-listening" || scenario == "cancel-transcribing" || scenario == "cancel-complete" || scenario == "levels-cancel")
                     Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Cancelled generation accepted a result.");
                 Check(input.Text.Length == 0 && reports.Where(report => report.StartsWith("Capture input: decision=")).All(report => report.EndsWith("reviewOnly=True.")),
                     "Capture wiring changed the fake draft or enabled delivery intent.");
@@ -312,7 +390,7 @@ internal static class InputCaptureWiringRegressionTests
     {
         try
         {
-            Client(); Extension(extension);
+            Client(); LevelsClient(); Extension(extension);
             Console.WriteLine("PASS: capture-backend frontend wiring, " + assertions + " assertions; fake status-only controllers, no microphone or delivery");
             return 0;
         }

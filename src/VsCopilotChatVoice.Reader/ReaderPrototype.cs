@@ -636,6 +636,8 @@ namespace ReadAlongTrial
         [STAThread]
         public static int Main(string[] args)
         {
+            if (args.Length >= 1 && args[0] == "--deliver-native-reply")
+                return ExplicitReplyCommand.RunAsync(args).GetAwaiter().GetResult();
             if (args.Length >= 1 && args[0] == "--speech-capabilities")
             {
                 if (args.Length != 1) { Console.Error.WriteLine("Use --speech-capabilities without other arguments."); return 2; }

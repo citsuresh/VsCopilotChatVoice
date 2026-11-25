@@ -22,6 +22,8 @@ internal sealed class ChatMetadataBridge : IDisposable
     private readonly Action<string> report;
     private bool disposed;
 
+    internal Guid InstanceId => server.InstanceId;
+
     internal static bool IsEnabled(string[]? args = null, string? optIn = null)
     {
 #if DEBUG
@@ -48,7 +50,7 @@ internal sealed class ChatMetadataBridge : IDisposable
         timer.Start();
     }
 
-    private async Task<BridgeTarget[]> CaptureAsync(CancellationToken cancellation, Action<Exception> reportError)
+    internal async Task<BridgeTarget[]> CaptureAsync(CancellationToken cancellation, Action<Exception> reportError)
     {
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
         cancellation.ThrowIfCancellationRequested();

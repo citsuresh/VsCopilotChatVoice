@@ -29,6 +29,8 @@ internal sealed class InputControllerClient : IDisposable
     private volatile bool disposed;
     private volatile bool connected;
     private bool windowMetadata;
+    private bool levels;
+    private long levelGeneration;
     private readonly object pendingLock = new object();
     private readonly Dictionary<(InputMessageKind, long), long> awaiting = new Dictionary<(InputMessageKind, long), long>();
     private CancellationTokenSource? responses;
@@ -60,11 +62,13 @@ internal sealed class InputControllerClient : IDisposable
             {
                 handshake.CancelAfter(TimeSpan.FromSeconds(5));
                 InputMessage hello = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
-                if (!(captureBackend ? hello.Kind == InputMessageKind.CaptureBackend || hello.Kind == InputMessageKind.CaptureWindowMetadata :
+                if (!(captureBackend ? hello.Kind == InputMessageKind.CaptureBackend || hello.Kind == InputMessageKind.CaptureWindowMetadata ||
+                    hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels :
                     hello.Kind == InputMessageKind.Offline) || hello.Peer != server)
                     throw new InvalidDataException(captureBackend ? "An explicit capture input controller is required." : "An explicit offline input controller is required.");
-                windowMetadata = hello.Kind == InputMessageKind.CaptureWindowMetadata;
-                await InputControllerProtocol.WriteAsync(current, new InputMessage(InputMessageKind.Bind, Session, 0, owner), handshake.Token).ConfigureAwait(false);
+                windowMetadata = hello.Kind == InputMessageKind.CaptureWindowMetadata || hello.Kind == InputMessageKind.CaptureWindowLevels;
+                levels = hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels;
+                await InputControllerProtocol.WriteAsync(current, new InputMessage(levels ? InputMessageKind.BindLevels : InputMessageKind.Bind, Session, 0, owner), handshake.Token).ConfigureAwait(false);
                 InputMessage bound = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
                 if (bound.Kind != InputMessageKind.Bound || bound.Session != Session || bound.Peer != server)
                     throw new InvalidDataException("Input controller binding was not acknowledged.");
@@ -78,14 +82,24 @@ internal sealed class InputControllerClient : IDisposable
                 if (message.Session != Session || message.Peer != server ||
                     (message.Kind != InputMessageKind.Ready && message.Kind != InputMessageKind.Stopped &&
                      message.Kind != InputMessageKind.Complete && message.Kind != InputMessageKind.Cancelled && message.Kind != InputMessageKind.Ignored &&
-                     !(captureBackend && message.Kind == InputMessageKind.Failed)))
+                     !(captureBackend && message.Kind == InputMessageKind.Failed) && !(levels && message.Kind == InputMessageKind.Level)))
                     throw new InvalidDataException("Unexpected input controller acknowledgement.");
+                if (message.Kind == InputMessageKind.Level)
+                {
+                    lock (pendingLock) { if (message.Generation != levelGeneration) continue; }
+                    received(message);
+                    continue; // Telemetry must never acknowledge a command or extend its deadline.
+                }
                 lock (pendingLock)
                 {
                     if (captureBackend)
                     {
                         if (message.Kind == InputMessageKind.Ready && awaiting.Remove((InputMessageKind.Start, message.Generation)))
+                        {
                             awaiting[(InputMessageKind.Complete, message.Generation)] = Stopwatch.GetTimestamp() + CaptureCompletionSeconds * Stopwatch.Frequency;
+                            if (!awaiting.ContainsKey((InputMessageKind.Stop, message.Generation)) && !awaiting.ContainsKey((InputMessageKind.Cancel, message.Generation)))
+                                levelGeneration = message.Generation;
+                        }
                         else if (message.Kind == InputMessageKind.Stopped)
                         {
                             awaiting.Remove((InputMessageKind.Stop, message.Generation));
@@ -105,6 +119,7 @@ internal sealed class InputControllerClient : IDisposable
                             awaiting.Remove((InputMessageKind.Stop, message.Generation));
                             awaiting.Remove((InputMessageKind.Cancel, message.Generation));
                         }
+                        if (message.Kind != InputMessageKind.Ready && message.Generation == levelGeneration) levelGeneration = 0;
                     }
                     else if (message.Kind == InputMessageKind.Ready) awaiting.Remove((InputMessageKind.Start, message.Generation));
                     else if (message.Kind == InputMessageKind.Complete) awaiting.Remove((InputMessageKind.Stop, message.Generation));
@@ -130,7 +145,7 @@ internal sealed class InputControllerClient : IDisposable
         finally
         {
             connected = false;
-            lock (pendingLock) { responses = null; awaiting.Clear(); }
+            lock (pendingLock) { responses = null; awaiting.Clear(); levelGeneration = 0; }
             pipe = null;
             connectionChanged(false);
         }
@@ -159,6 +174,7 @@ internal sealed class InputControllerClient : IDisposable
                 if (!Connected) throw new IOException("Input controller unavailable.");
                 lock (pendingLock)
                 {
+                    if (kind == InputMessageKind.Stop || kind == InputMessageKind.Cancel) levelGeneration = 0;
                     if (awaiting.Count >= 16 && !awaiting.ContainsKey((kind, generation)))
                         throw new InvalidOperationException("Input controller acknowledgement queue is full.");
                     if (!awaiting.ContainsKey((kind, generation))) awaiting.Add((kind, generation), Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency);

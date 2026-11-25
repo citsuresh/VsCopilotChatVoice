@@ -107,7 +107,10 @@ internal static class InputPillIsolationRegressionTests
                 InputBackendRegressionTests.Engine(root, engine, 12), lifetime.Token, () => ready.TrySetResult(true), Failures.Enqueue, Pill,
                 minimum ? CaptureControllerServer.MinimumTranscribableDuration : TimeSpan.Zero, Traces.Enqueue));
             Check(ready.Task.Wait(4000), "Isolation backend did not create its pipe.");
-            Client = new InputControllerClient(Pid, Messages.Enqueue, connected => { }, Failures.Enqueue, captureBackend: true);
+            Client = new InputControllerClient(Pid, message =>
+            {
+                if (message.Kind != InputMessageKind.Level) Messages.Enqueue(message);
+            }, connected => { }, Failures.Enqueue, captureBackend: true);
             ClientTask = Client.RunAsync();
             Wait(() => Client.Connected, "Capture client did not negotiate.");
         }

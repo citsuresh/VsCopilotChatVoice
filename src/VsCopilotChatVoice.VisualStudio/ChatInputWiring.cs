@@ -34,6 +34,10 @@ internal sealed class ChatInputWiring : IDisposable
     private CancellationTokenSource? pendingReadAloud;
     private IDisposable? readAloudPause;
     private long pendingReadAloudGeneration;
+    private readonly object levelLock = new object();
+    private InputMessage latestLevel;
+    private bool levelPosted;
+    private double microphoneLevel;
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null) =>
         ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_OFFLINE") ?? "");
@@ -94,7 +98,7 @@ internal sealed class ChatInputWiring : IDisposable
         client?.Dispose();
         InputControllerClient? next = null;
         next = new InputControllerClient(Process.GetCurrentProcess().Id,
-            message => Post(() => Acknowledge(message)),
+            message => { if (message.Kind == InputMessageKind.Level) PostLevel(message); else Post(() => Acknowledge(message)); },
             available => Post(() => { if (client == next) Availability(available); }),
             error => Post(() => { if (client == next) Failure(error); }), captureBackend);
         client = next;
@@ -105,6 +109,9 @@ internal sealed class ChatInputWiring : IDisposable
     {
         if (mic == null) return;
         bool available = client?.Connected == true && observer.InputAttached;
+        bool recording = captureBackend && available && lastError == null && coordinator.State == GestureState.Listening;
+        if (!recording) microphoneLevel = 0;
+        toolbar.UpdateMicrophoneFeedback(recording, microphoneLevel);
         string status = available ? "Offline input lifecycle: " + coordinator.State + ". No microphone or delivery." :
             "Offline input unavailable: start the external offline controller and open one supported chat.";
         string name = available ? "Offline hold-to-talk lifecycle (no microphone)" : "Offline input unavailable";
@@ -152,6 +159,8 @@ internal sealed class ChatInputWiring : IDisposable
     private void Failure(Exception error)
     {
         if (disposed || lastError == error.GetType().FullName) return;
+        microphoneLevel = 0;
+        toolbar.UpdateMicrophoneFeedback(false, 0);
         lastError = error.GetType().FullName;
         reportError(error);
         UpdateMic();
@@ -163,6 +172,7 @@ internal sealed class ChatInputWiring : IDisposable
     private void Publish(InputGestureDecision decision, bool dispatch)
     {
         if (disposed) return;
+        if (decision.Action == GestureAction.RequestCapture || coordinator.State != GestureState.Listening) microphoneLevel = 0;
         if (captureBackend && decision.Action == GestureAction.RequestCapture) { operationFailure = null; lastError = null; }
         report((captureBackend ? "Capture input: decision=" : "Offline input: decision=") + decision.Reason + "; action=" + decision.Action +
             "; state=" + decision.State + "; generation=" + decision.Generation + "; reviewOnly=" + decision.ReviewOnly + ".");
@@ -306,6 +316,16 @@ internal sealed class ChatInputWiring : IDisposable
     private void Acknowledge(InputMessage message)
     {
         if (disposed || client == null || message.Session != client.Session) return;
+        if (message.Kind == InputMessageKind.Level)
+        {
+            if (captureBackend && lastError == null && message.Generation == coordinator.Generation && coordinator.State == GestureState.Listening &&
+                client.Connected && observer.InputAttached)
+            {
+                microphoneLevel = message.Level!.Value / 1000.0;
+                toolbar.UpdateMicrophoneFeedback(true, microphoneLevel);
+            }
+            return;
+        }
         if (captureBackend && pendingReadAloud != null && message.Generation == coordinator.Generation)
         {
             RetireFailure(message.Generation, "CaptureStatusBeforeReadAloudStop", new InvalidDataException("Capture status arrived before read-aloud stop acknowledgement."));
@@ -388,6 +408,8 @@ internal sealed class ChatInputWiring : IDisposable
     private void DetachMic()
     {
         if (mic == null) return;
+        microphoneLevel = 0;
+        toolbar.UpdateMicrophoneFeedback(false, 0);
         observer.InputCaptureLost();
         ReleaseMouse();
         mic.PreviewMouseLeftButtonDown -= MouseDown;
@@ -395,6 +417,23 @@ internal sealed class ChatInputWiring : IDisposable
         mic.LostMouseCapture -= LostCapture;
         mic.IsEnabled = false;
         mic = null;
+    }
+
+    private void PostLevel(InputMessage message)
+    {
+        lock (levelLock)
+        {
+            if (disposed) return;
+            latestLevel = message;
+            if (levelPosted) return;
+            levelPosted = true;
+        }
+        Post(() =>
+        {
+            InputMessage current;
+            lock (levelLock) { current = latestLevel; levelPosted = false; }
+            Acknowledge(current);
+        });
     }
 
     private void Post(Action action)

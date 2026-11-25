@@ -18,6 +18,10 @@
       </Button>
     </Buttons>
   </Commands>
+  <KeyBindings>
+    <KeyBinding guid="guidVoiceCmdSet" id="ShowReaderToolWindowCommandId" editor="guidVSStd97" key1="K" mod1="CONTROL" key2="R" mod2="CONTROL SHIFT" />
+    <KeyBinding guid="guidVoiceCmdSet" id="ShowSettingsToolWindowCommandId" editor="guidVSStd97" key1="K" mod1="CONTROL" key2="S" mod2="CONTROL SHIFT" />
+  </KeyBindings>
   <Symbols>
     <GuidSymbol name="guidVoicePackage" value="{048978d7-5859-4691-8e64-d90e00c0462f}" />
     <GuidSymbol name="guidVoiceCmdSet" value="{6f2c4b1a-3d5e-4f7a-9b8c-1e2d3c4b5a69}">

@@ -42,6 +42,7 @@ internal static class InputPillRegressionTests
         internal readonly ConcurrentQueue<Exception> Failures = new ConcurrentQueue<Exception>();
         internal readonly ConcurrentQueue<string> Notices = new ConcurrentQueue<string>();
         internal readonly ConcurrentQueue<InputMessage> Messages = new ConcurrentQueue<InputMessage>();
+        internal readonly ConcurrentQueue<InputMessage> Levels = new ConcurrentQueue<InputMessage>();
         internal readonly CapturePill? Pill;
         internal readonly InputControllerClient Client;
         internal readonly Task Server, ClientTask;
@@ -55,7 +56,11 @@ internal static class InputPillRegressionTests
                 @"Local\VsCopilotChatVoice.Recording.test." + Guid.NewGuid().ToString("N")),
                 InputBackendRegressionTests.Engine(root, mode, mode == "sleep" ? 20 : 12), lifetime.Token, () => ready.TrySetResult(true), Failures.Enqueue, Pill));
             Check(ready.Task.Wait(4000), "Pill backend did not create its pipe.");
-            Client = new InputControllerClient(Pid, Messages.Enqueue, connected => { }, Failures.Enqueue, captureBackend: true);
+            Client = new InputControllerClient(Pid, message =>
+            {
+                if (message.Kind == InputMessageKind.Level) Levels.Enqueue(message);
+                else Messages.Enqueue(message);
+            }, connected => { }, Failures.Enqueue, captureBackend: true);
             ClientTask = Client.RunAsync();
             Wait(() => Client.Connected, "Capture client did not negotiate optional metadata.");
         }
@@ -113,7 +118,7 @@ internal static class InputPillRegressionTests
         foreach (string handle in new[] { "", "0", "-1", "+1", "01", "1 ", " 1", "0x1", "1.0", "9223372036854775808", "transcript", @"C:\model.bin", "1|2" })
             Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame + "|" + handle), "Invalid HWND metadata was accepted.");
         foreach (InputMessageKind kind in Enum.GetValues(typeof(InputMessageKind)))
-            if (kind != InputMessageKind.Start)
+            if (kind != InputMessageKind.Start && kind != InputMessageKind.Level)
                 Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame.Replace("|Start|", "|" + kind + "|") + "|1"), "Metadata escaped Start-only validation.");
         foreach (long value in new[] { 0L, -1L })
             Reject<ArgumentException>(() => new InputMessage(start.Kind, start.Session, 1, Pid, value), "Invalid numeric metadata was constructed.");
@@ -189,6 +194,12 @@ internal static class InputPillRegressionTests
             fixture.Send(InputMessageKind.Start, handle: 1); fixture.Expect(InputMessageKind.Ready);
             Has(root, "level");
             Check(Lines(root).Where(line => line.StartsWith("level ")).Any(line => double.Parse(line.Substring(6), CultureInfo.InvariantCulture) > 0), "Live fake PCM level was not forwarded.");
+            Wait(() => !fixture.Levels.IsEmpty, "The pill's capture source did not also feed native microphone telemetry.");
+            double pillLevel = double.Parse(Lines(root).First(line => line.StartsWith("level ")).Substring(6), CultureInfo.InvariantCulture);
+            Check(fixture.Levels.TryPeek(out InputMessage level) && level.Generation == 1 &&
+                Math.Abs(level.Level!.Value / 1000.0 - pillLevel) <= 0.001 && !level.WindowHandle.HasValue &&
+                InputControllerProtocol.Format(level).Length <= InputControllerProtocol.MaximumFrameBytes,
+                "Mic and pill did not receive the same measured capture level within scalar quantization.");
             fixture.Send(InputMessageKind.Stop); fixture.Expect(InputMessageKind.Stopped); fixture.Expect(InputMessageKind.Complete); Has(root, "complete");
             Check(!File.Exists(fixture.Recording!.WavePath) && fixture.Failures.IsEmpty, "Pill terminal preceded cleanup or failed capture.");
             string[] lines = Lines(root); Guid id = Guid.Parse(lines[0].Split(' ')[1]);

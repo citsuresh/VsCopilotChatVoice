@@ -481,6 +481,7 @@ internal static class ReadAlongNavigationTests
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--explicit-reply-probe") return ExplicitReplyRegressionTests.Run();
         if (args.Length == 2 && args[0] == "--error-boundaries-probe") return ErrorBoundaryRegressionTests.Run(args[1]);
         if (args.Length == 1 && args[0] == "--external-failure-cleanup-probe") return ExternalFailureCleanupRegressionTests.Run(
             Path.Combine(AppContext.BaseDirectory, "VsCopilotChatVoice.VoiceRunner.exe"), Path.Combine(AppContext.BaseDirectory, "VsCopilotChatVoice.PillHost.exe"));
@@ -544,6 +545,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length >= 1 && args[0] == "--speech-capability-child") return SpeechCapabilityRegressionTests.Child(args);
         if (args.Length >= 1 && args[0] == "--settings-probe") return SettingsRegressionTests.Run(args);
         if (args.Length >= 1 && args[0] == "--settings-child") return SettingsRegressionTests.Child(args);
+        if (args.Length == 3 && args[0] == "--speech-worker" && args[2] == "--silent") return ReaderPlaybackRegressionTests.RetirementChild(args[1]);
         if (args.Length == 2 && args[0] == "--native-reader-probe") return NativeReaderRegressionTests.Run(args[1]);
         if (args.Length == 2 && args[0] == "--native-reader-accessibility-probe") return NativeReaderAccessibilityRegressionTests.Run(args[1]);
         if (args.Length == 2 && args[0] == "--reader-playback-probe") return ReaderPlaybackRegressionTests.Run(args[1]);

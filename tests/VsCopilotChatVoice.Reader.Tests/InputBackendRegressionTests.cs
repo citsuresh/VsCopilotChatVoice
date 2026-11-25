@@ -84,9 +84,11 @@ internal static class InputBackendRegressionTests
         internal Guid Session = Guid.NewGuid();
         private readonly string root;
         private readonly int serverPid;
-        internal Host(string root, string mode = "ok", int delay = 0, Exception? sourceError = null, bool connect = true, double timeout = 12)
+        private readonly bool feedback;
+        internal Host(string root, string mode = "ok", int delay = 0, Exception? sourceError = null, bool connect = true, double timeout = 12, bool feedback = false)
         {
             this.root = root;
+            this.feedback = feedback;
             serverPid = Pid;
             var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Completion = Task.Run(() => CaptureControllerServer.RunAsync(Pid, () =>
@@ -102,7 +104,7 @@ internal static class InputBackendRegressionTests
         }
         internal void Connect()
         {
-            Pipe = ConnectPipe(Pid, serverPid, Session);
+            Pipe = ConnectPipe(Pid, serverPid, Session, feedback: feedback);
         }
         internal void Send(InputMessageKind kind, long generation = 1, Guid? session = null) =>
             InputControllerProtocol.WriteAsync(Pipe!, new InputMessage(kind, session ?? Session, generation, Pid), CancellationToken.None).GetAwaiter().GetResult();
@@ -112,7 +114,7 @@ internal static class InputBackendRegressionTests
             InputMessage message = InputControllerProtocol.ReadAsync(Pipe!, deadline.Token).GetAwaiter().GetResult();
             Check(message.Session == Session && message.Peer == serverPid, "Backend response changed origin or peer.");
             string frame = InputControllerProtocol.Format(message);
-            Check(frame.Split('|').Length == 5 && frame.Length <= 128 && !frame.Contains(root) && !frame.Contains("transcription"),
+            Check(frame.Split('|').Length == (message.Kind == InputMessageKind.Level ? 6 : 5) && frame.Length <= 128 && !frame.Contains(root) && !frame.Contains("transcription"),
                 "Backend frame contains data beyond bounded status fields.");
             return message;
         }
@@ -130,7 +132,7 @@ internal static class InputBackendRegressionTests
         }
     }
 
-    internal static NamedPipeClientStream ConnectPipe(int owner, int server, Guid session, InputMessageKind capability = InputMessageKind.CaptureBackend)
+    internal static NamedPipeClientStream ConnectPipe(int owner, int server, Guid session, InputMessageKind capability = InputMessageKind.CaptureBackend, bool feedback = false)
     {
         var pipe = new NamedPipeClientStream(".", InputControllerProtocol.PipeName(owner), PipeDirection.InOut, PipeOptions.Asynchronous);
         try
@@ -139,15 +141,34 @@ internal static class InputBackendRegressionTests
             Check(PipePeerIdentity.Server(pipe) == (uint)server, "Fake controller kernel peer mismatch.");
             using var deadline = new CancellationTokenSource(4000);
             InputMessage hello = InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult();
-            Check(hello.Kind == capability && hello.Session == Guid.Empty && hello.Generation == 0 && hello.Peer == server,
+            Check((hello.Kind == capability || capability == InputMessageKind.CaptureBackend && hello.Kind == InputMessageKind.CaptureLevels ||
+                capability == InputMessageKind.CaptureWindowMetadata && hello.Kind == InputMessageKind.CaptureWindowLevels) &&
+                hello.Session == Guid.Empty && hello.Generation == 0 && hello.Peer == server,
                 "Real-backend capability was mislabeled offline.");
-            InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Bind, session, 0, owner), deadline.Token).GetAwaiter().GetResult();
+            InputControllerProtocol.WriteAsync(pipe, new InputMessage(feedback ? InputMessageKind.BindLevels : InputMessageKind.Bind, session, 0, owner), deadline.Token).GetAwaiter().GetResult();
             InputMessage bound = InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult();
             Check(bound.Kind == InputMessageKind.Bound && bound.Session == session && bound.Generation == 0 && bound.Peer == server,
                 "Fake backend binding was not correlated.");
             return pipe;
         }
         catch { pipe.Dispose(); throw; }
+    }
+
+    private static void CaptureLevels(string root)
+    {
+        using var host = new Host(root, feedback: true);
+        host.Send(InputMessageKind.Start);
+        host.Expect(InputMessageKind.Ready);
+        InputMessage level = host.Read();
+        Check(level.Kind == InputMessageKind.Level && level.Generation == 1 && level.Level > 0 && level.Level <= 1000 && !level.WindowHandle.HasValue,
+            "The real capture backend did not publish its synthetic source's measured amplitude.");
+        Check(host.Sources.Count == 1 && host.Sources.Single().Starts == 1, "Amplitude created a second microphone source.");
+        host.Send(InputMessageKind.Stop);
+        InputMessage stopped;
+        do { stopped = host.Read(); } while (stopped.Kind == InputMessageKind.Level);
+        Check(stopped.Kind == InputMessageKind.Stopped, "Amplitude prevented capture retirement.");
+        host.Expect(InputMessageKind.Complete);
+        Check(host.Failures.IsEmpty && host.Sources.Single().Disposals >= 1, "Amplitude changed capture cleanup or engine completion.");
     }
 
     private static void Options(string controller, string root)
@@ -563,6 +584,7 @@ internal static class InputBackendRegressionTests
             // General lifecycle cases do not need the single-write fake-engine PID marker.
             Environment.SetEnvironmentVariable(EnginePid, null);
             Backend(root);
+            CaptureLevels(root);
             Environment.SetEnvironmentVariable(EnginePid, Path.Combine(root, "engine.pid"));
             EngineRetirement(root); OwnerExit(root);
             Console.WriteLine("PASS: external capture backend, " + assertions + " assertions; fake PCM and engines only, no microphone or delivery");

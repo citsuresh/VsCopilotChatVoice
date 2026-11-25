@@ -5,7 +5,10 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Data;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 
 namespace VsCopilotChatVoice.VisualStudio;
@@ -18,6 +21,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private readonly Action<string> reportStatus;
     private readonly Action<Exception> reportError;
     private readonly Action showSettings;
+    private readonly Action<bool>? setSpeakerEnabled;
+    private readonly Func<bool>? speakerEnabledProvider;
     private readonly DispatcherTimer timer;
     private StackPanel? parent;
     private FrameworkElement? picker;
@@ -25,9 +30,12 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private Border? toolbar;
     private string? lastStatus;
     private bool disposed;
+    private Rectangle? microphoneFill;
+    private Border? microphoneRecording;
 
     internal FrameworkElement? ChatPicker => picker;
     internal Button? MicrophoneButton { get; private set; }
+    internal ToggleButton? SpeakerButton { get; private set; }
     internal Dispatcher Dispatcher => timer.Dispatcher;
 
     internal ChatToolbarIntegration(Action<FrameworkElement> configureTheme, Action<string> reportStatus,
@@ -38,11 +46,21 @@ internal sealed class ChatToolbarIntegration : IDisposable
 
     internal ChatToolbarIntegration(Action<FrameworkElement> configureTheme, Action<string> reportStatus,
         Action<Exception> reportError, Action showSettings)
+        : this(configureTheme, reportStatus, reportError, showSettings, null, null)
+    {
+    }
+
+    internal ChatToolbarIntegration(Action<FrameworkElement> configureTheme, Action<string> reportStatus,
+        Action<Exception> reportError, Action showSettings, Action<bool>? setSpeakerEnabled, Func<bool>? speakerEnabledProvider)
     {
         this.configureTheme = configureTheme ?? throw new ArgumentNullException(nameof(configureTheme));
         this.reportStatus = reportStatus ?? throw new ArgumentNullException(nameof(reportStatus));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
         this.showSettings = showSettings ?? throw new ArgumentNullException(nameof(showSettings));
+        if (setSpeakerEnabled != null && speakerEnabledProvider == null)
+            throw new ArgumentNullException(nameof(speakerEnabledProvider));
+        this.setSpeakerEnabled = setSpeakerEnabled;
+        this.speakerEnabledProvider = speakerEnabledProvider;
         timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
         timer.Tick += Tick;
         timer.Start();
@@ -118,7 +136,11 @@ internal sealed class ChatToolbarIntegration : IDisposable
             !parent.Children.OfType<FrameworkElement>().Any(child =>
                 child != toolbar && AutomationProperties.GetAutomationId(child) == ToolbarId) &&
             picker.IsLoaded && toolbar.IsLoaded && parent.Children.Contains(anchor) && parent.Children.Contains(toolbar) &&
-            parent.Children.IndexOf(toolbar) + 1 == parent.Children.IndexOf(anchor)) return;
+            parent.Children.IndexOf(toolbar) + 1 == parent.Children.IndexOf(anchor))
+        {
+            RefreshSpeakerState();
+            return;
+        }
 
         Detach();
         if (!TryFindHost(candidate, out StackPanel? host, out UIElement? branch) || host == null || branch == null)
@@ -139,7 +161,9 @@ internal sealed class ChatToolbarIntegration : IDisposable
         picker = candidate;
         anchor = branch;
         toolbar = view;
-        SetStatus("Toolbar preview attached before Customize AI; backend-dependent controls are disabled.");
+        SetStatus(setSpeakerEnabled == null ?
+            "Toolbar preview attached before Customize AI; backend-dependent controls are disabled." :
+            "Voice toolbar attached before Customize AI; automatic read-aloud control is connected.");
     }
 
     private static bool TryFindHost(FrameworkElement candidate, out StackPanel? host, out UIElement? branch)
@@ -173,15 +197,99 @@ internal sealed class ChatToolbarIntegration : IDisposable
             VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true, UseLayoutRounding = true
         };
         AutomationProperties.SetAutomationId(group, ToolbarId);
-        AutomationProperties.SetName(group, "Copilot Chat Voice preview");
+        AutomationProperties.SetName(group, setSpeakerEnabled == null ? "Copilot Chat Voice preview" : "Copilot Chat Voice");
         configureTheme(group);
         MicrophoneButton = new Button();
         AddButton(view, MicrophoneButton, "VsCopilotChatVoiceMic", "Microphone unavailable", "\uE720",
             "Voice dictation is not connected in this preview. VoiceType integration is planned.");
-        AddButton(view, new ToggleButton { IsChecked = false }, "VsCopilotChatVoiceSpeaker", "Automatic read-aloud unavailable", "\uE767",
+        MicrophoneButton.Content = CreateMicrophoneVisual(MicrophoneButton);
+        SpeakerButton = new ToggleButton { IsChecked = false };
+        AddButton(view, SpeakerButton, "VsCopilotChatVoiceSpeaker", "Automatic read-aloud unavailable", "\uE767",
             "The reader bridge and saved Speaker state are not connected in this preview.");
+        if (setSpeakerEnabled != null) SpeakerButton.Click += SpeakerClicked;
+#pragma warning disable VSTHRD010 // RefreshSpeakerState verifies the owning timer dispatcher, including synthetic WPF hosts.
+        RefreshSpeakerState();
+#pragma warning restore VSTHRD010
         AddSettingsButton(view);
         return group;
+    }
+
+    internal void RefreshSpeakerState()
+    {
+        timer.Dispatcher.VerifyAccess();
+        ToggleButton? button = SpeakerButton;
+        if (disposed || button == null || setSpeakerEnabled == null) return;
+        try
+        {
+            button.IsChecked = speakerEnabledProvider!();
+            bool wasEnabled = button.IsEnabled;
+            button.IsEnabled = true;
+            if (!wasEnabled) configureTheme(button);
+            string explanation = button.IsChecked == true ?
+                "Automatic read-aloud is on. Turn off to stop playback and hide the reader." :
+                "Automatic read-aloud is off. Turn on to restore the reader and read captured replies.";
+            button.ToolTip = explanation;
+            AutomationProperties.SetName(button, "Automatic read-aloud " + (button.IsChecked == true ? "on" : "off"));
+            AutomationProperties.SetHelpText(button, explanation);
+        }
+        catch (Exception error)
+        {
+            button.IsChecked = false;
+            bool wasEnabled = button.IsEnabled;
+            button.IsEnabled = false;
+            if (wasEnabled) configureTheme(button);
+            button.ToolTip = "Automatic read-aloud state could not be loaded. See the voice settings status.";
+            AutomationProperties.SetName(button, "Automatic read-aloud unavailable");
+            AutomationProperties.SetHelpText(button, (string)button.ToolTip);
+            reportError(error);
+        }
+    }
+
+    private void SpeakerClicked(object sender, RoutedEventArgs args)
+    {
+        if (disposed || !ReferenceEquals(sender, SpeakerButton) || SpeakerButton?.IsEnabled != true || setSpeakerEnabled == null) return;
+        try { setSpeakerEnabled(SpeakerButton.IsChecked == true); }
+        catch (Exception error) { reportError(error); }
+#pragma warning disable VSTHRD010 // The event and refresh use the same owning WPF dispatcher, not global VS test state.
+        finally { RefreshSpeakerState(); }
+#pragma warning restore VSTHRD010
+    }
+
+    private FrameworkElement CreateMicrophoneVisual(Button button)
+    {
+        var icon = new Grid { Width = 14, Height = 14, IsHitTestVisible = false };
+        microphoneRecording = new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
+        microphoneRecording.SetResourceReference(Border.BorderBrushProperty, SystemColors.HighlightBrushKey);
+        icon.Children.Add(microphoneRecording);
+        var canvas = new Canvas { Width = 14, Height = 14 };
+        var interior = new Grid { Width = 4, Height = 7, Clip = new RectangleGeometry(new Rect(0, 0, 4, 7), 2, 2) };
+        Canvas.SetLeft(interior, 5); Canvas.SetTop(interior, 1);
+        microphoneFill = new Rectangle { Height = 0, VerticalAlignment = VerticalAlignment.Bottom };
+        microphoneFill.SetResourceReference(Shape.FillProperty, SystemColors.HighlightBrushKey);
+        interior.Children.Add(microphoneFill);
+        canvas.Children.Add(interior);
+        var outline = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 7,0.5 C 3.7,0.5 3.7,8.5 7,8.5 C 10.3,8.5 10.3,0.5 7,0.5 M 2.5,6.5 C 2.5,12 11.5,12 11.5,6.5 M 7,10.5 L 7,13 M 4.5,13 L 9.5,13"),
+            StrokeThickness = 1, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+        };
+        outline.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground)) { Source = button });
+        canvas.Children.Add(outline);
+        icon.Children.Add(canvas);
+        return icon;
+    }
+
+    internal void UpdateMicrophoneFeedback(bool recording, double level)
+    {
+        if (!timer.Dispatcher.CheckAccess()) throw new InvalidOperationException("Microphone feedback requires its owning dispatcher.");
+        if (microphoneFill == null || microphoneRecording == null) return;
+        double height = recording && !double.IsNaN(level) && !double.IsInfinity(level) ? Math.Max(0, Math.Min(1, level)) * 7 : 0;
+        double previous = microphoneFill.ActualHeight;
+        microphoneFill.BeginAnimation(FrameworkElement.HeightProperty, null);
+        microphoneFill.Height = height;
+        if (height > 0) microphoneFill.BeginAnimation(FrameworkElement.HeightProperty,
+            new DoubleAnimation(previous, height, TimeSpan.FromMilliseconds(80)) { FillBehavior = FillBehavior.Stop });
+        microphoneRecording.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void AddSettingsButton(Panel view)
@@ -243,12 +351,17 @@ internal sealed class ChatToolbarIntegration : IDisposable
 
     private void Detach()
     {
+        UpdateMicrophoneFeedback(false, 0);
+        if (SpeakerButton != null) SpeakerButton.Click -= SpeakerClicked;
         if (parent != null && toolbar != null) parent.Children.Remove(toolbar);
         parent = null;
         picker = null;
         anchor = null;
         toolbar = null;
         MicrophoneButton = null;
+        SpeakerButton = null;
+        microphoneFill = null;
+        microphoneRecording = null;
     }
 
     public void Dispose()

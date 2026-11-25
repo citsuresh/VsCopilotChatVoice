@@ -5,6 +5,155 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 
 ## Current status: toolbar-shell preview under validation
 
+Source candidate0.5.28 replaces the Reader/Settings shortcuts with Alt-free two-step chords;
+one Visual Studio no-deploy project build and the exact chord XML check pass. It is not installed.
+Official Exp remains0.5.27 with all four hashes matching; no full-suite rerun was needed for28.
+The approved dashboard refresh now matches the current checklist:92/113 complete (81%),
+16 in progress, two blocked and three open. The old114-item header was stale; no item was
+added, removed or promoted by regeneration. Reviewed source/tests/docs/helpers are approved
+for a local commit; instruction/graph/dependency changes and retained artifacts stay excluded.
+Private Exp46084 is closed after scoped live27 Reader/established-speech shutdown acceptance;
+its exact final worker35944 also exited0. Reader and Settings shortcuts were live-verified on25 below.
+Prior24 established active-reader shutdown and26 observed-Starting shutdown passed with exact worker exit,
+zero package errors and unchanged shared/private preferences. Automatic native reply
+capture and broader release acceptance remain open. No main installation
+or push.
+
+### Explicit-reply refusal and pipe shutdown (0.5.27, offline and scoped live acceptance)
+
+Scoped review confirmed that malformed supplied JSON, including the missing block `kind` from
+the first26 fixture attempt, escaped the sender's existing error filter. The client now reports
+the bounded InvalidDataException diagnostic, exits1 and sends no content to the consumer.
+Real-client regressions cover malformed envelopes, missing kind, unsupported version and EOF,
+then verify that a valid admission still succeeds without printing reply content or retrying.
+
+A final rerun also reproduced a .NET Framework pipe-cancellation callback reaching an already
+closed handle during server disposal. Server shutdown/deadlines now cancel owned I/O by closing
+its stream, without competing native token callbacks. Cancellation is checked before invoking
+the reply consumer and before acknowledgement; pending consumers retain their cancellation token.
+There is no broad exception suppression or successful acknowledgement of unfinished work.
+
+Isolated .n27-o89/.n27-t89 Visual Studio MSBuild no-deploy and final IDE project builds pass.
+Four targeted routes pass2,055 assertions: explicit480/external speech-worker110/native1,145/
+standalone Reader320, with speech output suppressed. The explicit route includes64 real-pipe
+shutdown cases across listening, frame-read, held-consumer and acknowledged phases, plus an
+incomplete-frame deadline. Two extra explicit-route runs each pass480 assertions. Strict package
+verification passes697,714 bytes/eight entries/four matching isolated payloads. These targeted
+checks alone were not a full sweep; the separately approved final sweep is recorded below.
+Installed26 stayed closed through offline verification; its later approved replacement is below.
+
+Installed18.13 public metadata exposes session interaction subscriptions, but their connection
+to the observed VS-owned SDK chat backend is unproved. Its exact backend type is non-public in
+the installed VSIX assembly; the public-contract helper correctly refuses that type. The response-end hook is documented as
+running before a response may be allowed to finish, not as final completion proof. No provider
+was enabled, existing messages read, live session resumed or transcript polling substituted.
+The remaining scoped runtime/test/helper review is complete with no additional confirmed defect.
+This includes capture-stop ownership, pane replacement, package/source links, settings/queue
+persistence and the native/controller/toolbar/input regression deltas. The27 fixes above retain
+their existing verified build/test/package receipts; this review increment changes documentation
+only. Protected dirty instructions, graphs/dependencies and historical dashboards are outside
+that review scope and untouched. The user then approved one final offline sweep: all60 serial
+routes pass16,284 assertions with exit0. The saved JSON independently verifies60 unique positive
+route records and the exact sum; a full output log is retained beside it in session-local
+native27-review25-o90. A post-sweep strict package check confirms the same four payload hashes.
+Expected injected-failure diagnostics appeared; this is not a zero-warning or live-runtime claim.
+That one-run sweep approval is consumed; no deployment/dashboard/fixture approval is implied.
+The user separately approved one27 Exp-only replacement. Official uninstall52120/install13404/
+configuration43836 each exited0; all four installed hashes match in Extensions\vp2fsk53.ugp.
+Private normal-audio Exp46084 reopened responsive under the standing lifecycle permission, with
+zero owned Reader workers, seven unchanged shared preference hashes and unchanged private scoped
+settings/version hashes. The startup monitor remains attached. No supplied reply, draft/Send,
+microphone or live accessibility action occurred. Installation approval is consumed; this is startup/
+payload proof, not live27 reply/shutdown acceptance. No main installation, commit or push.
+The user approved one live27 supplied-reply/Reader run, then separately approved one harmless
+Ready-only setup prompt after the empty chat exposed no native target. That prompt was typed
+without clipboard use, exactly read back before one Send, and independently confirmed cleared.
+Fresh pinned metadata then exposed one trusted idle target with replyFeed=false. The one fixture
+was Added once, with no automatic playback. Its actual Reader opened Stopped/Detailed with zero
+workers. Stopped navigation reached section two; manual Play reached observed Speaking with
+external worker45072, followed by Paused. Concise and Detailed switches each remained Paused on
+section two and saved the selected choice. An input-stamp guard interrupted the combined switch
+block after Concise; Detailed was restored only after a fresh quiet-input check. Closing/reopening
+preserved section two and Detailed, Stopped with zero workers/no autoplay. A second manual Play
+reached observed Speaking/Detailed on section two with exact worker35944 immediately before
+gracefully closing only Exp46084. Both exact processes exited0. The closed log has1,484 package
+entries/zero package errors, no children, seven unchanged shared and three restored private hashes.
+All four installed payload hashes still match; the original monitor confirms exit0/shared hashes.
+UI indicators are cleared and all27 runtime/native/fixture IDs are retired. Both one-run live
+approvals are consumed. This does not prove audible quality, every shutdown timing permutation,
+automatic native completion or live TextPattern/Narrator accessibility. Those release gates remain
+open; no dashboard/count promotion, commit, push or main installation occurred.
+
+### Startup-in-flight retirement (0.5.26, offline and scoped live acceptance)
+
+A dedicated STA actual-DLL regression reproduced late-launch cleanup depending on a dead
+dispatcher against unchanged25. The controller now retains outstanding startup promises through
+Stop, disposal and replacement. Strong native retirement awaits them alongside raw worker cleanup;
+a superseded launch still cannot block an ordinary replacement from starting. A cancelled launch
+returning after UI shutdown retires its own external session without posting to that dispatcher.
+Ordinary commands remain dispatcher-affine; retirement exceptions/refusals remain explicit failures.
+
+Isolated .n26-o88/.n26-t88 Visual Studio MSBuild no-deploy and IDE project builds pass. Seven
+targeted routes pass2,381 assertions: native1,145/playback232/driver117/capture-stop75/
+automatic211/queue533/binding68. The native route includes24 startup cases: manual/automatic,
+pending launch/pending Speak acknowledgement, live/pre-disposed view, and retirement
+success/exception/refusal. A separate controller race retains obsolete pending launches through
+replacement retirement. Strict package verification passes697,714 bytes/eight entries/four payloads.
+The user approved one26 Exp replacement: official uninstall15556/install30084/configuration45712
+each exited0; all four installed payload hashes match in Extensions\yqgi0dbq.5hi. Prior25 Exp46852
+closed with monitor exit0, six package entries/zero errors, no children and unchanged shared/private
+preferences. Private normal-audio26 Exp16312 started with Speaker Off/no input or microphone
+gates and unchanged preferences. A new Exp chat's harmless
+Ready sample was typed without clipboard, independently read back twice, sent once and cleared.
+Native metadata was trusted/idle with replyFeed=false. The first approved single fixture attempt failed
+locally before delivery: its block JSON omitted required `kind` (use `paragraph` for these blocks).
+No uncertain automatic retry occurred. After fresh user approval, the corrected fixture was Added
+once. Ctrl+Alt+Shift+R opened its actual delivered Reader, Stopped/Detailed with zero workers.
+One manual Play reached observed Starting with exact owned worker48912; Starting was rechecked
+immediately before gracefully closing only Exp16312. Both exact processes exited0. The closed log
+contains533 package entries/zero errors, no children remain, and seven shared plus three private
+global/solution/version preference hashes are unchanged. The original monitor independently confirms
+Exp exit0/shared hashes. UI indicators are cleared; all runtime IDs and the fixture ID are retired.
+
+This accepts one live manual Starting-state shutdown, complementing24's established-speech case
+and the24-case offline matrix. It does not distinguish pending process launch from pending Speak
+acknowledgement in that live observation, prove every timing/failure permutation, authoritative
+native completion, or broader release acceptance. Exp is closed; deployment/fixture approvals are
+consumed. No full sweep, dashboard regeneration, commit, push or main installation occurred.
+
+### Reader and Settings shortcuts (0.5.28 defaults; prior0.5.25 live receipts)
+
+- **Ctrl+K, then Ctrl+Shift+R:** open Copilot Voice Reader (Preview).
+- **Ctrl+K, then Ctrl+Shift+S:** open Copilot Voice Settings.
+
+These are two-step, VS-global default bindings, not Windows-wide hotkeys or Ctrl+V chords.
+Neither step uses Alt, avoiding Ctrl+Alt+Shift desktop click-through modifier gestures. A read-only
+enumeration of the current running VS profile found no exact binding for either proposed chord.
+Source28 replaces the old triple-modifier defaults; installed27 remains unchanged and new-chord
+live routing is not yet verified. No personal keyboard settings were modified.
+They invoke the same commands as View > Other Windows and preserve existing preview gates,
+reply selection and no-autoplay behavior. Ctrl+V remains Paste. Existing custom keyboard mappings
+or other extensions may conflict; review/reassign bindings in Tools > Options > Environment >
+Keyboard. The following historical receipts apply to25's previous Ctrl+Alt+Shift+R/S defaults,
+not28's new chords. Official25 Exp uninstall/install/configuration each exited0 and all four installed payload
+hashes match in Extensions\dnwsqdeh.4bz. In private normal-audio Exp46852, the Settings shortcut
+opens the actual SettingsView. The Reader shortcut invokes the existing Reader command and its
+exact no-explicitly-delivered-reply notice; no supplied reply was admitted for this shortcut test.
+This verifies routing, not populated Reader rendering or automatic capture. A bounded immediate
+read-back verified the notice after earlier transient-dialog lookups went stale. Settings was
+reopened by its shortcut and left visible, Speaker Off/no input or microphone gates.
+Seven shared and three private preference hashes were unchanged; no Reader speech worker existed.
+This25 run is now closed: its monitor reports exit0, six package entries/zero errors, no children
+and unchanged shared/private preferences. Its runtime identities are retired; current installed26
+startup and acceptance boundaries are recorded above.
+
+Isolated .n25-o87/.n25-t87 Visual Studio MSBuild no-deploy and IDE project builds pass.
+The VSCT compiler accepts both bindings; an exact XML contract check confirms the command IDs,
+global scope, all three modifiers and single-step R/S keys. Existing actual-DLL native Reader
+regressions pass941 assertions. Strict package verification passes697,202 bytes/eight entries/four
+runtime payloads. Build checks alone do not prove live routing; the separate Exp checks above do.
+Neither proves absence of conflicts in other installations or custom keyboard profiles.
+
 Bounded PoC 1 uses Exp-verified external guarded-insertion and completed-reply observation
 helpers; native atomic editing and a production reply feed remain unsupported. PoC 2
 (native reader/external speech) is accepted with documented caveats. PoC 3 (0.3.2) is accepted
@@ -33,10 +182,10 @@ verified and committed locally as `bdb1328`, not pushed. The independently audit
 (0.4.3, checkpoint `556fdd9`) adds a single-reply playback controller and actual-DLL regression route.
 The parent verified frozen 0.4.3 and 0.4.5 packages in Exp. Native 0.4.8 selection/persistence verification
 is parked after two final-run failures; its package is preserved outside the repository, not installed.
-Installed Exp is now 0.5.16 (final integrated preview candidate; see the final verification section below). Main-instance installation remains untouched. Historical 0.5.8 added separately gated offline input IPC and 0.5.9 quieted its idle reconnect logging (below).
+Installed Exp is now0.5.26 with all four verified payload hashes; prior25 shortcut routing checks are above.
 Current source retains the independently reviewed external speech-option boundary and captured-history
 foundation, and now activates the Settings button through scoped speech/audio/appearance runtime settings.
-The external worker remains the speech boundary; Mic and Speaker remain disabled. Settings is a dockable tool window
+The external worker remains the speech boundary; Mic/Speaker activation requires the separately documented preview gates. Settings is a dockable tool window
 (`SettingsToolWindow` hosting `SettingsView`, floating by default, View > Other Windows > Copilot Voice Settings, also
 opened by the chat-toolbar gear and a gear in the reader header). Like Tools > Options it has no Apply button: checkboxes,
 combos and theme save on change and sliders save after a short debounce; Reset is the only footer button. Preview sits
@@ -53,13 +202,13 @@ reader no longer depend on Visual Studio's internal themed-dialog styles: the se
 Selected, hover and pressed states keep the normal fill and use an accent (`SystemHighlight`) border, because the
 `ToolWindowButtonHoverActive`/`ToolWindowButtonDown` fills render as light plates in the real dark theme; the Follow
 tint and the selected Concise/Detailed segment follow the same rule. The enabled chat-pane Settings gear uses normal
-tool-window text, while the unconnected Mic/Speaker previews stay grey. Reader controls follow VS theme resources
+tool-window text, while ungated Mic/Speaker previews stay grey. Reader controls follow VS theme resources
 dynamically and the reader re-applies its theme on `VSColorTheme.ThemeChanged` (a dark-to-light switch previously left
 frozen dark brushes on the icon buttons); the Settings checkbox and slider use the theme accent (`MainWindowActiveDefaultBorder`, the colour behind the Tools > Options checkbox), also used for the selected Concise/Detailed segment (white text), button hover/press borders and text highlight; inherited (unset) solution-scope checkboxes show the inherited value dimmed.
 Actual-DLL settings271, toolbar62, native626 and speech-options422 pass, including a real-worker Preview check
 that the selected voice runs to completion. An audible, temporary real-voice run was heard by the user. Both windows
 were reviewed visually outside VS in dark and light with stand-in theme brushes (temporary harness, removed). The
-current 0.5.7 build is installed in Exp (installed DLL hash matches the build) and the user confirmed the dark-theme
+historical 0.5.7 build was installed in Exp (installed DLL hash matched the build) and the user confirmed the dark-theme
 control look there; light/pink-theme and Settings accent checks are in progress. The Settings view is built in the pane
 constructor and its store is created lazily, because VS restores a persisted floating tool window before package
 initialization finishes.
@@ -2412,7 +2561,483 @@ invalid-root refusal, process-environment selection, missing-read/no-import and 
 solution persistence. Shared defaults are inspected without reading or writing their files.
 This isolation does not enable microphone, insertion, reply delivery or automatic playback.
 
-### Final integrated offline candidate verification
+### Active native-owner retirement (candidate 0.5.24; live active-worker shutdown passed)
+
+A dedicated STA actual-DLL regression fails against unchanged0.5.23 when held speech retirement
+finishes after dispatcher shutdown. Candidate0.5.24 detaches native policy/view callbacks on the
+owning dispatcher before awaiting external cleanup. Policy detachment does not set ReaderStopped
+or acknowledge worker exit. The single-flight retirement task still awaits exact worker cleanup,
+including a detached pending-Stop view and a view already disposed before owner retirement.
+Raw cancellation failure or a false acknowledgement faults retirement; it cannot become success
+through the controller's ordinary visible Error handling. Retiring command errors are logged without
+requiring a dead dispatcher. Normal command/model changes retain explicit dispatcher marshaling.
+
+Isolated .n24-o86/.n24-t86 Visual Studio MSBuild no-deploy and final IDE builds pass. Seven targeted
+routes pass2,174 assertions: native941, playback229, driver117, capture-stop75, automatic211,
+queue533 and external Reader binding68. Twelve held-retirement shutdown cases cover manual speech,
+automatic speech, Speaker Off detachment and pre-disposed views, each with late success, exception
+or refusal under a DispatcherSynchronizationContext. Stop remains incomplete before release; exact
+once-only disposal, no replay/off-thread commands and failure propagation are verified. Scoped source
+review is complete for this increment, not a final review of all inherited dirty changes.
+
+The strict package guard passes697,202 bytes, eight entries/four runtime payloads. DLL SHA256
+19CD686336B0EBC099208B956414FFF364C7A43C432B3862778B93F0B711B27D; Reader SHA256
+4650F38E38786092EF14160B1CFA52D70E32F3094C4C8011EF7EDADC8662C2F5. The user approved
+Exp replacement and live shutdown testing. Audible23 Exp42856 closed exit0/seven unchanged shared
+hashes; its log has seven package entries/zero errors and its remaining child finished ordinary
+teardown without a kill. Official24 uninstall/install/configuration each exited0. All four installed
+payload hashes match in Extensions\hztss5db.mpo.
+
+Private silent24 Exp19136 opened the repository and one harmless Ready sample was submitted once.
+Exact Chat focus was verified immediately before Ctrl+N. Literal keyboard input avoided the clipboard;
+an immediate draft read-back mismatch prevented Send, then two independent settled reads matched the
+exact25-character sample before one guarded Send. This establishes identity, not native completion.
+One controlled acceptance24-active25-shutdown reply was Added to the fresh trusted/idle native target,
+still replyFeed=false. The actual Reader command opened it Stopped/Detailed with no worker. Manual
+Play with saved Speaker Off reached Speaking and exact owned worker18436. Speaking and that live
+worker were rechecked immediately before graceful VS close. Exp19136 exits0; worker18436 exits0,
+the closed package log has721 entries/zero errors, no direct children remain, seven shared plus all
+three private global/solution/version hashes are unchanged. Both owned menu screenshots were deleted.
+
+This accepts established active manual-reader shutdown, not startup-in-flight shutdown, automatic
+native completed-reply capture or every release scenario. Clipboard insertion reliability and wider
+release/accessibility gates remain open. The silent Exp is closed and all of its runtime IDs/fixture
+are retired. Approved Reader/Settings shortcuts are implemented, build-tested and installed/live-routed in0.5.25 above.
+or main-instance installation occurred.
+
+### Stopped native-owner shutdown cleanup (candidate 0.5.23; live stopped-reader check passed)
+
+A dedicated STA actual-DLL regression reproduces stopped-owner retirement failure against the
+unchanged0.5.22 DLL: cleanup is unnecessarily queued to a dispatcher that is immediately shut down.
+Candidate0.5.23 starts the final Stop on its owning dispatcher and completes already-finished
+retirement inline. Asynchronous worker retirement is still awaited before dispatcher-affine cleanup;
+real failures are still reported and propagated. No cancellation suppression or premature worker-exit
+success was added. Both idle/no-view and attached stopped-view shutdown cases are covered, alongside
+the existing held-worker/single-flight retirement checks. This fixes a reproduced path, not yet a
+proven attribution of the earlier stackless production log entry or active-worker dispatcher shutdown.
+
+Isolated .n23-o85/.n23-t85 Visual Studio MSBuild no-deploy and IDE builds pass. Four targeted routes
+pass1,265 assertions: native848, playback229, driver113 and capture-stop75. Strict package guard
+passes:695,666 bytes, eight entries/four matching runtime payloads. DLL SHA256
+EF47EFBACC91D5F6EA2C6C4535EF5F039FF35CE863C4C01E281D097F162D7106; other three payloads
+remain unchanged. Official Exp uninstall/install/configuration each exits0; all four installed23
+hashes match in Extensions\gajqetnb.ckq. Retired audible22 Exp48520 exits0/no children/seven
+unchanged shared hashes; its closed log has four package entries/zero errors, without a playback owner.
+
+Private audible Exp50772 opened the exact repository with saved Speaker Off and no input/microphone
+gates. Guarded sample insertion reported DraftChanged/verify-mismatch; independent TextPattern read-
+back found7,953 characters and zero sample occurrences, corroborated by input-only offline OCR.
+The agent did not Send, clear or retry that draft. The user manually removed it and sent a short
+Ready sample. Native identity then became trusted/idle/writable/non-transcript, still replyFeed=false.
+No draft contents were copied into repository documents; the paste helper remains an open reliability
+issue and was not reused. All owned screenshots were deleted.
+
+Exactly one controlled acceptance23-shutdown25-stopped fixture was Added with Speaker Off. The real
+Reader command opened that supplied reply attached to the native owner, Stopped/Detailed, and stayed
+Stopped five seconds later with zero voice workers. Transient menu UIA exposure required one Escape
+reset and fresh exact-caption offline OCR coordinates, not another admission or Send. Graceful close
+of only Exp50772 passed: its original monitor reports exit0/seven shared preference hashes unchanged;
+the closed log has1,025 package entries/zero errors, and no direct children remain. Both private
+Speaker settings are Off; Volume100 and inherited queue remain unchanged. That Exp is closed and its
+runtime identity/window IDs and the fixture ID are retired. Main40292 remains responsive; previously
+observed40268 is no longer present, its exit cause uninvestigated and it was never targeted.
+
+A subsequent user-requested private audible Exp42856 is open/responsive and foreground, monitor
+native23-reopen25-monitor, current advisory HWND0x2C18C8. It preserves Speaker Off, normal audio,
+private preferences and seven protected hashes, with no input/microphone gates. Its native metadata
+has not been queried; never reuse the closed run's target or fixture IDs.
+The user confirms the Settings Preview sample is audible in this normal-audio Exp. This verifies
+Preview audibility, not automatic native reply capture, microphone interaction or active-worker shutdown.
+
+Stopped-owner shutdown now has actual live proof, not just startup or offline task completion.
+Active-worker dispatcher shutdown and automatic native completed-reply capture remain unproved;
+the broader release gate stays partial and checklist92/114 is unchanged. No further manual action
+is needed for this stopped-owner check. No full sweep, dashboard generation, commit, push or main
+installation occurred. The existing offline OCR helper now offers opt-in `-WordBounds` records with
+line text and image-pixel rectangles; default text output/parameter order remain compatible. A
+synthetic image check verifies exact words, record shape and in-image rectangles; its image is deleted.
+
+### Historical scoped playback review corrections (candidate 0.5.22; silent live edges verified)
+
+On2026-11-25 the prior Exp50984 was gone; its closed log has eight package entries/zero errors,
+but its exact exit code is unavailable because its monitor was lost. Fresh isolated silent Exp47840
+matches all four installed hashes and seven protected preferences. The agent opened the exact recent
+repository solution, created a blank chat and independently verified a harmless61-character sample
+before one Send. Native identity became trusted/idle/writable; no native completion capture is inferred.
+
+Live22 checks pass: stale Settings Speaker Off plus actual toolbar On, followed by Volume-only save,
+preserves persisted/effective On. Volume100 and inherited queue are restored afterward. Native Stop
+retires exact worker41844. Solution On -> Close Solution/global Off -> reopen/solution On changes
+runtime state without replay or worker launch. Fresh supplied immediate A/B are Added once; A is
+Speaking, exact worker49064 exits, successor41464 speaks. Real rapid toolbar Off/On persists both
+states, retires41464 and starts speaking successor26420; final active Off retires26420. Manual same-
+reply reopen remains Stopped five seconds later with zero Reader children. Seven shared hashes match.
+UIA TogglePattern alone changes only the toolbar's visual toggle, not its Click handler; those attempts
+are excluded. Actual native Space plus persisted-state verification supplies the accepted command proof.
+One bounded Escape menu reset corrected a reopen lookup; no uncertain admission or Send was retried.
+
+Silent Exp47840 closes exit0/no children/seven unchanged hashes. Closed log1,879 package entries/one
+TaskCanceledException playback diagnostic at shutdown; do not claim zero errors or resolved shutdown
+logging. The diagnostic remains a release-cleanup follow-up. Preview reported completed but was
+intentionally inaudible in this silent run. Subsequent private Exp48520 ran with SilentSpeech=false,
+saved Speaker Off, no input/microphone gates and seven unchanged protected hashes; normal audio was
+restored, not newly user-confirmed. That run is now closed; its final receipt is recorded above. No new full sweep,
+commit, push, main installation or dashboard generation. Speaker/immediate consumer gates return to
+complete:92/114 complete,17 partial,two blocked,three open; broader release/capture gates remain open.
+
+The completed bounded manual source review found three integration defects. An unrelated Settings
+save could overwrite externally changed Speaker/queue controls; native Stop could finish before its
+owned worker exited; switching solutions could retain the previous solution's runtime preferences.
+The first two defects were reproduced against the unchanged0.5.21 DLL before correction.
+
+Ordinary Settings saves now patch only actually edited fields, including pending sliders, and merge
+window patches into live overrides. Runtime appearance/audio resolve persisted effective values.
+Explicit checked Off-to-On intent remains separate; passive scope changes must not replay history.
+Native cancellation now awaits the exact host's single-flight retirement/verified process exit.
+Cancelled or failed startup and abandoned sessions also await their own cleanup. Failed retirement
+is visible and blocks replacement/manual replay; a completed pipe write or Stopped label is not
+silence proof. Ordinary shared-host Cancel compatibility and five-second control deadlines remain.
+Native solution-open/after-close callbacks passively refresh the complete effective snapshot, with
+refresh before admission/presentation. Failed reads suspend playback availability and report errors
+instead of silently using the previous solution. Window > solution > global precedence is preserved.
+
+The final isolated Visual Studio MSBuild no-deploy and IDE builds pass. Ten valid targeted routes
+pass2,898 assertions: settings690, playback229, native838, automatic211, queue533, driver113,
+read-aloud75, silent-worker110, binding68 and reopen31. The exact capture-stop selector is
+`--input-read-aloud-probe <VSIX DLL>`; an earlier unsupported selector's default320 result is
+excluded. The read-aloud test requires one initial retirement, including cancelled startup, and
+no idle re-cancellation. Production-backend tests hold a real isolated child through Cancel/Shutdown,
+require Stop to remain pending until exact exit, then permit replacement; injected retirement
+failure blocks replay. These offline/process proofs are separate from the live receipts above.
+
+Strict0.5.22 package guard passes:696,178 bytes, eight entries/four matching runtime payloads;
+DLL SHA256 DA6DF30CCE03B2BE7B19687AE605F53E8DA6B24C23DBBBE7AB06778CEA4A4375.
+Reader/config/pkgdef payload hashes remain unchanged from0.5.21. Only the existing toolbar
+warning remains; no new full60-route sweep, main installation, commit or push occurred. Official
+Exp uninstall/install/configuration each exits0; all four installed22 payload hashes match in
+Extensions\4i21w5aw.u0r. Old owned21 closes exit0, no children and seven unchanged shared hashes;
+closed log11,134 package entries/one retained error, not zero. Initial private Exp50984's foreground
+attempts failed before navigation, then a later retry opened the recent solution/Chat. That process
+subsequently disappeared; its old IDs and incomplete run are superseded by today's receipts above.
+Candidate22 offline test children are gone. Prior21 normal listening evidence is retained alongside
+current22 silent live edge acceptance. Generated dashboards retain the historical87/114 snapshot
+until a freshly approved run; current checklist92/114 is complete.
+Automatic native completed-reply capture, live dictation interaction and UIA TextPattern freshness/
+Narrator remain unproved. The user now permits Exp lifecycle work without repeated approval;
+main installation remains the user's final action. No microphone/input gates are enabled.
+
+### Native startup and explicit failure recovery (historical accepted candidate 0.5.21)
+
+Debugger inspection confirmed the retained native owner was Failed with ReaderTimeout. Explicit
+Settings enable reached latest replay but created no command because the failure remained latched.
+Candidate0.5.21 resets that state only for explicit replay and only after the driver's acknowledged
+Stop/completion proof; passive synchronization and an unacknowledged/timed-out Stop cannot recover.
+Cold Start now has20 seconds for the existing15-second external worker bootstrap and five-second
+Speak/options acknowledgement. Stop, Pause and Resume retain their five-second deadlines.
+New actual-DLL presentation/frame/worker recovery regressions fail against unchanged0.5.20 and pass
+with the correction. Final no-deploy and IDE builds pass; six affected routes pass1,794 assertions:
+native838, automatic211, queue533, driver113, reply-binding68 and reopen31. These include exact
+startup/control thresholds and actual-DLL launch held beyond five seconds. The strict package
+guard passes at684,914 bytes with four matching payloads. Only the existing toolbar warning
+remains. No new full sweep or main-instance installation has occurred.
+The freshly approved official Exp replacement completed uninstall/install/configuration with exit
+zero, and all four installed payload hashes match. Old owned Exp16912 closed exit zero, with no
+children and seven unchanged shared hashes; closed log9,849 package entries/one retained error.
+New private audible Exp41552 is responsive. One freshly approved harmless sample was independently
+read back before one Send, establishing a trusted idle writable native identity. One approved
+acceptance21-settings-enable fixture returned Added with Speaker Off. Explicit Settings enable
+reached native Speaking at0.9 seconds; after eight seconds the agent restored explicit solution
+Off. The user confirmed audible start and stop. Saved solution/toolbar Off and both private XML
+Speaker values false verify; no direct owned Reader child remains. Reader then reopened Stopped
+and remained Stopped five seconds later, without autoplay. Seven protected shared hashes remain
+unchanged after the listening check. This closes supplied-reply Speaker/stop/reopen acceptance,
+not live fault-recovery injection, microphone interaction or authoritative native completion capture.
+Exp41552 subsequently closed gracefully for22 replacement; its identity/epoch are retired and
+the fixture ID is consumed and must not be resent.
+
+### Settings Speaker-enable correction (historical candidate 0.5.20; superseded by 0.5.21 above)
+
+Live acceptance found a remaining integration defect: checking Enable automatic read-aloud
+in Settings made effective Speaker On, but Reader stayed Stopped despite a sole current
+eligible origin and a retained latest reply. Settings used passive runtime synchronization;
+only the toolbar's explicit enable path requested latest replay. This check did not pass.
+
+Candidate0.5.20 preserves the constructor and existing save entry point. A successful explicit
+checked save emits SpeakerEnableRequested only when effective state changes Off to On, then
+VoicePackage invokes the existing guarded latest-replay path. Passive scope/load, queue,
+Concise/rate edits, inherited/already-effective On, higher-priority Off, failed persistence and
+disposed views must not replay history. Added actual-DLL editor regressions cover those cases
+in isolated global/solution/window preference paths; corrected build/targeted validation is
+complete: settings641 plus native824, total1,465 assertions, and both no-deploy builds pass.
+The strict package guard passes at684,402 bytes. The freshly approved official Exp replacement
+completed uninstall/install/configuration with exit zero; installed0.5.20 identity and all four
+payload hashes match. No new full sweep was run; the60-route/15,515 receipt below belongs to0.5.19.
+
+Old owned Exp44216 closed exit zero, with no children and seven unchanged shared preference
+hashes. Its closed activity log contains10,623 package entries and one content-free native
+playback TaskCanceledException diagnostic; zero-error cleanup is not claimed. The user's
+script request prompted a reusable `scripts\agent\Start-IsolatedExp.ps1`: one approved launch
+clears inherited feature gates, reuses private preference paths, verifies responsive startup
+and checks protected hashes before/start/exit. Parsing and relative-path refusal pass; actual
+new Exp41368 is responsive with seven unchanged hashes, audible external speech and no input/
+microphone gates. Its startup HWND is advisory and must be rediscovered before UI interaction.
+Fresh metadata returns Ok but zero targets at the VS start window. Open a supported chat
+before the corrected explicit-enable retest; old instance/session/epoch tuples must not be
+reused. No main installation or push.
+The user subsequently opened a supported chat: fresh metadata now exposes one trusted idle
+writable non-transcript target, and remembered effective Speaker On is verified after the
+private restart. The in-memory supplied inbox does not survive process exit; a fresh fixture
+must be admitted while Off before the corrected Settings On latest-replay check.
+
+Manual testing paused on2026-11-24 at the user's request. A settled read-back shows the Settings
+checkbox explicitly Off and "Saved to Global defaults.", while effective toolbar Speaker remains
+On. The cause is not yet established; no0.5.20 test fixture was admitted. Attempts to select the
+temporary-window scope were blocked by foreground activation, so no scope change was verified.
+Resolve the scope/persistence/publication precondition before requesting the remaining listening
+check; the earlier queue-policy, focus and Speaker-Off manual transport passes remain valid.
+
+On resuming later2026-11-24, isolated XML confirmed the cause: Solution Speaker On masked Global
+Off. After refreshing restored Settings through its actual menu command, selecting This solution
+and saving explicit Off, both private XML and the exposed toolbar verify Off. A freshly approved
+private Exp launch is responsive with seven protected hashes unchanged. The agent opened the
+solution and Chat without typing or Send; the selected history session and then empty new chat
+still expose zero eligible metadata targets. No fixture was admitted; a supported live conversation
+is still required before the final explicit-enable/active-stop listening check.
+
+The user then approved an agent-sent harmless sample prompt in Exp. Verified single submission
+established an eligible native conversation; no native automatic reply capture is inferred.
+With effective Speaker Off, fresh supplied acceptance20-settings-enable returned Added. Explicit
+Settings enable then failed: no Speaking status observed within20 seconds, and the running log
+records Native reply playback failed: System.InvalidOperationException (-2146233079). Speaker was
+explicitly restored Off and verified. Replay and active-stop acceptance remain blocked by this
+runtime failure; do not resend the admitted fixture or request more listening before diagnosis.
+
+The debugger subsequently verified matching loaded symbols and tried one retained-fixture enable.
+Effective Speaker became On, but the failure breakpoint did not hit within25.041 seconds and no
+new failure entry appeared. The original exception message/stack/source remain unknown; this is
+not a fix or listening pass. Settings Off, removed diagnostic breakpoint, detached debugger and
+both live VS processes were verified afterward. No fixture was resent or deployment performed.
+
+### Native playback wiring and partial Exp acceptance (corrected candidate 0.5.19)
+
+The current source adds a scoped three-policy selector (finish current then latest,
+switch immediately, read every reply), opt-in toolbar Speaker control, and an explicit-reply
+arrival connection to the existing bounded playback driver. Native presentation uses the
+VS frame's non-activating show operation and checks immediate foreground/WPF focus. Queued
+starts validate exact retained origin/epoch references; active-origin checks permit a busy
+conversation without treating that as permission to admit or start a reply. Speech remains
+external, and capture leases suppress automatic starts. Only an explicit local Speaker enable
+requests latest-reply playback; passive settings synchronization must not replay history.
+
+The consolidated source review found four integration defects and one follow-up manual-Play
+regression; all are corrected and source-review closure is complete. The corrected isolated
+Visual Studio MSBuild build and strict package guard pass (683,378 bytes, eight entries/four
+matching runtime payloads). Seven affected routes pass 1,781 assertions: explicit ingress 176,
+settings 609, toolbar 86, automatic policy 193, queue 533, driver 111 and capture-stop 73.
+The actual-DLL native route now passes 824 assertions after fixing its isolated SDK dependency
+resolver and nonpublic event reflection. The eight affected routes total 2,605 assertions.
+These are offline synthetic/actual-binary checks, not native acceptance. The single final full
+suite passed all 60 serial routes with 15,515 assertions and exit zero. The saved JSON report
+independently confirms the route count and assertion sum; no separate full-output log was
+captured. Fault/recovery diagnostics remain in the execution output; this is not a zero-warning
+claim.
+
+An earlier 0.5.19 package was officially installed into Exp while the consolidated review was
+finishing; all three installer/configuration steps exit zero and seven shared preference hashes
+remain unchanged. That build predated the corrections and was not opened for testing before
+being replaced with the corrected verified package.
+The user freshly approved that second replacement: official uninstall/install/configuration
+each exit zero, all four corrected installed payload hashes match, and seven shared preference
+hashes remain unchanged. A fresh owned Exp (PID 44216) is responsive with private voice
+settings/preferences, explicit-reply/native-preview gates and audible external speech; no
+microphone/input/insertion gates are enabled. After the user selected a live conversation, its
+content-free metadata handshake exposed one observed, trusted, idle, writable non-transcript
+target. Every supplied admission revalidates that actual instance/session/client/epoch tuple;
+the agent does not enter prompts or Send.
+
+Speaker is On. Supplied Alpha was Added and the native Reader reported Speaking/Detailed;
+the user completed the audible, paused Concise/Detailed section-two switching and close checks
+without reporting a failure. Supplied Beta was Added for automatic reopening, but its initial
+typing-focus check was inconclusive because the textbox did not already have focus. After the
+user closed Reader and focused the Exp textbox, fresh Gamma was Added without agent activation
+or input. Native status progressed from Speaking to Finished/Detailed, and the user explicitly
+confirmed continued typing with focus retained in the textbox. These are controlled supplied
+replies, not proof of automatic native completed-reply capture. Live three-policy queue and
+remaining Speaker/stop/reopen checks are still pending.
+The user selected Finish current, then latest in Settings. Three fresh controlled fixtures
+A/B/C were each Added with the origin pinned and metadata revalidated before every admission;
+native status later reported Finished/Detailed. The user did not follow that run, so its
+audible order is unconfirmed, not failed. An approved clearer numbered retest admitted all
+three fresh fixtures through the reusable helper; status reported Finished/Detailed. User
+confirmation passes Finish current, then latest: ONE finished, then THREE, and TWO did not
+play. Chat TTS did not overlap the test. Read-every-reply acceptance remains pending.
+The approved immediate-switch test subsequently admitted all three fresh
+numbered fixtures and reached Finished/Detailed. The user confirms ONE and TWO were cut short
+just after starting and THREE played: immediate switching passes this supplied-reply check.
+The user-proposed longer-running interruption check also passes: fresh ONE/TWO/THREE were
+each Added with eight-second inter-admission waits, native status reached Finished/Detailed,
+and the user confirmed it worked. This checks interruption during established speech, not
+only startup. The read-every-reply test also passes: three fresh numbered fixtures were each
+Added, native status reached Finished/Detailed, and the user confirmed they read completely,
+one after another. All three supplied-reply queue policies and automatic reopen/focus now pass;
+remaining Speaker/stop/reopen and native capture gates stay open.
+For the next combined check, effective Speaker Off was verified before and after admitting
+one fresh manual-Play fixture. Admission returned Added; the user confirms all three checks
+passed: manual opening stayed stopped, explicit Play worked while automatic Off, and
+Stop/close/reopen stayed stopped. Explicit Speaker On latest-replay and Off during active
+speech remain to be checked. The Settings checkbox supports On, Off and an
+inherited value (shown dimmed); inheritance is not a separate playback mode.
+The reusable `scripts\agent\Send-NativeReplyFixtures.ps1` captures that bounded
+admission loop for subsequent approved checks; it changes no draft/focus and never retries an
+uncertain admission. Fixture text is supplied by the caller, not stored in the helper.
+
+The user-requested 23:09 dashboard refresh now records concrete native wiring, targeted checks,
+review closure and corrected installation. Its generated snapshot remains 87/114 complete,
+The checklist at that acceptance point closed supplied-reply
+reopen/focus and all three queue rows: 91/114 complete, 18 in progress, two blocked and three
+open (80%); candidate22's current reopened edge gates are listed above. A fresh approved generator run is needed to update the dashboards. Native automatic completed-reply capture,
+full history navigation and complete live Speaker/queue/reopen acceptance remain unproved.
+The scoped orchestration corrections are covered by the passing native regression route.
+During this increment,
+run new/affected routes as needed and one complete suite at the consolidated boundary rather
+than repeating the entire suite after each edit.
+
+### Production wiring continuation (0.5.17 ingress, 0.5.18 host correction)
+
+The0.5.17 wiring adds a **separate explicit completed-reply inbox**, manual native
+Reader presentation and measured Mic-button amplitude feedback. It is not automatic Copilot capture, the Speaker/queue integration,
+automatic reopen, a companion-skill installation update or Send. Candidate0.5.17 is now
+superseded in Exp by corrected candidate0.5.18; the accepted0.5.16 prepared-fixture evidence
+remains a separate baseline.
+
+For isolated Debug Exp validation, retain `VSCOPILOTCHATVOICE_READER_PREVIEW=1`, private
+`VSCOPILOTCHATVOICE_SETTINGS_ROOT` and `VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH`, and add
+`VSCOPILOTCHATVOICE_EXPLICIT_REPLIES=1` before launching VS. This starts the existing read-only
+metadata endpoint as well as `VsCopilotChatVoice.Replies.<VS-pid>`. The original metadata
+protocol remains content-free with `replyFeed=false`; no UIA transcript polling is promoted
+to an authoritative source. Main/Release/unset gates retain the prior behavior.
+
+An explicit producer supplies one UTF-8 JSON frame on standard input to:
+
+```powershell
+& '<bundled Reader executable>' --deliver-native-reply <VS-pid>
+```
+
+The version1 frame requires `requestId`, `clientPid` (the sender replaces it with its actual
+PID), `instanceId`, `sessionId`, `clientId`, `epoch`, stable `replyId`, `completed=true`,
+`detailed` (existing block schema) and `concise` (matching supplied blocks or null). Get the
+actual instance/session/client/epoch tuple from the selected VS metadata endpoint; do not
+guess IDs or use the foreground window as identity. `completed` is the producer's explicit
+assertion, not a native completion event. No concise text is fabricated.
+
+The user-only pipe verifies kernel peer PIDs and pins the native instance lifetime. A content-free
+Ready greeting confirms the expected instance before the sender transfers reply content. Admission
+recaptures native target metadata on the VS dispatcher and requires one exact, current,
+trusted, non-read-only/non-transcript, idle target. Wrong instance, retired epoch, unknown
+trust/responding state, ambiguity, incomplete/invalid blocks, conflicting IDs and capacity
+limits refuse explicitly. Frames stay within 65,536 bytes; each conversation retains the
+existing 64-reply/1,000,000-text-unit bounded catalog, with at most32 target catalogs. Content
+stays in memory; no reply file/history is persisted. Identical stable-ID delivery is Duplicate,
+not a second arrival. A connection has a15-second deadline; an uncertain result is not retried
+automatically. Sender output and activity diagnostics contain outcomes/types, never reply text.
+
+`Added` means retained, **not displayed, spoken or sent**. Explicitly opening View > Other
+Windows > Copilot Voice Reader selects the latest supplied reply only for a sole current
+conversation. Missing/ambiguous availability hides an old view and explains the refusal.
+Replacement awaits the existing controller's Stop task and rechecks origin/current selection
+after asynchronous work; superseding reader actions cancel replacement. Reopening the same
+retained reply preserves its view/position and never autoplays. The delivered header is distinct
+from the prepared fixture; saved Concise/Detailed and paused current-reply switching are reused.
+
+The external capture controller now forwards the same measured level used by the pill to the
+native Mic button; no second microphone source or in-IDE audio capture is added. Explicit
+capability/bind negotiation enables bounded integer0-1000 telemetry. A latest-value sender
+and dispatcher coalescing avoid an unbounded update backlog. Peer/session/generation/Listening
+checks reject stale feedback; levels do not acknowledge commands or extend their deadlines.
+Stop, cancel, failure, disconnect and detach reset the fill and recording highlight. The
+14-DIP mic outline stays fixed, its interior fills smoothly over80ms, and a separate system-
+highlight border indicates recording even at measured silence. Older capture endpoints remain
+accepted without level feedback; older frontends refuse the new advertised capability. Offline
+input stays status-only. Live mic/pill appearance and hardware acceptance remain unverified.
+
+Final targeted verification of one integrated no-deploy Debug Rebuild: **nine routes,2,427
+assertions** (explicit116, native632, metadata136, backend446, capture-wiring426, toolbar67,
+offline-wiring241, pill290, read-aloud73). The only build warning is the unchanged toolbar
+VSTHRD010 at line60. Explicit-source independent review, including the pre-content greeting,
+reports no significant findings; the amplitude changes and their tests were reviewed during
+integration. These are synthetic/actual-binary checks, not native live-delivery proof.
+The strict package guard passes: version0.5.17,621,908 bytes, eight allowed entries/four runtime
+payloads, matching build hashes, forbidden-reference checks and manifest prefix60,80,97.
+The first full60-route attempt stopped because the older owner-exit cleanup fixture rejected
+the new optional capture capability before binding. Its legacy no-level binding now accepts
+either capture greeting while still refusing unrelated endpoints; the rebuilt cleanup route
+passes155 assertions and no fake child remains. The next attempt reached the pill-isolation
+fixture, whose lifecycle-only queue also needed to exclude validated optional Level samples;
+its rebuilt route passes223 assertions without relaxing lifecycle ordering. Both coupled
+fixture corrections are test-only. The next approved complete serial sweep passes **60 routes,
+15,033 assertions**, matching its saved per-route report.
+
+Official Exp-only uninstall/install/configuration each exit0; all four installed payload hashes
+match the tested package. A fresh silent Exp run with private settings opens this solution and
+the blank Chat pane without microphone/input/insertion gates. Actual metadata discovery verifies
+the native peer, returns Ok and replyFeed=false, but exposes **zero supported conversation
+targets**. The real explicit endpoint verifies its kernel PID and emits Ready with that exact
+metadata instance; an empty test envelope is refused as Malformed without supplying reply text
+(two deliberate refusal diagnostics are expected). Manual Reader opening displays the truthful
+no-supplied-current-reply notice; no Reader speech worker or preference file is created. Seven
+shared settings/preference hashes remain unchanged through configuration and these checks.
+
+These initial checks stopped at the empty-conversation gate; later user setup, presentation
+failure and shutdown evidence are recorded below. The agent has not entered or sent a prompt,
+and no identity is invented to bypass admission. The last dashboard refresh reports87/114
+complete (76%),22 in progress,two blocked and three open; the next approved refresh follows
+the corrected candidate's verification.
+This checklist percentage is not a testing-completion rate.
+
+The user subsequently initialized a conversation: actual metadata exposes one Observed,
+trusted, idle, writable non-transcript target. The real sender's supplied three-section test
+reply receives Added, then Duplicate; it does not automatically open the Reader. Live0.5.17
+manual opening reproduced a host bug: VS retained the original pane Content, so replacing that
+property left the disposed prepared fixture visible. Candidate0.5.18 keeps a stable, non-focusable
+WPF content host and replaces its child instead; unavailable-reply hiding and disposal use the
+current child. New actual-DLL visual-ancestry checks exercise replacement without changing the
+captured root or adding a tab stop. Its no-deploy Rebuild and IDE build pass; native635,
+explicit116 and metadata136 pass887 assertions. The strict0.5.18 package guard passes622,420
+bytes with four matching runtime hashes, eight entries, forbidden-reference checks and the
+unchanged manifest prefix. The next approved full sweep passes **60 routes,15,036 assertions**,
+verified against its saved report. Official0.5.18 Exp uninstall/install/configuration each exit0;
+installed identity/version and all four payload hashes match. Seven shared preference hashes
+remain unchanged. Fresh silent isolated Exp exposes an actual sole trusted idle writable
+non-transcript target after existing-conversation selection. The real sender returns Added and
+Duplicate; the already visible prepared Reader stays unchanged until manual opening. Manual
+opening now shows the supplied three-section reply with the truthful delivered header and
+Stopped/Detailed state, not the disposed fixture. Concise saves to the isolated preference and
+pauses; next paragraph reaches section2. Explicit dismissal stops as the existing controller
+contract requires; manual same-reply reopen retains Concise/section2 and does not autoplay.
+Both current-reply version switches while already Paused retain section2 and remain Paused,
+with each choice saved; final saved choice is Detailed. No speech worker starts.
+
+The session image provider cannot expose image bytes, and live UIA TextPattern keeps reporting
+the previous Detailed FlowDocument after switching to Concise. This is not used as proof of
+rendered text: installed offline Windows OCR verifies the supplied Concise paragraphs and
+freshly bounded Detailed section2 rendering. The read-only, parameterized
+`scripts\agent\Read-ScreenshotText.ps1` preserves that local fallback; it refuses an uninstalled
+language without downloading anything. All three owned cropped screenshots are deleted.
+TextPattern freshness/Narrator and broader visual acceptance remain open; OCR is not proof of
+those requirements.
+
+Owned0.5.18 Exp closes gracefully with exact exit0; its closed-writer log contains14 package
+entries/zero errors, no owned process/children remains, and all seven shared preference hashes
+stay unchanged. No agent prompt, microphone, insertion, clipboard mutation or Send is used.
+The earlier0.5.17 Exp closed gracefully with exit0, no owned process/children, unchanged seven
+shared preference hashes and17 package entries/two expected malformed-envelope refusal
+diagnostics. Its historical checks do not prove successful supplied native presentation.
+
+The final approved dashboard refresh after0.5.18 verification reports87/114 complete (76%),
+22 in progress,two blocked and three open. The two blockers are live-input acceptance gates,
+not failed Reader/build checks. Main installation, push and a candidate commit are not performed.
+
+### Final integrated offline candidate verification (0.5.16 baseline)
 
 The integrated committed code baseline `110a629` passes a fresh Visual Studio MSBuild
 Debug Rebuild with deployment disabled and all 59 serial offline routes: **14,668 assertions**.

@@ -10,6 +10,21 @@ namespace VsCopilotChatVoice.VisualStudio;
 internal static class ReadAloudCaptureStop
 {
     private static readonly List<Func<Task>> readers = new List<Func<Task>>();
+    private static int captureLeases;
+    internal static bool IsCaptureHeld => Volatile.Read(ref captureLeases) != 0;
+
+    private sealed class CaptureLease : IDisposable
+    {
+        private IDisposable? pause;
+        internal CaptureLease(IDisposable pause) { this.pause = pause; }
+        public void Dispose()
+        {
+            IDisposable? owned = Interlocked.Exchange(ref pause, null);
+            if (owned == null) return;
+            try { owned.Dispose(); }
+            finally { Interlocked.Decrement(ref captureLeases); }
+        }
+    }
 
     internal static IDisposable Register(Func<Task> stop)
     {
@@ -38,6 +53,7 @@ internal static class ReadAloudCaptureStop
     {
         cancellation.ThrowIfCancellationRequested();
         SpeechWorkerHost.CapturePause pause = SpeechWorkerHost.PauseForCapture();
+        Interlocked.Increment(ref captureLeases);
         bool acknowledged = false;
         try
         {
@@ -63,9 +79,16 @@ internal static class ReadAloudCaptureStop
             }
             cancellation.ThrowIfCancellationRequested();
             acknowledged = true;
-            return pause;
+            return new CaptureLease(pause);
         }
-        finally { if (!acknowledged) pause.Dispose(); }
+        finally
+        {
+            if (!acknowledged)
+            {
+                try { pause.Dispose(); }
+                finally { Interlocked.Decrement(ref captureLeases); }
+            }
+        }
     }
 
     private static async Task ObserveRetirementAsync(Task task, Action<Exception> reportRetirement)

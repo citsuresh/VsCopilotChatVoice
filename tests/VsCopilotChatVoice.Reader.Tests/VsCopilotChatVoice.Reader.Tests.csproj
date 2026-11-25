@@ -28,6 +28,9 @@
     <Compile Include="..\..\src\Shared\ScopedVoiceSettings.cs" Link="Shared\ScopedVoiceSettings.cs" />
     <Compile Include="..\..\src\Shared\ChatBridgeContracts.cs" Link="Shared\ChatBridgeContracts.cs" />
     <Compile Include="..\..\src\Shared\ChatMetadataServer.cs" Link="Shared\ChatMetadataServer.cs" />
+    <Compile Include="..\..\src\Shared\ExplicitReplyProtocol.cs" Link="Shared\ExplicitReplyProtocol.cs" />
+    <Compile Include="..\..\src\Shared\ExplicitReplyInbox.cs" Link="Shared\ExplicitReplyInbox.cs" />
+    <Compile Include="..\..\src\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
     <Compile Include="..\..\src\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\..\src\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
     <Compile Include="..\..\src\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />

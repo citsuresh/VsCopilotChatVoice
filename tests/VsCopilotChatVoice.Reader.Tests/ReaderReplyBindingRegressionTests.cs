@@ -192,7 +192,7 @@ internal static class ReaderReplyBindingRegressionTests
             if (!fail)
             {
                 Check(next.Policy.Driver.Phase == ReplyPlaybackPhase.Starting, "Submission was mistaken for speech acknowledgement.");
-                nextClock.Now = TimeSpan.FromSeconds(6); next.Tick();
+                nextClock.Now = ReplyPlaybackPolicy.StartupTimeout; next.Tick();
                 Check(next.Policy.Driver.Failure == "ReaderTimeout" && nextEntry.Calls.Last() == "stop", "Unacknowledged start did not fail closed.");
                 nextEntry.Emit(ReaderEntryState.Speaking);
                 Check(next.Policy.Driver.Phase != ReplyPlaybackPhase.Playing, "Late speaking resurrected a timed-out start.");

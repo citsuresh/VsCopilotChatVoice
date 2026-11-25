@@ -523,7 +523,8 @@ internal static class ExternalFailureCleanupRegressionTests
         pipe.Connect(4000);
         using var timeout = new CancellationTokenSource(4000);
         InputMessage hello = InputControllerProtocol.ReadAsync(pipe, timeout.Token).GetAwaiter().GetResult();
-        if (hello.Peer != backend || hello.Kind != InputMessageKind.CaptureBackend) throw new IOException("Fake backend capability mismatch.");
+        if (hello.Peer != backend || (hello.Kind != InputMessageKind.CaptureBackend && hello.Kind != InputMessageKind.CaptureLevels))
+            throw new IOException("Fake backend capability mismatch.");
         InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Bind, session, 0, owner), timeout.Token).GetAwaiter().GetResult();
         if (InputControllerProtocol.ReadAsync(pipe, timeout.Token).GetAwaiter().GetResult().Kind != InputMessageKind.Bound) throw new IOException("Fake backend bind failed.");
         return pipe;

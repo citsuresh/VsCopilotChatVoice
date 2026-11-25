@@ -23,6 +23,8 @@ internal static class VoiceRuntimeSettings
     private static AudioPolicySettings audio = new AudioPolicySettings(OtherAudioPolicy.Off, 25);
     private static VoiceAppearanceSettings appearance = new VoiceAppearanceSettings(0, 13);
     private static bool? conciseOverride;
+    private static bool speakerEnabled;
+    private static VoiceReplyQueuePolicy queuePolicy = VoiceReplyQueuePolicy.FinishCurrentThenLatest;
     internal static event EventHandler? Changed;
 
     internal static SpeechOptionsSnapshot Speech
@@ -45,6 +47,16 @@ internal static class VoiceRuntimeSettings
         get { lock (Sync) return conciseOverride; }
     }
 
+    internal static bool SpeakerEnabled
+    {
+        get { lock (Sync) return speakerEnabled; }
+    }
+
+    internal static VoiceReplyQueuePolicy QueuePolicy
+    {
+        get { lock (Sync) return queuePolicy; }
+    }
+
     internal static void SetAppearance(VoiceAppearanceSettings value)
     {
         if (value == null) throw new ArgumentNullException(nameof(value));
@@ -65,10 +77,33 @@ internal static class VoiceRuntimeSettings
         if (audioSettings == null) throw new ArgumentNullException(nameof(audioSettings));
         lock (Sync)
         {
-            speech = new SpeechOptionsSnapshot(effective.VoiceName.Value, effective.Rate.Value, effective.Volume.Value);
-            conciseOverride = effective.Concise.Origin == SettingOrigin.BuiltIn ? (bool?)null : effective.Concise.Value;
-            audio = audioSettings;
+            SetEffective(effective, audioSettings);
         }
         Changed?.Invoke(null, EventArgs.Empty);
+    }
+
+    internal static EffectiveVoiceSettings Refresh(ScopedSettingsStore store, string? solutionPath, VoiceOverrides window)
+    {
+        if (store == null) throw new ArgumentNullException(nameof(store));
+        if (window == null) throw new ArgumentNullException(nameof(window));
+        EffectiveVoiceSettings effective = store.Load(solutionPath, window);
+        var audioSettings = new AudioPolicySettings((OtherAudioPolicy)effective.AudioPolicy.Value, effective.DuckPercent.Value);
+        var appearanceSettings = new VoiceAppearanceSettings(effective.Theme.Value, effective.FontSize.Value);
+        lock (Sync)
+        {
+            SetEffective(effective, audioSettings);
+            appearance = appearanceSettings;
+        }
+        Changed?.Invoke(null, EventArgs.Empty);
+        return effective;
+    }
+
+    private static void SetEffective(EffectiveVoiceSettings effective, AudioPolicySettings audioSettings)
+    {
+        speech = new SpeechOptionsSnapshot(effective.VoiceName.Value, effective.Rate.Value, effective.Volume.Value);
+        conciseOverride = effective.Concise.Origin == SettingOrigin.BuiltIn ? (bool?)null : effective.Concise.Value;
+        speakerEnabled = effective.SpeakerEnabled.Value;
+        queuePolicy = effective.QueuePolicy.Value;
+        audio = audioSettings;
     }
 }

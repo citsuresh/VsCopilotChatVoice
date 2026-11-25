@@ -103,7 +103,7 @@ internal sealed class SpeechWorkerHost : IDisposable
         }
         catch
         {
-            host.Dispose();
+            await host.RetireAsync().ConfigureAwait(false);
             throw;
         }
     }
@@ -176,10 +176,7 @@ internal sealed class SpeechWorkerHost : IDisposable
             }
             var tasks = new Task[hosts.Length];
             for (int i = 0; i < hosts.Length; i++)
-            {
-                hosts[i].Dispose();
-                tasks[i] = hosts[i].retired.Task;
-            }
+                tasks[i] = hosts[i].RetireAsync();
             return Task.WhenAll(tasks);
         }
         public void Dispose()
@@ -600,6 +597,14 @@ internal sealed class SpeechWorkerHost : IDisposable
             }
             Teardown(true);
         });
+    }
+
+    internal Task RetireAsync()
+    {
+        Dispose();
+#pragma warning disable VSTHRD003 // Owned completion is signalled by independent process teardown, not a joinable task.
+        return retired.Task;
+#pragma warning restore VSTHRD003
     }
 
     private void Teardown(bool graceful)

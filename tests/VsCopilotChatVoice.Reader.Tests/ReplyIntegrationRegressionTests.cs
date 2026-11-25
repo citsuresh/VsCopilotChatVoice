@@ -284,27 +284,31 @@ internal static class ReplyIntegrationRegressionTests
         {
             var reader = new Reader { AutoAck = false }; var clock = new Clock(); using var driver = Driver(clock, reader);
             driver.Receive(Input(reader.Origin, "A")); var start = reader.Commands.Last();
-            Check(driver.Phase == ReplyPlaybackPhase.Starting, "Submission was treated as a start acknowledgement.");
+            Check(driver.Phase == ReplyPlaybackPhase.Starting && !driver.ReaderStopped, "Submission was treated as a start acknowledgement or stopped playback.");
             reader.Ack(start); driver.SetPolicy(ReplyQueuePolicy.SwitchImmediately);
             driver.Receive(Input(reader.Origin, "B")); var stop = reader.Commands.Last();
             driver.Receive(Input(reader.Origin, "C"));
-            Check(reader.Starts.Count == 1 && stop.Action == ReplyPlaybackAction.Stop, "Newest reply started before stop acknowledgement.");
+            Check(reader.Starts.Count == 1 && stop.Action == ReplyPlaybackAction.Stop && !driver.ReaderStopped, "Newest reply started or silence was claimed before stop acknowledgement.");
             reader.Ack(start); Check(reader.Starts.Count == 1, "Late start acknowledgement advanced a stop.");
             reader.Signal(new ReplyReaderSignal(ReplyReaderSignalKind.Acknowledged, stop.Generation, stop.CommandId, ReplyPlaybackAction.Pause));
             Check(reader.Starts.Count == 1, "Wrong-action acknowledgement advanced a stop.");
             reader.Ack(stop); Check(reader.Starts.SequenceEqual(new[] { "A", "C" }), "Rapid replies were not coalesced after stop acknowledgement.");
             reader.AutoAck = true; reader.Ack(reader.Commands.Last()); driver.Stop();
+            Check(driver.ReaderStopped, "Acknowledged Stop did not publish verified silence.");
         }
         {
             var reader = new Reader { AutoAck = false }; var clock = new Clock(); using var driver = Driver(clock, reader);
             driver.Receive(Input(reader.Origin, "A")); var start = reader.Commands.Last();
-            clock.Now = ReplyPlaybackPolicy.CommandTimeout; driver.Tick(); var stop = reader.Commands.Last();
+            clock.Now = ReplyPlaybackPolicy.CommandTimeout; driver.Tick();
+            Check(driver.Phase == ReplyPlaybackPhase.Starting && driver.Failure == null && reader.Commands.Count == 1,
+                "Driver stopped cold startup at the control command deadline.");
+            clock.Now = ReplyPlaybackPolicy.StartupTimeout; driver.Tick(); var stop = reader.Commands.Last();
             Check(driver.Failure == "ReaderTimeout" && stop.Action == ReplyPlaybackAction.Stop, "Missing start acknowledgement did not fail visibly and stop.");
             reader.Ack(start); Check(reader.Commands.Count == 2, "Expired acknowledgement resurrected start.");
             clock.Now += ReplyPlaybackPolicy.CommandTimeout; driver.Tick();
-            Check(driver.Phase == ReplyPlaybackPhase.Failed && driver.Failure == "ReaderStopTimeout", "Missing stop acknowledgement claimed silence.");
-            driver.ResetFailure(false); Check(driver.Phase == ReplyPlaybackPhase.Failed, "Failure reset without stop proof succeeded.");
-            driver.ResetFailure(true); Check(driver.Phase == ReplyPlaybackPhase.Stopped && driver.Failure == null, "Verified stop did not reset failure.");
+            Check(driver.Phase == ReplyPlaybackPhase.Failed && driver.Failure == "ReaderStopTimeout" && !driver.ReaderStopped, "Missing stop acknowledgement claimed silence.");
+            driver.ResetFailure(false); Check(driver.Phase == ReplyPlaybackPhase.Failed && !driver.ReaderStopped, "Failure reset without stop proof succeeded.");
+            driver.ResetFailure(true); Check(driver.Phase == ReplyPlaybackPhase.Stopped && driver.Failure == null && driver.ReaderStopped, "Verified stop did not reset failure or publish its stop proof.");
         }
         {
             var reader = new Reader(); var clock = new Clock(); using var driver = Driver(clock, reader);
@@ -348,6 +352,16 @@ internal static class ReplyIntegrationRegressionTests
             reader.Ack(stop); Check(driver.IsClosed && reader.Subscribers == 0, "Acknowledged close did not detach.");
             late!(new ReplyReaderSignal(ReplyReaderSignalKind.Completed, stop.Generation)); driver.Dispose();
             Check(reader.Commands.Count == 2, "Late callback or repeated disposal restarted the reader.");
+        }
+        {
+            var reader = new Reader { AutoAck = false }; var clock = new Clock(); var driver = Driver(clock, reader);
+            driver.Receive(Input(reader.Origin, "detach-while-retiring"));
+            Throws<InvalidOperationException>(driver.DetachForRetirement, "A live driver detached without requesting shutdown.");
+            driver.Dispose();
+            driver.DetachForRetirement(); driver.DetachForRetirement();
+            Check(driver.IsClosed && !driver.ReaderStopped && reader.Subscribers == 0,
+                "Dispatcher teardown retained callbacks or falsely acknowledged worker retirement.");
+            Throws<ObjectDisposedException>(() => driver.PlayLatest(), "A detached retiring driver allowed replay.");
         }
         {
             var reader = new Reader(); var clock = new Clock(); using var driver = Driver(clock, reader);
@@ -449,7 +463,9 @@ internal static class ReplyIntegrationRegressionTests
         foreach (Type type in new[] { typeof(SpeakerPreferences), typeof(ReplyDeliveryAdapter), typeof(ReplyPolicyDriver), typeof(ReplyPolicyRuntime) })
         {
             Type actual = reader.GetType(type.FullName!, true)!;
-            Check(extension.GetType(type.FullName!, false) == null, "Production adapters leaked into VSIX.");
+            Type? native = extension.GetType(type.FullName!, false);
+            Check(type == typeof(ReplyPolicyDriver) ? native != null && !native.IsPublic : native == null,
+                "Native command-driver sharing widened the API or imported external source/storage adapters.");
             MethodInfo create = actual.GetMethod("Create", BindingFlags.Static | BindingFlags.NonPublic)!;
             object?[] arguments = new object?[create.GetParameters().Length];
             Check(create.Invoke(null, arguments) == null, "Actual Reader default gate activated an adapter.");

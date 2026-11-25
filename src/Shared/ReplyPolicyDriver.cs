@@ -65,6 +65,7 @@ internal sealed class ReplyPolicyDriver : IDisposable
 
     internal ReplyPlaybackPhase Phase { get { thread.Enter(); return policy.Phase; } }
     internal CapturedReplySnapshot History { get { thread.Enter(); return policy.History; } }
+    internal bool ReaderStopped { get { thread.Enter(); return verifiedStopped; } }
     internal bool ReadAloudStopped { get { thread.Enter(); return policy.ReadAloudStopped; } }
     internal bool CaptureHeld { get { thread.Enter(); return policy.CaptureHeld; } }
     internal bool IsClosed { get { thread.Enter(); return disposed; } }
@@ -88,6 +89,7 @@ internal sealed class ReplyPolicyDriver : IDisposable
 
     internal void SetSpeaker(bool enabled) { Enter(); Pump(policy.SetSpeaker(enabled)); }
     internal void SetPolicy(ReplyQueuePolicy value) { Enter(); Pump(policy.SetPolicy(value)); }
+    internal void PlayLatest() { Enter(); Pump(policy.PlayLatest()); }
     internal void Pause() { Enter(); Pump(policy.Pause()); }
     internal void Resume() { Enter(); Pump(policy.Resume()); }
     internal void Stop() { Enter(); Pump(policy.Stop()); }
@@ -98,7 +100,7 @@ internal sealed class ReplyPolicyDriver : IDisposable
     {
         Enter();
         ReplyPlaybackDecision decision = policy.ResetFailure(verifiedStopped);
-        if (decision.Reason == "ReaderFailureReset") { Failure = null; sent = null; }
+        if (decision.Reason == "ReaderFailureReset") { Failure = null; sent = null; this.verifiedStopped = verifiedStopped; }
         Pump(decision);
     }
 
@@ -221,7 +223,10 @@ internal sealed class ReplyPolicyDriver : IDisposable
     }
 
     // The external host calls this only after disposing its speech instance, including a timed-out Stop.
-    internal void ReaderDisposed()
+    internal void ReaderDisposed() => DetachForRetirement();
+
+    // Detach UI policy before dispatcher shutdown; this does not acknowledge worker retirement.
+    internal void DetachForRetirement()
     {
         thread.Enter();
         if (disposed) return;

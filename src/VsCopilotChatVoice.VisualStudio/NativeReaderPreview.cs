@@ -62,6 +62,6 @@ internal static class NativeReaderPreview
             DetailedFixture, ConciseFixture, hide, Observe) { OpenSettings = openSettings };
     }
 
-    private static void Observe(Task task) =>
+    internal static void Observe(Task task) =>
         ThreadHelper.JoinableTaskFactory.RunAsync(() => task).FileAndForget("vscopilotchatvoice/reader/native");
 }

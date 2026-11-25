@@ -2002,3 +2002,213 @@ On a fresh Exp instance with a new chat session, the chat input clicked and a pl
 - **Rationale:** Package initialization loads global settings even without opening Settings, and VS may restore a persisted Settings pane before initialization finishes. Isolating only the reader-version file cannot protect shared scoped settings. The same store factory now covers both initialization and restored panes without copying user preferences.
 - **Alternatives rejected:** Launching first and restoring user preferences afterward, relying on the Settings pane remaining closed, or resetting the experimental hive. A general production settings-path override is unnecessary; reuse the accepted preview gate instead.
 - **Limits:** This enables only safe isolated settings acceptance, not microphone, insertion, automatic playback or a production reply source. Missing reads can create lock files, but no settings XML or legacy import. Live acceptance and final integration evidence remain separate.
+
+## 2026-11-23 - Explicit reply ingress before native automatic playback
+
+- **Decision:** Implement the plan's explicit supplied-reply path as a separate Debug/Exp/native-preview opt-in endpoint. Reuse user-only pipe ACLs, kernel peer identity, bounded framing, native metadata identity/epoch and the existing immutable catalog; do not extend the metadata-only protocol with text or claim an automatic Copilot feed.
+- **Rationale:** Existing native metadata proves a target, not completed reply content or paired variants. The explicit producer supplies completed Detailed/optional Concise and a stable reply ID; current native trust/idle/epoch is recaptured before admission. Added acknowledges memory retention only. Missing native authority refuses instead of adopting a guessed HWND, transcript hash or foreground target.
+- **Presentation:** Manual Reader opening selects only a sole current target, awaits existing Stop, revalidates origin and reader operation after asynchronous work, and reuses the native view/external speech controller. Reopening the same retained reply preserves position. Saved Concise and paused current-reply version switching remain unchanged. No automatic focus/Show, Speaker policy or synthesis is added to the IDE.
+- **Alternatives rejected:** Promote UIA transcript polling to a verified production source; inject text into the metadata endpoint; use the external synthesis-owning ReaderWindow as the production presentation; silently install/update the companion skill; announce Added as playback or Send success.
+- **Scope/acceptance:** Candidate0.5.17; final integrated explicit contract/inbox/real-pipe/actual-sender116, native actual-DLL632 and unchanged metadata136 pass. The sender checks a content-free instance greeting before transferring content. Independent review, including that greeting, reports no significant findings. A fresh no-deploy Rebuild and strict package guard pass. These checks do not prove live native delivery, automatic capture/reopen, real reply-version correlation or hardware acceptance; the full serial sweep and native acceptance remain separate gates.
+
+## 2026-11-23 - Share external measured levels with the native Mic
+
+- **Decision:** Negotiate optional CaptureLevels/CaptureWindowLevels and BindLevels; send a bounded integer0-1000 Level from the same RecordingOperation source already driving the external pill. Coalesce to one latest value on each side, retaining existing peer/session/generation and command-deadline guards. Reset on every capture retirement and toolbar detach.
+- **Rationale:** Native presentation needs amplitude without referencing Capture/NAudio, transferring PCM or creating a second recording source. Fixed outline, animated clipped fill and separate recording highlight distinguish measured silence from not recording. Older capture endpoints remain usable without telemetry; old frontends safely refuse an unfamiliar advertised capability.
+- **Alternatives rejected:** Poll a microphone inside devenv, send audio or transcript over the status pipe, enqueue every sample, let levels acknowledge Start or prolong its deadline, or display synthetic amplitude when none is available.
+- **Verification/limits:** Final integrated backend446/capture-wiring426/toolbar67/offline-wiring241/pill290/read-aloud73 pass1,543 assertions. Includes scalar bounds, wrong peer/session, future/pre-Ready/late generations, unchanged acknowledgement deadline, same-source pill parity and reset/teardown checks. Combined with explicit/native/metadata routes, nine routes pass2,427 assertions. Live microphone, visual/High Contrast/Narrator and Exp0.5.17 runtime acceptance remain open.
+
+## 2026-11-23 - Retain the native Tool Window content root
+
+- **Evidence:** After the user initialized a real supported idle conversation, the actual sender received Added/Duplicate but manual0.5.17 Reader opening still displayed the disposed prepared fixture. Reassigning ToolWindowPane.Content after frame creation did not replace VS's captured WPF root; view-only tests did not cover that host boundary.
+- **Decision:** Candidate0.5.18 keeps one non-focusable/stretching ContentControl as the native pane root and replaces only its child. The package's unavailable-reply path and pane disposal use the current NativeView. Legacy PoC content and existing Stop/origin/operation/frame/version fences remain unchanged.
+- **Alternatives rejected:** Recreate or forcibly close the VS frame, set undocumented frame properties, reuse the standalone synthesis-owning ReaderWindow, or accept successful transport/view tests as proof of displayed native replacement.
+- **Verification:** Fresh isolated no-deploy Rebuild and IDE build pass; native635/explicit116/metadata136 pass. The three added actual-DLL host assertions verify visual replacement under the same captured root, no extra keyboard stop and visual retirement. Strict0.5.18 package guard passes622,420 bytes/four runtime hashes/eight entries/forbidden references/manifest prefix. Full sweep and fresh native Exp verification remain pending;0.5.17 positive native presentation is not accepted.
+
+## 2026-11-23 - Confirm the retained native host with actual supplied-reply Exp checks
+
+- **Evidence:** Corrected0.5.18 passes60 serial routes/15,036 assertions and official Exp installation/payload verification. A sole real trusted idle target returns Added/Duplicate without replacing the existing prepared view. Manual opening displays the supplied three-section reply; private saved choices, both already-paused version switches and section2 retention pass. Graceful Exp exit0,14 package entries/zero errors, no owned process/children and seven unchanged shared preference hashes pass.
+- **Preserved behavior:** Explicit dismissal calls the existing HideAsync->StopAsync path. Same-reply reopening retains version/position and stays stopped rather than autoplaying; no new paused-after-dismissal requirement or controller change is introduced.
+- **Verification boundary:** Live UIA TextPattern retains old Detailed text after the Concise document swap. Installed offline Windows OCR verifies cropped actual Concise and Detailed rendering; the reusable read-only helper refuses absent recognizers without downloads. This does not establish fresh accessibility text, Narrator, automatic capture/reopen, Speaker/queue integration or hardware/insertion acceptance.
+
+## 2026-11-23 - Distinguish explicit Settings enable from passive synchronization
+
+- **Evidence:** Installed0.5.19's Settings checkbox made effective Speaker On while the native
+  Reader remained Stopped with a current eligible origin. Only the toolbar called the explicit
+  latest-replay operation; the generic Settings callback correctly stayed future-only.
+- **Decision:** Preserve passive runtime synchronization. After successful explicit checked
+  persistence, Settings emits intent only for an effective Off-to-On transition; the package
+  routes it through the existing guarded native enable operation. Constructor/save reflection
+  entry points remain compatible; disposed views release the callback.
+- **Alternatives:** Making all settings refreshes replay was rejected because scope loads,
+  unrelated edits and inheritance must not replay history. Forcing the user to use only the
+  toolbar was rejected because both user-facing enable controls must behave consistently.
+- **Verification:** Add isolated actual-DLL scope, passive-refresh, masked-override, failed-save
+  and disposal regressions. Candidate0.5.20 requires targeted validation and a freshly approved
+  Exp-only replacement/retest; no native completion-feed or main-installation claim.
+
+## 2026-11-24 - Separate cold-start budget and explicitly recover stopped native failures
+
+- **Evidence:** Debugger read-back at the installed enable path confirmed Failed/ReaderTimeout,
+  no pending command and no new command after explicit latest replay. The native adapter never
+  used the existing failure reset. New actual-DLL recovery cases fail against unchanged0.5.20.
+- **Decision:** Use a20-second Start budget for the existing15-second external bootstrap plus
+  five-second Speak/options acknowledgement; keep Stop/Pause/Resume bounded at five seconds.
+  Only explicit replay may reset failure, using the driver's acknowledged Stop/completion proof.
+  A completed task alone is not proof; failed/timed-out Stop stays blocked. Passive settings
+  loads and new arrivals must not reset failure or replay history.
+- **Alternatives:** Globally lengthening all command deadlines weakens Stop and was rejected.
+  Unconditionally resetting on enable or treating task completion as silence was rejected.
+  Exact native cold-start timing remains to be accepted in Exp; a longer budget is not a claim
+  of observed speech or automatic completed-reply capture.
+- **Verification:** Exact synthetic startup/control thresholds, held native launch beyond five
+  seconds, stop-proof publication, passive non-recovery and explicit latest recovery. Fresh
+  Exp-only installation approval and runtime acceptance remain required.
+
+## 2026-11-24 - Preserve external settings and require exact native retirement
+
+- **Evidence:** Bounded manual review found ordinary Settings saves overwrote externally changed
+  Speaker/queue values, Stop completed before its owned worker exited, and solution transitions
+  retained cached preferences. Actual-DLL regressions reproduce the first two against unchanged21.
+- **Decision:** Save only actually edited fields using existing scoped patches/live window merge;
+  resolve persisted effective presentation/audio afterward. Keep explicit checked Off-to-On replay
+  intent distinct from passive saves. Reuse the host's exact single-flight retirement task for native
+  cancellation, startup failure and abandoned sessions; failed retirement visibly fences replay.
+  Subscribe to native solution open/after-close, passively refresh complete effective runtime values
+  and recheck before admission/presentation; read errors suspend availability rather than using stale
+  previous-solution values. Preserve precedence and external speech/capture ownership.
+- **Alternatives:** Reloading or writing every control can discard pending edits or restore stale
+  preferences. Pipe flush/Dispose completion and local Stopped labels are not worker-exit proof.
+  Longer Stop deadlines or replay on passive solution events were rejected; five-second controls and
+  twenty-second startup remain unchanged. No silent defaults or automatic failure recovery.
+- **Verification:** Candidate22's two builds, ten targeted routes/2,898 assertions and strict package
+  guard pass. Production held-child tests verify pending Stop until exact exit and replacement only
+  afterward; injected retirement failure blocks replay. Idle capture-stop tests distinguish initial
+  abandoned-session retirement from forbidden re-cancellation. Live corrected Exp edge/solution
+  acceptance remains pending; installed21's normal listening receipt is not erased or promoted to
+  authoritative native completion capture. No deployment/main installation/commit/push.
+
+## 2026-11-25 - Complete stopped native-owner retirement without an unnecessary dispatcher post
+
+- **Evidence:** A dedicated STA actual-DLL regression fails against unchanged22 when retirement is
+  followed immediately by dispatcher shutdown, even with no view or speech. The previous cleanup
+  always queued work. This reproduces a shutdown defect but does not attribute the earlier stackless
+  production diagnostic by itself.
+- **Decision:** Start final Stop synchronously on the owning dispatcher. Await both existing and final
+  retirement tasks, then clean up inline if still on that dispatcher; otherwise dispatch cleanup as
+  before. Preserve single-flight retirement, callback detachment, driver ownership and real failures.
+- **Alternatives:** Swallowing TaskCanceledException, reporting success before worker exit, or broadly
+  changing command scheduling were rejected. Active asynchronous shutdown remains a separate live gate.
+- **Verification:** Candidate23 no-deploy/IDE builds, four targeted routes/1,265 assertions, strict
+  package and all four official Exp-installed hashes pass. Idle/no-view and stopped-view regressions
+  pass alongside held-worker retirement. Live owner shutdown verification is pending interactive access;
+  no automatic native completion, main installation, commit or push is inferred.
+
+## 2026-11-25 - Accept stopped-owner shutdown only after closing the actual native reader owner
+
+- **Evidence:** After manual harmless sample setup, a fresh trusted idle native target accepted one
+  controlled reply with Speaker Off. The actual Reader command attached that supplied reply to its
+  native owner; Stopped/Detailed and zero workers persisted five seconds later.
+- **Decision:** Accept the reproduced stopped-owner shutdown correction from the exact process exit,
+  closed package log, child cleanup and protected-preference receipts. Do not extend that acceptance
+  to active-worker dispatcher shutdown or automatic native completed-reply capture.
+- **Verification:** Owned23 Exp50772 exits0; original monitor confirms seven unchanged shared hashes.
+  Closed log1,025 package entries/zero errors, no direct children, private Speaker settings Off.
+  Runtime IDs and the one fixture ID are retired. Main installation, commit and push did not occur.
+- **Alternatives:** Startup-only zero-error logs, a completed fixture flag or successful pipe admission
+  are insufficient. Broader release/capture gates remain partial; no further user listening is needed
+  for this stopped-owner case.
+
+## 2026-11-25 - Separate native dispatcher teardown from verified worker retirement
+
+- **Evidence:** A dedicated STA actual-DLL regression fails against unchanged23 when held speech
+  retirement completes after dispatcher shutdown. Its final cleanup still needs the dead dispatcher.
+- **Decision:** Detach native policy/view callbacks synchronously on the owning dispatcher before
+  waiting. Explicit closing-policy detachment does not alter ReaderStopped or acknowledge worker
+  exit. Preserve pending-Stop ownership after view detachment and saved disposed-controller retirement;
+  the single-flight owner task independently awaits both exact worker cleanup promises.
+- **Failure contract:** Keep ordinary controller operational Error presentation, but retain its raw
+  worker-retirement promise as well. Cancellation exceptions/negative acknowledgements cannot become
+  successful owner retirement. Log unexpected retiring-command errors without a dispatcher dependency.
+- **Alternatives:** Blocking the VS dispatcher, swallowing shutdown cancellation, prematurely calling
+  ReaderDisposed as exit proof and treating view disposal/local Stopped as process exit were rejected.
+  External Reader close semantics and explicit UI-thread model/command dispatch remain unchanged.
+- **Verification:** Candidate24 no-deploy and IDE builds pass; seven targeted routes pass2,174
+  assertions. Twelve held-retirement shutdown cases cover manual/automatic speech, Speaker Off
+  detachment and pre-disposed views, each with success, exception or refusal, on a real dedicated
+  dispatcher synchronization context. Strict697,202-byte package guard passes. Candidate24 is not
+  installed; live active shutdown and startup-in-flight shutdown remain separate open gates.
+
+## 2026-11-25 - Accept established active native-reader shutdown from exact live process receipts
+
+- **Evidence:** Official24 Exp installation matches all four payloads. One controlled supplied reply
+  opened through the actual Reader command, Stopped/Detailed. Manual Play with Speaker Off reached
+  Speaking and exact owned worker18436, both rechecked immediately before graceful VS close.
+- **Decision:** Accept this established manual-reader active-shutdown case. Exp19136 and worker18436
+  exit0; closed log721 package entries/zero errors; zero remaining children; seven shared and three
+  private global/solution/version preference hashes unchanged. No listening or microphone was needed.
+- **Boundaries:** Startup-in-flight shutdown, automatic native completion and broader release gates
+  remain open. Fixture completion assertions and successful admission are not native completion proof.
+  All runtime IDs and the single fixture are retired. Main installation, commit and push did not occur.
+
+## 2026-11-25 - Retain late startup ownership independently of the native dispatcher
+
+- **Evidence:** A dedicated STA actual-adapter regression fails against unchanged25 when a
+  cancelled external launch returns after dispatcher shutdown. Earlier Stop/disposal/replacement
+  can also obscure that outstanding launch if only the latest session's retirement is retained.
+- **Decision:** Track outstanding startup promises separately from the ordinary retirement chain.
+  Strong owner teardown awaits all of them plus raw worker retirement. Check launch cancellation
+  before attachment, and retire an abandoned local result directly after dispatcher shutdown,
+  with a narrow fallback when shutdown cancels the queued teardown invocation. Internal session
+  CancelAsync explicitly supports this off-dispatcher shutdown path; ordinary commands do not.
+- **Alternatives:** Serializing ordinary replacement startup behind an obsolete ignored-cancellation
+  launch would regress established behavior. Disposing without awaiting cancellation, suppressing
+  failure/refusal or trusting a local Stopped phase would weaken exact worker-exit proof.
+- **Verification:** Candidate26 no-deploy and IDE builds, seven targeted routes/2,381 assertions
+  and strict697,714-byte package pass. Twenty-four native startup shutdown cases and a superseded
+  launch/controller race cover acknowledged success, held cleanup, original failure/refusal,
+  exactly-once disposal and preserved replacement independence. Installed Exp stays25; live
+  startup-in-flight shutdown and authoritative native completion remain unproved.
+
+## 2026-11-25 - Accept the observed Starting-state native shutdown from exact live receipts
+
+- **Evidence:** Official26 Exp payloads match the built candidate. After one malformed local
+  fixture attempt aborted before delivery, fresh user approval allowed one corrected Added
+  admission. The Reader shortcut opens its actual delivered Stopped/Detailed view with no worker.
+  Manual Play yields Starting plus exact owned worker48912; Starting is rechecked immediately
+  before gracefully closing only Exp16312. Both processes exit0; closed log533 package entries/
+  zero errors; zero children; seven shared/three private preference hashes unchanged.
+- **Decision:** Accept this scoped live manual startup-state shutdown alongside24's established
+  active-speech shutdown and26's24-case offline startup matrix. Retire all runtime/fixture IDs.
+- **Boundaries:** The live status does not distinguish pending launch from pending Speak
+  acknowledgement, or prove all timing/failure permutations. No automatic native completion,
+  microphone, main installation, full sweep, commit or push is implied. Broader release gates
+  remain partial; no user listening was needed for exact shutdown/exit verification.
+
+## 2026-11-25 - Refuse malformed explicit input and cancel owned server I/O by stream lifetime
+
+- **Evidence:** The earlier missing-kind fixture fails before delivery with InvalidDataException,
+  which escaped the sender's IOException filter. A final27 real-pipe regression also reproduced
+  AggregateException/ObjectDisposedException in net48 CancelIoEx while disposing the server:
+  native cancellation callbacks can outlive the stream handle closed by another callback.
+- **Decision:** Add only InvalidDataException to the sender's bounded diagnostic filter. For the
+  owned server pipe, use stream closure for pending connection/read/write cancellation rather
+  than native cancellation callbacks. Continue to link actual server/deadline tokens, pass them
+  to the consumer and check them before admission/acknowledgement. Preserve refused/uncertain
+  delivery, no retry, peer/instance/request correlation and visible operational failures.
+- **Alternatives:** Swallowing AggregateException/ObjectDisposedException from cancellation,
+  removing deadlines or returning successful delivery after a cancelled consumer would conceal
+  ownership or admission errors. No shared speech-worker cancellation behavior was changed.
+- **Verification:** Candidate27 no-deploy/IDE builds and strict697,714-byte package verification
+  pass. Four targeted routes pass2,055 assertions. Explicit480 includes malformed real-client
+  refusals followed by success,64 real-pipe shutdown cases and incomplete-frame/held-consumer
+  deadlines; two extra explicit runs each pass480. Installed26 remains closed/unchanged; no
+  Exp27 acceptance, full sweep, native automatic completion, commit, push or main installation.
+
+## 2026-11-25 - Replace triple-modifier window shortcuts with Alt-free chords
+
+- **Decision:** Reader defaults to Ctrl+K then Ctrl+Shift+R; Settings to Ctrl+K then Ctrl+Shift+S.
+  Keep the existing VS-global commands/handlers and leave personal keymaps untouched.
+- **Rationale:** Ctrl+Alt+Shift can activate desktop click-through modifier modes. Neither new
+  step uses Alt; the current live VS profile reports no exact existing match. Source28 is a
+  shortcut-only package revision; earlier25/27 live receipts do not validate the new chords.

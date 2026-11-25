@@ -18,6 +18,7 @@ internal interface IReaderSpeechSession : IDisposable
     Task<long> SpeakAsync(string text, CancellationToken cancellation);
     Task<bool> PauseAsync(long generation, CancellationToken cancellation);
     Task<bool> ResumeAsync(long generation, CancellationToken cancellation);
+    // Teardown must remain safe off-dispatcher when a cancelled launch returns after UI shutdown.
     Task<bool> CancelAsync();
 }
 
@@ -91,7 +92,11 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
         public Task<bool> ResumeAsync(long generation, CancellationToken cancellation) => host.ResumeAsync(generation, cancellation);
         public async Task<bool> CancelAsync()
         {
-            try { return await host.CancelAsync().ConfigureAwait(false); }
+            try
+            {
+                await host.RetireAsync().ConfigureAwait(false);
+                return true;
+            }
             finally { ReleaseAudio(); }
         }
         private void BeginOrKeepAudio()

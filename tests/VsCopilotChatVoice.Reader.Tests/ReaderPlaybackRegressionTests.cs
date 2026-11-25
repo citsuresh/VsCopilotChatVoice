@@ -3,6 +3,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.Remoting.Messaging;
@@ -12,6 +13,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Documents;
 using System.Windows.Threading;
+using VsCopilotChatVoice.History;
+using VsCopilotChatVoice.Speech;
 
 // Loads production controller/adapter from the supplied DLL. RealProxy implements its internal typed seam;
 // no Compile-linked playback implementation, packages, preference files or Visual Studio windows are used.
@@ -57,7 +60,9 @@ internal static class ReaderPlaybackRegressionTests
             StartupAndLifetimeRaces();
             ErrorsAndIndependentOwners();
             DispatcherAffinity();
+            ProductionRetirement();
             RealAdapter();
+            RetirementFailure();
             Console.WriteLine("PASS: actual-DLL reader playback checks, " + assertions + " assertions");
             return 0;
         }
@@ -77,7 +82,7 @@ internal static class ReaderPlaybackRegressionTests
         while (!condition() && DateTime.UtcNow < end)
         {
             var frame = new DispatcherFrame();
-            var timer = new DispatcherTimer(DispatcherPriority.Background, dispatcher) { Interval = TimeSpan.FromMilliseconds(10) };
+            var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher.CurrentDispatcher) { Interval = TimeSpan.FromMilliseconds(10) };
             timer.Tick += (s, e) => { timer.Stop(); frame.Continue = false; };
             timer.Start();
             Dispatcher.PushFrame(frame);
@@ -87,7 +92,7 @@ internal static class ReaderPlaybackRegressionTests
     }
 
     internal static void Settle() { DateTime end = DateTime.UtcNow.AddMilliseconds(60); PumpUntil(() => DateTime.UtcNow >= end); }
-    internal static void Await(Task task) { PumpUntil(() => task.IsCompleted); task.GetAwaiter().GetResult(); }
+    internal static void Await(Task task, int milliseconds = 5000) { PumpUntil(() => task.IsCompleted, milliseconds); task.GetAwaiter().GetResult(); }
     private static T Get<T>(object owner, string name) => (T)controllerType.GetProperty(name, Members).GetValue(owner);
     private static Task Call(object owner, string name, params object[] args) => (Task)controllerType.GetMethod(name, Members).Invoke(owner, args);
     private static void Dispose(object owner) => ((IDisposable)owner).Dispose();
@@ -187,6 +192,7 @@ internal static class ReaderPlaybackRegressionTests
 
     internal sealed class FakeSession
     {
+        private readonly Dispatcher owningDispatcher = Dispatcher.CurrentDispatcher;
         internal readonly object Proxy;
         internal readonly List<Speech> Speeches = new List<Speech>();
         internal Action<long, int> Progress;
@@ -202,7 +208,8 @@ internal static class ReaderPlaybackRegressionTests
         {
             Proxy = new SeamProxy(sessionType, call =>
             {
-                if (call.MethodName != "Dispose" && !dispatcher.CheckAccess()) WrongThreadCommands++;
+                if (call.MethodName != "Dispose" && !owningDispatcher.CheckAccess() &&
+                    !(call.MethodName == "CancelAsync" && owningDispatcher.HasShutdownStarted)) WrongThreadCommands++;
                 switch (call.MethodName)
                 {
                     case "add_Progress": Progress += (Action<long, int>)call.Args[0]; return null;
@@ -626,6 +633,34 @@ internal static class ReaderPlaybackRegressionTests
         }
         finally { Dispose(replacementOwner); }
 
+        var retiring = new FakeBackend { HoldLaunch = true, Configure = s => s.HoldCancel = true };
+        object retiringOwner = Owner(retiring);
+        try
+        {
+            Task oldStart = Call(retiringOwner, "PlayAsync");
+            Task oldStop = Call(retiringOwner, "StopAsync");
+            Task newStart = Call(retiringOwner, "PlayAsync");
+            retiring.Launches[1].Complete(); Await(newStart);
+            Task finalStop = Call(retiringOwner, "RetirePlaybackAsync");
+            retiring.Launches[1].Session.CancelReady.SetResult(true); Settle();
+            Check(!finalStop.IsCompleted && retiring.Launches[1].Session.Disposals == 1,
+                "Strong retirement forgot an earlier startup after the replacement worker exited.");
+            retiring.Launches[0].Complete();
+            PumpUntil(() => retiring.Launches[0].Session.Cancels == 1);
+            Check(!finalStop.IsCompleted && retiring.Launches[0].Session.Disposals == 0,
+                "Strong retirement did not await the exact obsolete launch's held cleanup.");
+            retiring.Launches[0].Session.CancelReady.SetResult(true);
+            Await(oldStart); Await(oldStop); Await(finalStop);
+            Check(Phase(retiringOwner) == "Stopped" && retiring.Launches[0].Session.Disposals == 1 &&
+                retiring.Launches[0].Session.Speeches.Count == 0 && retiring.Launches.Count == 2,
+                "Strong retirement replayed or leaked a superseded startup.");
+        }
+        finally
+        {
+            foreach (Launch launch in retiring.Launches) launch.Session.CancelReady.TrySetResult(true);
+            Dispose(retiringOwner);
+        }
+
         foreach (string action in new[] { "StopAsync", "HideAsync", "Dispose", "SwitchVersionAsync" })
         {
             var backend = new FakeBackend { Configure = s => s.HoldSpeak = true }; object owner = Owner(backend);
@@ -658,10 +693,9 @@ internal static class ReaderPlaybackRegressionTests
             Check(Phase(cleanupOwner) == "Starting" && !replacement.IsCompleted && cleanup.Launches.Count == 1,
                 "A replacement launched before the owner's previous session retired.");
             retired.CancelReady.SetException(new IOException("late cancellation")); Await(stop); Await(replacement);
-            FakeSession current = cleanup.Latest;
-            Check(retired.Disposals == 1 && current.Disposals == 0 && Phase(cleanupOwner) == "Speaking" && Get<string>(cleanupOwner, "Error") == null,
-                "Retired cancellation/error disposed or faulted the newer session.");
-            current.CancelReady.SetResult(true);
+            Check(retired.Disposals == 1 && cleanup.Launches.Count == 1 && Phase(cleanupOwner) == "Error" &&
+                Get<string>(cleanupOwner, "Error").Contains("retirement could not be confirmed"),
+                "A pending replacement proceeded after unverified cancellation/retirement.");
         }
         finally { Dispose(cleanupOwner); }
 
@@ -778,6 +812,92 @@ internal static class ReaderPlaybackRegressionTests
         catch (ArgumentException) { return true; }
     }
 
+    internal static int RetirementChild(string pipeName)
+    {
+        if (!WorkerProtocol.IsValidPipeName(pipeName)) throw new ArgumentException("Invalid retirement-test pipe.", nameof(pipeName));
+        using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
+        {
+            pipe.Connect(5000);
+            var input = new BoundedLineReader(pipe);
+            while (true)
+            {
+                string line = input.ReadLineAsync(CancellationToken.None).GetAwaiter().GetResult();
+                if (line == null) return 0;
+                WorkerMessage message = WorkerProtocol.TryParse(line);
+                if (message == null) throw new InvalidDataException("Invalid retirement-test command.");
+                if (message.Type == WorkerProtocol.Cancel || message.Type == WorkerProtocol.Shutdown)
+                {
+                    Thread.Sleep(30000);
+                    return 1;
+                }
+            }
+        }
+    }
+
+    private static void ProductionRetirement()
+    {
+        Type realBackend = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderSpeechBackend", true);
+        object backend = Activator.CreateInstance(realBackend, Members, null,
+            new object[] { typeof(ReaderPlaybackRegressionTests).Assembly.Location, true }, null);
+        object owner = Owner(backend, Detailed, null);
+        int pid = 0;
+        try
+        {
+            Await(Call(owner, "PlayAsync"));
+            pid = WorkerPid(owner);
+            Task stop = Call(owner, "StopAsync");
+            Check(!stop.Wait(200) && !Exited(pid), "Production Stop completed before its held external worker retired.");
+            Await(stop);
+            Check(Exited(pid) && Phase(owner) == "Stopped", "Production Stop did not confirm owned-worker exit before completion.");
+            int previousPid = pid;
+            Await(Call(owner, "PlayAsync"));
+            pid = WorkerPid(owner);
+            Check(pid != previousPid && Exited(previousPid) && !Exited(pid), "Replacement launched before the previous worker exited.");
+            Await(Call(owner, "StopAsync"));
+            Check(Exited(pid), "Replacement Stop completed before external retirement.");
+        }
+        finally
+        {
+            Dispose(owner);
+            if (pid != 0) PumpUntil(() => Exited(pid), 7000);
+        }
+    }
+
+    private static void RetirementFailure()
+    {
+        Type realBackend = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderSpeechBackend", true);
+        object backend = Activator.CreateInstance(realBackend, Members, null,
+            new object[] { typeof(ReaderPlaybackRegressionTests).Assembly.Location, true }, null);
+        object owner = Owner(backend, Detailed, null);
+        try
+        {
+            Await(Call(owner, "PlayAsync"));
+            using (Process child = Process.GetProcessById(WorkerPid(owner)))
+            {
+                try
+                {
+                    Check(!child.HasExited, "Retirement-failure worker exited before injection.");
+                    object session = controllerType.GetField("session", Members).GetValue(owner);
+                    object host = session.GetType().GetField("host", Members).GetValue(session);
+                    ((Process)host.GetType().GetField("process", Members).GetValue(host)).Dispose();
+                    Await(Call(owner, "StopAsync"));
+                    Check(Phase(owner) == "Error" && !child.HasExited &&
+                        Get<string>(owner, "Error").StartsWith("Speech cancellation failed:", StringComparison.Ordinal),
+                        "Unverified owned-worker retirement was reported as Stopped.");
+                    Await(Call(owner, "PlayAsync"));
+                    Check(Phase(owner) == "Error" && controllerType.GetField("session", Members).GetValue(owner) == null,
+                        "Manual replay launched a replacement after unverified retirement.");
+                }
+                finally
+                {
+                    if (!child.HasExited) child.Kill();
+                    Check(child.WaitForExit(5000), "The isolated retirement-failure child did not exit during cleanup.");
+                }
+            }
+        }
+        finally { Dispose(owner); }
+    }
+
     private static void RealAdapter()
     {
         Type realBackend = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderSpeechBackend", true);
@@ -789,8 +909,8 @@ internal static class ReaderPlaybackRegressionTests
         int firstPid = 0, secondPid = 0;
         try
         {
-            Await(Call(a, "PlayAsync")); firstPid = WorkerPid(a);
-            Await(Call(b, "PlayAsync")); secondPid = WorkerPid(b);
+            Await(Call(a, "PlayAsync"), (int)ReplyPlaybackPolicy.StartupTimeout.TotalMilliseconds); firstPid = WorkerPid(a);
+            Await(Call(b, "PlayAsync"), (int)ReplyPlaybackPolicy.StartupTimeout.TotalMilliseconds); secondPid = WorkerPid(b);
             Check(firstPid != secondPid && !Exited(firstPid) && !Exited(secondPid), "Actual adapter did not own two independent external workers.");
             PumpUntil(() => Offset(a) > 0 && Offset(b) > 0, 15000);
             long generation = Get<long>(a, "SpeechGeneration");
@@ -801,15 +921,16 @@ internal static class ReaderPlaybackRegressionTests
             Await(Call(a, "PlayAsync"));
             Check(Get<long>(a, "SpeechGeneration") == generation && WorkerPid(a) == firstPid, "Real resume launched/re-spoke a replacement prompt.");
             PumpUntil(() => Offset(a) > paused, 10000);
-            Await(Call(a, "HideAsync")); PumpUntil(() => Exited(firstPid), 7000);
-            Check(Phase(a) == "Stopped" && Offset(a) >= paused && !Exited(secondPid), "Real hide did not retain selection/clean only its worker.");
-            Await(Call(b, "StopAsync")); PumpUntil(() => Exited(secondPid), 7000);
-            Check(Phase(b) == "Stopped", "Real Stop failed.");
-            Await(Seek(a, 0, 6)); Await(Call(a, "PlayAsync")); firstPid = WorkerPid(a);
+            Await(Call(a, "HideAsync"));
+            Check(Exited(firstPid) && Phase(a) == "Stopped" && Offset(a) >= paused && !Exited(secondPid), "Real hide did not await only its worker's exit and retain selection.");
+            Await(Call(b, "StopAsync"));
+            Check(Exited(secondPid) && Phase(b) == "Stopped", "Real Stop completed before owned-worker exit.");
+            Await(Seek(a, 0, 6)); Await(Call(a, "PlayAsync"), (int)ReplyPlaybackPolicy.StartupTimeout.TotalMilliseconds); firstPid = WorkerPid(a);
             Check(Get<int>(a, "PromptBase") == 6, "Real adapter did not submit a selected suffix.");
             PumpUntil(() => Offset(a) > 6, 10000);
             Check(Offset(a) >= 11, "Real suffix progress did not map back into the full section.");
-            Await(Call(a, "StopAsync")); PumpUntil(() => Exited(firstPid), 7000);
+            Await(Call(a, "StopAsync"));
+            Check(Exited(firstPid), "Real suffix Stop completed before owned-worker exit.");
         }
         finally
         {

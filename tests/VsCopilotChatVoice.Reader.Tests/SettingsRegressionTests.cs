@@ -76,9 +76,10 @@ internal static class SettingsRegressionTests
                 .Single(constructor => constructor.GetParameters().Length == args.Length), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, bool? concise = null, string? voice = null, int? rate = null, int? volume = null,
-            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null) =>
+            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null, int? queuePolicy = null) =>
             Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
-                holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null);
+                holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null,
+                queuePolicy.HasValue ? Enum.ToObject(Type("VoiceReplyQueuePolicy"), queuePolicy.Value) : null);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -258,6 +259,311 @@ internal static class SettingsRegressionTests
         Check(!File.ReadAllText(f.Global).Contains("holdKey=") && c.Call(c.Call(reopened, "Load", null, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Global reset did not restore the Left Ctrl default.");
     }
 
+    private static void VerifyQueuePolicy(Context c)
+    {
+        object empty = c.Values(), finish = c.Values(queuePolicy: 0), immediate = c.Values(queuePolicy: 1), every = c.Values(queuePolicy: 2);
+        object baseline = c.Effective(empty, empty, empty);
+        Check(Context.EffectiveValue<object>(baseline, "QueuePolicy").ToString() == "FinishCurrentThenLatest" && Context.Origin(baseline, "QueuePolicy") == "BuiltIn", "Queue default must finish current then latest.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(every, empty, empty), Name: "ReadEveryReplyInOrder", Origin: "Global"),
+            (Settings: c.Effective(every, finish, empty), Name: "FinishCurrentThenLatest", Origin: "Solution"),
+            (Settings: c.Effective(every, finish, immediate), Name: "SwitchImmediatelyToLatest", Origin: "Window") })
+            Check(Context.EffectiveValue<object>(test.Settings, "QueuePolicy").ToString() == test.Name && Context.Origin(test.Settings, "QueuePolicy") == test.Origin, "Queue precedence or explicit default origin was lost.");
+        foreach (int invalid in new[] { -1, 3, int.MaxValue })
+            Refused<ArgumentException>(() => c.Values(queuePolicy: invalid), "Invalid queue enum accepted.");
+        object current = c.Values(speaker: true, rate: 5, holdKey: 1, queuePolicy: 2);
+        object patched = c.Call(c.Patch(finish, "QueuePolicy"), "Apply", current);
+        Check(Property<object>(patched, "QueuePolicy").ToString() == "FinishCurrentThenLatest" && Property<bool?>(patched, "SpeakerEnabled") == true && Property<int?>(patched, "Rate") == 5 && Property<object>(patched, "HoldKey").ToString() == "RightCtrl", "Queue patch changed an unrelated setting.");
+        Check(Property<object>(c.Call(c.Patch(c.Values(volume: 40), "Volume"), "Apply", current), "QueuePolicy").ToString() == "ReadEveryReplyInOrder", "An unrelated patch discarded queue policy.");
+        Check(Property<object?>(c.Call(c.Patch(empty, "QueuePolicy"), "Apply", current), "QueuePolicy") == null && Property<object>(current, "QueuePolicy").ToString() == "ReadEveryReplyInOrder", "Clearing queue policy mutated the previous snapshot or failed to inherit.");
+
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        object migrated = c.Call(store, "ReadGlobal");
+        Check(Context.Value<object?>(migrated, "QueuePolicy") == null && Context.Value<bool?>(migrated, "Concise") == true && !File.ReadAllText(f.Global).Contains("queuePolicy="), "Legacy import changed queue defaults or remembered Concise.");
+        string solution = @"C:\Examples\Queue\Workspace.slnx", other = @"C:\Examples\OtherQueue\Workspace.slnx";
+        string[] names = { "FinishCurrentThenLatest", "SwitchImmediatelyToLatest", "ReadEveryReplyInOrder" };
+        for (int value = 0; value < names.Length; value++)
+        {
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(queuePolicy: value), "QueuePolicy"));
+            Check(File.ReadAllText(f.Global).Contains("queuePolicy=\"" + names[value] + "\""), "Queue policy was not saved as an exact name.");
+            Check(Context.EffectiveValue<object>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "QueuePolicy").ToString() == names[value], "Queue policy did not survive reopening the store.");
+        }
+        c.Call(store, "UpdateSolution", solution, c.Patch(finish, "QueuePolicy"));
+        object effective = c.Call(store, "Load", solution, immediate);
+        Check(Context.EffectiveValue<object>(effective, "QueuePolicy").ToString() == names[1] && Context.Origin(effective, "QueuePolicy") == "Window", "Temporary queue override did not win.");
+        Check(Context.EffectiveValue<object>(c.Call(c.Store(f.Root, f.Legacy), "Load", solution, empty), "QueuePolicy").ToString() == names[0], "Window override persisted or solution override disappeared.");
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", other, empty), "QueuePolicy").ToString() == names[2], "A different solution inherited another queue override.");
+        c.Call(store, "UpdateSolution", solution, c.Patch(empty, "QueuePolicy"));
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", solution, empty), "QueuePolicy").ToString() == names[2], "Clearing solution queue did not restore global policy.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "0", "2", "3", "-1", "finishcurrentthenlatest", " FinishCurrentThenLatest", "FinishCurrentThenLatest ", "FinishCurrentThenLatest,ReadEveryReplyInOrder", "FuturePolicy" })
+        {
+            string bad = good.Replace("queuePolicy=\"ReadEveryReplyInOrder\"", "queuePolicy=\"" + invalid + "\"");
+            File.WriteAllText(f.Global, bad);
+            Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "Malformed named queue policy was accepted: " + invalid);
+            Refused<InvalidDataException>(() => c.Call(store, "UpdateGlobal", c.Patch(finish, "QueuePolicy")), "Queue save overwrote corrupted policy.");
+            Check(File.ReadAllText(f.Global) == bad, "Invalid queue data was silently reset.");
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "QueuePolicy"));
+        Check(!File.ReadAllText(f.Global).Contains("queuePolicy=") && Context.EffectiveValue<object>(c.Call(store, "Load", solution, empty), "QueuePolicy").ToString() == names[0], "Clearing global queue failed to restore built-in policy.");
+        Check(File.ReadAllText(f.Legacy) == "Concise" && Context.Value<bool?>(c.Call(store, "ReadGlobal"), "Concise") == true, "Queue updates changed remembered reading mode.");
+    }
+
+    private static void VerifyQueueRuntime(Context c)
+    {
+        if (c.Dll == null) return;
+        Type runtime = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.VoiceRuntimeSettings", true)!;
+        string[] fields = { "speech", "audio", "conciseOverride", "speakerEnabled", "queuePolicy" };
+        object?[] original = fields.Select(name => runtime.GetField(name, Members)!.GetValue(null)).ToArray();
+        int notifications = 0;
+        EventHandler changed = (sender, args) => notifications++;
+        EventInfo changedEvent = runtime.GetEvent("Changed", Members)!;
+        Invoke(changedEvent.GetAddMethod(true)!, null, changed);
+        try
+        {
+            object audio = original[1]!;
+            void Set(object settings) => Invoke(runtime.GetMethod("Set", Members)!, null, settings, audio);
+            object Value(string name) => runtime.GetProperty(name, Members)!.GetValue(null)!;
+            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2), c.Values(queuePolicy: 0), c.Values(speaker: false, queuePolicy: 1)));
+            Check(!(bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "SwitchImmediatelyToLatest" && notifications == 1, "Runtime did not publish effective Speaker/queue together with one notification.");
+            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2), c.Values(), c.Values()));
+            Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder" && notifications == 2, "Runtime lost inherited Speaker/queue.");
+            Invoke(runtime.GetMethod("SetAudio", Members)!, null, audio);
+            Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder", "Audio update reset Speaker/queue.");
+            Refused<ArgumentNullException>(() => Invoke(runtime.GetMethod("Set", Members)!, null, null, audio), "Runtime accepted null effective settings.");
+            Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder" && notifications == 3, "Rejected runtime update changed state or notified.");
+            Set(c.Effective(c.Values(), c.Values(), c.Values()));
+            Check(!(bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "FinishCurrentThenLatest" && notifications == 4, "Runtime built-in defaults activate Speaker or change queue default.");
+        }
+        finally
+        {
+            Invoke(changedEvent.GetRemoveMethod(true)!, null, changed);
+            for (int i = 0; i < fields.Length; i++) runtime.GetField(fields[i], Members)!.SetValue(null, original[i]);
+        }
+    }
+
+    private static void VerifyNativeSolutionRuntime(Context c)
+    {
+        if (c.Dll == null) return;
+        string root = Path.Combine(Environment.CurrentDirectory, ".settings-solution-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        Type? runtime = null;
+        object? adapter = null;
+        EventInfo? changedEvent = null;
+        string[] fields = { "speech", "audio", "appearance", "conciseOverride", "speakerEnabled", "queuePolicy" };
+        object?[]? original = null;
+        int notifications = 0, presentations = 0;
+        EventHandler changed = (sender, args) => notifications++;
+        var errors = new List<Exception>();
+        var registrations = new List<CancellationTokenRegistration>();
+        void Await(Task task)
+        {
+            var watch = Stopwatch.StartNew();
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(10), DispatcherPriority.Background,
+                (sender, args) => { if (task.IsCompleted || watch.Elapsed > TimeSpan.FromSeconds(5)) frame.Continue = false; }, Dispatcher.CurrentDispatcher);
+            try { if (!task.IsCompleted) Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            if (!task.IsCompleted) throw new TimeoutException("Isolated scope playback did not retire.");
+            task.GetAwaiter().GetResult();
+        }
+        try
+        {
+            Assembly assembly = Assembly.LoadFrom(c.Dll);
+            runtime = assembly.GetType("VsCopilotChatVoice.VisualStudio.VoiceRuntimeSettings", true)!;
+            original = fields.Select(name => runtime.GetField(name, Members)!.GetValue(null)).ToArray();
+            changedEvent = runtime.GetEvent("Changed", Members)!;
+            Invoke(changedEvent.GetAddMethod(true)!, null, changed);
+            object Value(string name) => runtime.GetProperty(name, Members)!.GetValue(null)!;
+            MethodInfo refresh = runtime.GetMethod("Refresh", Members)!;
+            string legacy = Path.Combine(root, "reader-version.txt"), global = Path.Combine(root, "global.xml");
+            File.WriteAllText(legacy, "Concise", new UTF8Encoding(false));
+            object store = c.PreviewStore(new[] { "devenv.exe", "/RootSuffix", "Exp" }, "1", root);
+            object empty = c.Values();
+            const string a = @"C:\Examples\SolutionRuntimeA\Workspace.slnx", b = @"C:\Examples\SolutionRuntimeB\Workspace.slnx";
+            string[] names = { "SpeakerEnabled", "VoiceName", "Rate", "Volume", "AudioPolicy", "DuckPercent", "Theme", "FontSize", "QueuePolicy" };
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false, voice: "Global", rate: 1, volume: 90,
+                audioPolicy: 1, duckPercent: 25, theme: 1, fontSize: 12, queuePolicy: 0), names));
+            c.Call(store, "UpdateSolution", a, c.Patch(c.Values(speaker: true, concise: false, voice: "Solution-A", rate: 3, volume: 71,
+                audioPolicy: 2, duckPercent: 30, theme: 2, fontSize: 20, queuePolicy: 2), names.Concat(new[] { "Concise" }).ToArray()));
+            c.Call(store, "UpdateSolution", b, c.Patch(c.Values(speaker: false, concise: true, voice: "Solution-B", rate: -4, volume: 41,
+                audioPolicy: 0, duckPercent: 40, theme: 3, fontSize: 17, queuePolicy: 1), names.Concat(new[] { "Concise" }).ToArray()));
+            var persisted = Directory.GetFiles(root, "*.xml").ToDictionary(path => path, File.ReadAllText);
+            object Refresh(string? solution, object window)
+            {
+                int before = notifications;
+                object effective = Invoke(refresh, null, store, solution, window)!;
+                Check(notifications == before + 1, "Scoped runtime refresh did not publish one complete snapshot.");
+                return effective;
+            }
+            void Snapshot(bool enabled, string queue, string voice, int rate, int volume, int audio, int duck, int theme, double font, bool? concise)
+            {
+                Check((bool)Value("SpeakerEnabled") == enabled && Value("QueuePolicy").ToString() == queue,
+                    "Solution transition retained stale Speaker/queue settings.");
+                object speech = Value("Speech"), policy = Value("Audio"), appearance = Value("Appearance");
+                Check(Property<string>(speech, "Voice") == voice && Property<int>(speech, "Rate") == rate && Property<int>(speech, "Volume") == volume,
+                    "Solution transition retained another owner's speech preferences.");
+                Check(Convert.ToInt32(Property<object>(policy, "Policy")) == audio && Property<int>(policy, "DuckPercent") == duck &&
+                    Property<int>(appearance, "Theme") == theme && Property<double>(appearance, "FontSize") == font &&
+                    Equals(runtime.GetProperty("ConciseOverride", Members)!.GetValue(null), concise),
+                    "Solution transition lost scoped audio, appearance or version inheritance.");
+            }
+            Refresh(a, empty);
+            Snapshot(true, "ReadEveryReplyInOrder", "Solution-A", 3, 71, 2, 30, 2, 20, false);
+
+            Type adapterType = assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReplyPlayback", true)!;
+            Type originType = assembly.GetType("VsCopilotChatVoice.History.CapturedConversationIdentity", true)!;
+            Type viewType = assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReaderView", true)!;
+            Type pendingType = typeof(TaskCompletionSource<>).MakeGenericType(viewType);
+            object pending = Activator.CreateInstance(pendingType)!;
+            object pendingTask = pendingType.GetProperty("Task")!.GetValue(pending)!;
+            ConstructorInfo constructor = adapterType.GetConstructors(Members).Single();
+            Type callbackType = constructor.GetParameters()[2].ParameterType;
+            var replyParameter = Expression.Parameter(callbackType.GetGenericArguments()[0], "reply");
+            var tokenParameter = Expression.Parameter(typeof(CancellationToken), "cancellation");
+            Action<object, CancellationToken> present = (reply, token) =>
+            {
+                presentations++;
+                registrations.Add(token.Register(() => Invoke(pendingType.GetMethod("TrySetCanceled", Type.EmptyTypes)!, pending)));
+            };
+            Delegate callback = Expression.Lambda(callbackType, Expression.Block(
+                Expression.Invoke(Expression.Constant(present), Expression.Convert(replyParameter, typeof(object)), tokenParameter),
+                Expression.Constant(pendingTask, typeof(Task<>).MakeGenericType(viewType))), replyParameter, tokenParameter).Compile();
+            adapter = Invoke(constructor, null, Dispatcher.CurrentDispatcher,
+                Activator.CreateInstance(originType, Guid.NewGuid(), Guid.NewGuid(), "scope-runtime-test"), callback,
+                new Action<Exception>(errors.Add), CancellationToken.None)!;
+            Type queueType = assembly.GetType("VsCopilotChatVoice.History.ReplyQueuePolicy", true)!;
+            void Preferences() => Invoke(adapterType.GetMethod("SetPreferences", Members)!, adapter,
+                (bool)Value("SpeakerEnabled"), Enum.ToObject(queueType, Convert.ToInt32(Value("QueuePolicy"))), false);
+            void Receive(string id)
+            {
+                Type blockType = assembly.GetType("VsCopilotChatVoice.History.CapturedReplyBlock", true)!;
+                Array blocks = Array.CreateInstance(blockType, 1);
+                const string text = "Synthetic scope reply.";
+                blocks.SetValue(Invoke(blockType.GetConstructors(Members).Single(), null, "body", "paragraph", text, 0), 0);
+                object reply = Invoke(assembly.GetType("VsCopilotChatVoice.History.CapturedReply", true)!.GetConstructors(Members).Single(),
+                    null, id, blocks, null, null, text.Length)!;
+                Invoke(adapterType.GetMethod("Receive", Members)!, adapter, reply, true);
+            }
+            Preferences(); Receive("A-current"); Receive("A-queued");
+            object driver = EditorField<object>(adapter, "driver"), playbackPolicy = EditorField<object>(driver, "policy");
+            Check(presentations == 1 && Property<IReadOnlyCollection<string>>(playbackPolicy, "PendingReplyIds").Count == 1,
+                "Scope fixture did not exercise an active owner with a real queued reply.");
+            Task starting = EditorField<Task>(adapter, "commandWork");
+            Refresh(b, empty); Preferences();
+            Snapshot(false, "SwitchImmediatelyToLatest", "Solution-B", -4, 41, 0, 40, 3, 17, true);
+            Check(Property<IReadOnlyCollection<string>>(playbackPolicy, "PendingReplyIds").Count == 0 &&
+                registrations.Count == 1 && ((Task)pendingTask).IsCanceled,
+                "Passive solution Off did not immediately cancel old presentation and flush its queue.");
+            Await(EditorField<Task>(adapter, "commandWork")); Await(starting);
+            Receive("B-off");
+            Refresh(a, empty); Preferences();
+            Refresh(null, empty); Preferences();
+            Snapshot(false, "FinishCurrentThenLatest", "Global", 1, 90, 1, 25, 1, 12, null);
+            object window = c.Values(speaker: true, concise: true, voice: "Window", rate: 0, volume: 57,
+                audioPolicy: 2, duckPercent: 60, theme: 0, fontSize: 15, queuePolicy: 0);
+            foreach (string? solution in new string?[] { a, b, null })
+            {
+                object effective = Refresh(solution, window); Preferences();
+                Snapshot(true, "FinishCurrentThenLatest", "Window", 0, 57, 2, 60, 0, 15, true);
+                Check(Context.Origin(effective, "SpeakerEnabled") == "Window", "Solution switch discarded live window precedence.");
+            }
+            Refresh(a, c.Values(speaker: false)); Preferences();
+            Check(!(bool)Value("SpeakerEnabled") && Context.Origin(c.Call(store, "Load", a, c.Values(speaker: false)), "SpeakerEnabled") == "Window",
+                "Persisted solution On bypassed Window Off.");
+            Check(presentations == 1 && Property<object>(adapter, "Phase").ToString() == "Stopped" && errors.Count == 0 &&
+                Property<IReadOnlyCollection<string>>(playbackPolicy, "PendingReplyIds").Count == 0,
+                "Passive A/B/no-solution/window refresh enabled replay or resumed retired queued history.");
+            Check(persisted.All(pair => File.ReadAllText(pair.Key) == pair.Value) && File.ReadAllText(legacy) == "Concise",
+                "Passive scope refresh wrote preferences or changed the separate remembered version.");
+            int beforeFailure = notifications;
+            object speechBeforeFailure = Value("Speech");
+            string validGlobal = File.ReadAllText(global);
+            File.WriteAllText(global, "<invalid-settings/>");
+            Refused<InvalidDataException>(() => Invoke(refresh, null, store, b, empty), "Corrupt scope refresh silently defaulted runtime settings.");
+            Check(notifications == beforeFailure && ReferenceEquals(Value("Speech"), speechBeforeFailure), "Failed scope read published a partial/default snapshot.");
+            File.WriteAllText(global, validGlobal);
+            Refused<ArgumentException>(() => Invoke(refresh, null, store, "relative.slnx", empty), "Invalid runtime solution silently became no-solution.");
+            Refused<ArgumentNullException>(() => Invoke(refresh, null, null, b, empty), "Runtime refresh accepted an absent store.");
+
+            // Verify the compiled package's supported wiring without hosting VS or using its real solution/preferences.
+            IEnumerable<MethodBase> Calls(MethodInfo method)
+            {
+                var async = method.GetCustomAttribute<System.Runtime.CompilerServices.AsyncStateMachineAttribute>();
+                if (async != null) method = async.StateMachineType.GetMethod("MoveNext", Members)!;
+                byte[] il = method.GetMethodBody()!.GetILAsByteArray()!;
+                var codes = typeof(System.Reflection.Emit.OpCodes).GetFields(BindingFlags.Static | BindingFlags.Public)
+                    .Where(field => field.FieldType == typeof(System.Reflection.Emit.OpCode))
+                    .Select(field => (System.Reflection.Emit.OpCode)field.GetValue(null)!).ToDictionary(code => unchecked((ushort)code.Value));
+                for (int p = 0; p < il.Length;)
+                {
+                    ushort code = il[p++];
+                    if (code == 0xfe) code = (ushort)(0xfe00 | il[p++]);
+                    var operand = codes[code].OperandType;
+                    if (operand == System.Reflection.Emit.OperandType.InlineMethod)
+                        yield return method.Module.ResolveMethod(BitConverter.ToInt32(il, p));
+                    switch (operand)
+                    {
+                        case System.Reflection.Emit.OperandType.InlineNone: break;
+                        case System.Reflection.Emit.OperandType.ShortInlineBrTarget:
+                        case System.Reflection.Emit.OperandType.ShortInlineI:
+                        case System.Reflection.Emit.OperandType.ShortInlineVar: p++; break;
+                        case System.Reflection.Emit.OperandType.InlineVar: p += 2; break;
+                        case System.Reflection.Emit.OperandType.InlineI8:
+                        case System.Reflection.Emit.OperandType.InlineR: p += 8; break;
+                        case System.Reflection.Emit.OperandType.InlineSwitch: p += 4 + 4 * BitConverter.ToInt32(il, p); break;
+                        default: p += 4; break;
+                    }
+                }
+            }
+            Type package = assembly.GetType("VsCopilotChatVoice.VisualStudio.VoicePackage", true)!;
+            Type solutionEvents = package.GetInterfaces().Single(type => type.FullName == "Microsoft.VisualStudio.Shell.Interop.IVsSolutionEvents");
+            InterfaceMapping events = package.GetInterfaceMap(solutionEvents);
+            foreach (string callbackName in new[] { "OnAfterOpenSolution", "OnAfterCloseSolution" })
+            {
+                MethodInfo target = events.TargetMethods[Array.FindIndex(events.InterfaceMethods, method => method.Name == callbackName)];
+                Check(Calls(target).Any(method => method.Name == "RefreshSolutionSettings"), "Compiled solution lifecycle callback omitted passive scope refresh.");
+            }
+            Check(Calls(package.GetMethod("InitializeAsync", Members)!).Any(method => method.Name == "AdviseSolutionEvents") &&
+                Calls(package.GetMethod("Dispose", Members, null, new[] { typeof(bool) }, null)!).Any(method => method.Name == "UnadviseSolutionEvents"),
+                "Compiled package did not subscribe/unsubscribe supported native solution events.");
+            MethodBase[] admission = Calls(package.GetMethod("ReceiveNativeReplyAsync", Members)!).ToArray();
+            int receive = Array.FindIndex(admission, method => method.DeclaringType == adapterType && method.Name == "Receive");
+            Check(receive >= 0 && admission.Take(receive).Any(method => method.Name == "UpdateRuntimeSettings"),
+                "Compiled native reply admission did not refresh current scoped preferences first.");
+            var passive = Calls(package.GetMethod("RefreshSolutionSettings", Members)!).Concat(
+                package.GetMethods(Members).Where(method => method.Name == "UpdateRuntimeSettings").SelectMany(Calls)).ToArray();
+            Check(passive.Any(method => method.DeclaringType == runtime && method.Name == "Refresh") &&
+                passive.Any(method => method.Name == "SuspendPlaybackForSettingsFailure") &&
+                !passive.Any(method => method.Name == "EnableNativeSpeakerAsync" || method.Name == "LatestAsync" || method.Name == "PlayLatest"),
+                "Passive scope wiring omitted refresh/failure suspension or requested enable/history replay.");
+            Await((Task)Invoke(adapterType.GetMethod("RetireAsync", Members)!, adapter)!);
+        }
+        finally
+        {
+            try
+            {
+                if (adapter != null) Await((Task)Invoke(adapter.GetType().GetMethod("RetireAsync", Members)!, adapter)!);
+            }
+            finally
+            {
+                foreach (CancellationTokenRegistration registration in registrations) registration.Dispose();
+                if (changedEvent != null) Invoke(changedEvent.GetRemoveMethod(true)!, null, changed);
+                if (runtime != null && original != null)
+                    for (int i = 0; i < fields.Length; i++) runtime.GetField(fields[i], Members)!.SetValue(null, original[i]);
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                SynchronizationContext.SetSynchronizationContext(originalContext);
+                Directory.Delete(root, true);
+            }
+        }
+    }
+
     private static T EditorField<T>(object editor, string name) =>
         (T)(editor.GetType().GetField(name, Members) ?? throw new MissingFieldException(name)).GetValue(editor)!;
 
@@ -392,6 +698,220 @@ internal static class SettingsRegressionTests
                 AppDomain.CurrentDomain.AssemblyResolve -= resolve;
                 SynchronizationContext.SetSynchronizationContext(originalContext);
             }
+        }
+    }
+
+    private static void VerifyQueuePolicyEditor(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        object? editor = null;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            object store = c.Store(f.Root, f.Legacy), window = c.Values(speaker: false, volume: 35);
+            string solution = @"C:\Examples\QueueEditor\Workspace.slnx";
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: true, concise: true, rate: 5, volume: 70, holdKey: 1, queuePolicy: 2),
+                "SpeakerEnabled", "Concise", "Rate", "Volume", "HoldKey", "QueuePolicy"));
+            string globalBefore = File.ReadAllText(f.Global);
+            int notifications = 0, windowWrites = 0;
+            var errors = new List<Exception>();
+            Type valuesType = window.GetType();
+            Func<object> getWindow = () => window;
+            Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType),
+                Expression.Convert(Expression.Invoke(Expression.Constant(getWindow)), valuesType)).Compile();
+            Action<object> setWindow = value => { window = value; windowWrites++; };
+            Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+            Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+            editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null, store, solution, Path.Combine(f.Root, "unused-worker.exe"),
+                provider, setter, new Action(() => notifications++), new Action<Exception>(errors.Add))!;
+            var scope = EditorField<ComboBox>(editor, "scope");
+            var queue = EditorField<ComboBox>(editor, "queuePolicy");
+            var rate = EditorField<Slider>(editor, "rate");
+            var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+            var speaker = EditorField<CheckBox>(editor, "speaker");
+            Check(scope.SelectedIndex == 1 && queue.SelectedIndex == 0 && queue.IsEnabled && queue.Items.Count == 4, "Queue editor did not start in inherited solution scope with all three policies.");
+            Check(queue.Items[0].ToString()!.Contains("read every reply in order") && AutomationProperties.GetName(queue) == "New replies", "Queue inheritance label or accessible name was missing.");
+            Check(notifications == 0 && !timer.IsEnabled && errors.Count == 0, "Loading queue editor saved or notified.");
+            queue.SelectedIndex = 1;
+            object saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "QueuePolicy").ToString() == "FinishCurrentThenLatest" && notifications == 1, "Explicit default queue selection did not save once.");
+            foreach (string name in Enum.GetNames(typeof(VoiceSetting)).Where(name => name != "QueuePolicy"))
+                Check(Context.Value<object?>(saved, name) == null, "Queue selection wrote unrelated inherited field: " + name);
+            Check(File.ReadAllText(f.Global) == globalBefore && EditorField<object?>(editor, "previewHost") == null && !timer.IsEnabled, "Queue selection changed Global, started Preview or queued a slider save.");
+            rate.Value = 7;
+            Check(timer.IsEnabled, "Queue editor did not retain existing slider debounce.");
+            queue.SelectedIndex = 2;
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "QueuePolicy").ToString() == "SwitchImmediatelyToLatest" && Context.Value<int?>(saved, "Rate") == null && rate.Value == 7 && timer.IsEnabled, "Queue selection consumed pending sliders or failed immediate save.");
+            queue.SelectedIndex = 0;
+            Check(Context.Value<object?>(c.Call(store, "ReadSolution", solution), "QueuePolicy") == null && timer.IsEnabled && rate.Value == 7, "Queue inheritance reset lost pending slider edits.");
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<int?>(saved, "Rate") == 7 && Context.Value<object?>(saved, "QueuePolicy") == null && !timer.IsEnabled, "Debounced save restored a cleared queue override.");
+            queue.SelectedIndex = 3;
+            speaker.IsChecked = true;
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "QueuePolicy").ToString() == "ReadEveryReplyInOrder" && Context.Value<bool?>(saved, "SpeakerEnabled") == true, "Speaker all-fields save discarded queue policy.");
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object?>(saved, "QueuePolicy") == null && Context.Value<bool?>(saved, "SpeakerEnabled") == null && queue.SelectedIndex == 0, "Solution reset did not clear Speaker and queue overrides.");
+
+            scope.SelectedIndex = 2;
+            Check(queue.IsEnabled && queue.SelectedIndex == 0 && queue.Items[0].ToString()!.Contains("read every reply in order"), "Window queue selector is unavailable or does not label inheritance.");
+            string solutionBefore = File.ReadAllText(Path.Combine(f.Root, "solution-" + c.Key(solution) + ".xml"));
+            queue.SelectedIndex = 2;
+            Check(windowWrites == 1 && Property<object>(window, "QueuePolicy").ToString() == "SwitchImmediatelyToLatest" && Property<bool?>(window, "SpeakerEnabled") == false && Property<int?>(window, "Volume") == 35, "Window queue save discarded distinct window Speaker/volume overrides.");
+            Check(File.ReadAllText(f.Global) == globalBefore && File.ReadAllText(Path.Combine(f.Root, "solution-" + c.Key(solution) + ".xml")) == solutionBefore, "Temporary Window queue policy wrote durable settings.");
+            queue.SelectedIndex = 0;
+            Check(windowWrites == 2 && Property<object?>(window, "QueuePolicy") == null && Property<int?>(window, "Volume") == 35, "Window queue inheritance reset discarded an unrelated override.");
+            queue.SelectedIndex = 3;
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            Check(Property<object?>(window, "QueuePolicy") == null && queue.SelectedIndex == 0 && Context.Origin(c.Call(store, "Load", solution, window), "QueuePolicy") == "Global", "Window Reset failed to inherit durable queue policy.");
+
+            scope.SelectedIndex = 0;
+            Check(queue.SelectedIndex == 3 && queue.Items[0].ToString()!.Contains("finish current, then latest"), "Global queue selector did not restore its override or built-in inheritance label.");
+            queue.SelectedIndex = 1;
+            Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "QueuePolicy").ToString() == "FinishCurrentThenLatest" && Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 5, "Global queue save discarded saved speech settings.");
+            string beforeFailure = File.ReadAllText(f.Global);
+            int before = notifications;
+            using (var held = new FileStream(f.Global + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                queue.SelectedIndex = 2;
+            Check(errors.Count == 1 && errors[0] is TimeoutException && notifications == before && File.ReadAllText(f.Global) == beforeFailure, "Failed queue save was not surfaced or modified persisted data.");
+            Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Reply queue policy was not saved:", StringComparison.Ordinal) && Property<object>(EditorField<object>(editor, "loadedOverrides"), "QueuePolicy").ToString() == "FinishCurrentThenLatest", "Failed queue save changed loaded snapshot or hid failure.");
+            queue.SelectedIndex = 3;
+            Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "QueuePolicy").ToString() == "ReadEveryReplyInOrder" && notifications == before + 1, "Explicit queue retry failed after lock release.");
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            Check(Context.Value<object?>(c.Call(store, "ReadGlobal"), "QueuePolicy") == null && queue.SelectedIndex == 0 && Context.EffectiveValue<object>(c.Call(store, "Load", solution, window), "QueuePolicy").ToString() == "FinishCurrentThenLatest", "Global Reset failed to restore built-in queue policy.");
+            ((IDisposable)editor).Dispose();
+            string afterClose = File.ReadAllText(f.Global);
+            before = notifications;
+            queue.SelectedIndex = 2;
+            Check(notifications == before && File.ReadAllText(f.Global) == afterClose && EditorField<object?>(editor, "previewHost") == null, "Disposed queue editor saved or started speech.");
+            Check(File.ReadAllText(f.Legacy) == "Concise", "Queue UI changed the separate remembered reading preference.");
+        }
+        finally
+        {
+            try { if (editor is IDisposable disposable) disposable.Dispose(); }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                SynchronizationContext.SetSynchronizationContext(originalContext);
+            }
+        }
+    }
+
+    private static void VerifySpeakerEnableEditor(Context c)
+    {
+        if (c.Dll == null) return;
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            for (int selectedScope = 0; selectedScope < 3; selectedScope++)
+            {
+                using var f = new Fixture();
+                object store = c.Store(f.Root, f.Legacy), window = c.Values();
+                string solution = @"C:\Examples\SpeakerEditor\Workspace.slnx";
+                c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false), "SpeakerEnabled"));
+                int notifications = 0, requests = 0;
+                var errors = new List<Exception>();
+                Type valuesType = window.GetType();
+                Func<object> getWindow = () => window;
+                Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType),
+                    Expression.Convert(Expression.Invoke(Expression.Constant(getWindow)), valuesType)).Compile();
+                Action<object> setWindow = value => window = value;
+                Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+                Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+                object editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
+                    store, solution, Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
+                    new Action(() => notifications++), new Action<Exception>(errors.Add))!;
+                try
+                {
+                    Action requested = () =>
+                    {
+                        Check(notifications > 0 && Context.EffectiveValue<bool>(c.Call(store, "Load", solution, window), "SpeakerEnabled"),
+                            "Settings requested replay before successfully saving/publishing effective On.");
+                        requests++;
+                    };
+                    editorType.GetEvent("SpeakerEnableRequested", Members)!.GetAddMethod(true)!.Invoke(editor, new object[] { requested });
+                    var scope = EditorField<ComboBox>(editor, "scope");
+                    var speaker = EditorField<CheckBox>(editor, "speaker");
+                    scope.SelectedIndex = selectedScope;
+                    Check(requests == 0 && notifications == 0, "Loading Settings requested latest-reply replay.");
+                    speaker.IsChecked = true;
+                    Check(requests == 1 && Context.Origin(c.Call(store, "Load", solution, window), "SpeakerEnabled") ==
+                        new[] { "Global", "Solution", "Window" }[selectedScope], "Explicit scoped Settings enable did not request replay once.");
+                    scope.SelectedIndex = (selectedScope + 1) % 3;
+                    scope.SelectedIndex = selectedScope;
+                    EditorField<CheckBox>(editor, "concise").IsChecked = true;
+                    EditorField<ComboBox>(editor, "queuePolicy").SelectedIndex = 2;
+                    EditorField<Slider>(editor, "rate").Value = 1;
+                    Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+                    Check(requests == 1 && EditorField<object?>(editor, "previewHost") == null,
+                        "Scope/queue/Concise/rate synchronization replayed history or started speech.");
+                    object externalPatch = c.Patch(c.Values(speaker: false, queuePolicy: 2), "SpeakerEnabled", "QueuePolicy");
+                    if (selectedScope == 0) c.Call(store, "UpdateGlobal", externalPatch);
+                    else if (selectedScope == 1) c.Call(store, "UpdateSolution", solution, externalPatch);
+                    else window = c.Call(externalPatch, "Apply", window);
+                    EditorField<Slider>(editor, "volume").Value = 79;
+                    Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+                    object afterExternalEdit = c.Call(store, "Load", solution, window);
+                    Check(!Context.EffectiveValue<bool>(afterExternalEdit, "SpeakerEnabled") && requests == 1,
+                        "An unrelated Settings save restored stale Speaker On after an external Off action.");
+                    Check(Context.EffectiveValue<object>(afterExternalEdit, "QueuePolicy").ToString() == "ReadEveryReplyInOrder" &&
+                        Context.EffectiveValue<int>(afterExternalEdit, "Volume") == 79,
+                        "An unrelated Settings save discarded an external queue policy or lost the edited volume.");
+                    speaker.IsChecked = false;
+                    Check(requests == 1 && !Context.EffectiveValue<bool>(c.Call(store, "Load", solution, window), "SpeakerEnabled"),
+                        "Explicit Off requested replay or failed to persist.");
+                    speaker.IsChecked = true;
+                    Check(requests == 2, "A later explicit Off-to-On action lost replay intent.");
+                    if (selectedScope == 0)
+                    {
+                        speaker.IsChecked = false;
+                        string before = File.ReadAllText(f.Global);
+                        int beforeNotifications = notifications;
+                        using (var held = new FileStream(f.Global + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
+                            speaker.IsChecked = true;
+                        Check(errors.Count == 1 && errors[0] is TimeoutException && requests == 2 && notifications == beforeNotifications &&
+                            File.ReadAllText(f.Global) == before, "Failed Settings enable replayed, published or changed persisted state.");
+                        Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Settings were not saved:", StringComparison.Ordinal),
+                            "Failed explicit enable hid its save error.");
+                        window = c.Values(speaker: false);
+                        Invoke(editorType.GetMethod("LoadScope", Members)!, editor);
+                        speaker.IsChecked = true;
+                        Check(requests == 2 && !Context.EffectiveValue<bool>(c.Call(store, "Load", solution, window), "SpeakerEnabled"),
+                            "A lower-precedence enable replayed despite effective Window Off.");
+                    }
+                    else
+                    {
+                        c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: true), "SpeakerEnabled"));
+                        ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+                        speaker.IsChecked = true;
+                        Check(requests == 2, "Inherited/already-effective On was mistaken for a new enable action.");
+                    }
+                    ((IDisposable)editor).Dispose();
+                    speaker.IsChecked = false;
+                    speaker.IsChecked = true;
+                    Check(requests == 2 && EditorField<object?>(editor, "previewHost") == null,
+                        "Disposed Settings emitted enable intent or started speech.");
+                    Check(File.ReadAllText(f.Legacy) == "Concise", "Settings enable changed the separate version preference.");
+                }
+                finally { ((IDisposable)editor).Dispose(); }
+            }
+        }
+        finally
+        {
+            AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+            SynchronizationContext.SetSynchronizationContext(originalContext);
         }
     }
 
@@ -620,7 +1140,7 @@ internal static class SettingsRegressionTests
             foreach (string? dll in args.Length == 2 ? new string?[] { null, args[1] } : new string?[] { null })
             {
                 var c = new Context(dll);
-                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyHoldKeyEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
+                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyQueuePolicy(c); VerifyQueueRuntime(c); VerifyNativeSolutionRuntime(c); VerifyHoldKeyEditor(c); VerifyQueuePolicyEditor(c); VerifySpeakerEnableEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
             }
             Console.WriteLine("PASS: " + assertions + " scoped-settings assertions; isolated files/processes, no VS/audio or production preferences.");
             return 0;

@@ -44,14 +44,25 @@ internal static class InputWiringRegressionTests
         Guid session = Guid.NewGuid();
         foreach (InputMessageKind kind in Enum.GetValues(typeof(InputMessageKind)))
         {
-            bool capability = kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata;
-            bool handshake = capability || kind == InputMessageKind.Bind || kind == InputMessageKind.Bound;
-            var original = new InputMessage(kind, capability ? Guid.Empty : session, handshake ? 0 : 9, 123);
+            bool capability = kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata ||
+                kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels;
+            bool handshake = capability || kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound;
+            var original = new InputMessage(kind, capability ? Guid.Empty : session, handshake ? 0 : 9, 123, null,
+                kind == InputMessageKind.Level ? 650 : (int?)null);
             string line = InputControllerProtocol.Format(original);
             InputMessage copy = InputControllerProtocol.Parse(line);
-            Check(copy.Kind == kind && copy.Session == original.Session && copy.Generation == original.Generation && copy.Peer == 123,
+            Check(copy.Kind == kind && copy.Session == original.Session && copy.Generation == original.Generation && copy.Peer == 123 && copy.Level == original.Level,
                 "Protocol round trip lost correlation.");
             Check(line.Length < InputControllerProtocol.MaximumFrameBytes, "Valid protocol exceeds its bound.");
+        }
+        string amplitude = InputControllerProtocol.Format(new InputMessage(InputMessageKind.Level, session, 1, 123, null, 0));
+        Check(InputControllerProtocol.Parse(amplitude).Level == 0 && InputControllerProtocol.Parse(amplitude.Substring(0, amplitude.Length - 1) + "1000").Level == 1000,
+            "Amplitude scalar boundaries did not round-trip.");
+        foreach (string value in new[] { "", "-1", "1001", "0.5", "NaN", "+1", "01", " 1", "1 ", "transcript", "1|2" })
+        {
+            bool rejected = false;
+            try { InputControllerProtocol.Parse(amplitude.Substring(0, amplitude.Length - 1) + value); } catch (InvalidDataException) { rejected = true; }
+            Check(rejected, "Unbounded/noncanonical amplitude payload accepted.");
         }
         string start = InputControllerProtocol.Format(new InputMessage(InputMessageKind.Start, session, 1, 123));
         foreach (string line in new[] { "", start + "|extra", start.Replace("1|Start", "2|Start"), start.Replace("Start", "start"),

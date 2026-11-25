@@ -37,6 +37,7 @@ internal static class CaptureControllerServer
         }
         internal bool Seal() => Interlocked.CompareExchange(ref terminalState, 1, 0) == 2 || Cancel.IsCancellationRequested;
         internal bool AdmitInsertion() => Interlocked.CompareExchange(ref terminalState, 1, 0) == 0 && !Cancel.IsCancellationRequested;
+        internal bool CanPublishLevel => Volatile.Read(ref stop) == 0 && Volatile.Read(ref terminalState) == 0 && !Cancel.IsCancellationRequested;
         public void Dispose() => Cancel.Dispose();
     }
 
@@ -51,7 +52,7 @@ internal static class CaptureControllerServer
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
-        await connection.BindAsync(pill == null && insertion == null ? InputMessageKind.CaptureBackend : InputMessageKind.CaptureWindowMetadata,
+        await connection.BindAsync(pill == null && insertion == null ? InputMessageKind.CaptureLevels : InputMessageKind.CaptureWindowLevels,
             lifetime.Token, ready).ConfigureAwait(false);
         pill?.Prewarm();
         Request? active = null;
@@ -86,9 +87,10 @@ internal static class CaptureControllerServer
                     pill?.Begin(command.WindowHandle);
                     active.Completion = ExecuteAsync(active, connection, engine, lifetime.Token, failed, pill, minimumDuration, trace, insertion);
                 }
-                else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce()) continue;
+                else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce())
+                { connection.EndLevels(active.Generation); continue; }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Cancel && active.CancelOnce())
-                { pill?.Cancel(); continue; }
+                { connection.EndLevels(active.Generation); pill?.Cancel(); continue; }
                 else await connection.SendAsync(InputMessageKind.Ignored, command.Generation, lifetime.Token).ConfigureAwait(false);
             }
         }
@@ -124,8 +126,13 @@ internal static class CaptureControllerServer
                 {
                     pill?.Ready();
                     connection.SendAsync(InputMessageKind.Ready, request.Generation, lifetime).GetAwaiter().GetResult();
+                    connection.BeginLevels(request.Generation);
                 }
-                else if (update.Kind == RecordingProgressKind.Level) pill?.Level(update.Level);
+                else if (update.Kind == RecordingProgressKind.Level)
+                {
+                    pill?.Level(update.Level);
+                    if (request.CanPublishLevel) connection.PublishLevel(request.Generation, update.Level);
+                }
                 else if (update.Kind == RecordingProgressKind.Stopped)
                 {
                     tooShort = minimumDuration > TimeSpan.Zero && update.Capture != null && update.Capture.Duration < minimumDuration;

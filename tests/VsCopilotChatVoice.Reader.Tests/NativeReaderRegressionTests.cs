@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.Remoting.Messaging;
 using System.Runtime.Remoting.Proxies;
@@ -20,6 +21,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
+using Expression = System.Linq.Expressions.Expression;
 using FakeBackend = ReaderPlaybackRegressionTests.FakeBackend;
 using FakeSession = ReaderPlaybackRegressionTests.FakeSession;
 using static ReaderPlaybackRegressionTests;
@@ -62,6 +64,24 @@ internal static class NativeReaderRegressionTests
             ReentrantVersionSelection();
             ReentrantNotifications();
             Gates();
+            ExplicitDeliveredContent();
+            NativeReplyPlaybackPreferencesAndDuplicates();
+            NativeReplyPlaybackColdStartup();
+            NativeReplyPlaybackQueuePolicies();
+            NativeReplyPlaybackImmediateRetirement();
+            NativeReplyPlaybackCompletionBeforeDeferredStop();
+            NativeReplyPlaybackRapidSpeakerOffOn();
+            NativeReplyPlaybackStoppedVersionPlay();
+            NativeReplyPlaybackManualAttachment();
+            NativeReplyPlaybackManualSpeakerOffTransport();
+            NativeReplyPlaybackPauseResumeAndVersion();
+            NativeReplyPlaybackUserStopAndClose();
+            NativeReplyPlaybackCaptureHold();
+            NativeReplyPlaybackOwnerRetirement();
+            NativeReplyPlaybackStoppedDispatcherShutdown();
+            NativeReplyPlaybackActiveDispatcherShutdown();
+            NativeReplyPlaybackStartingDispatcherShutdown();
+            NativeReplyPlaybackStalePresentationAndErrors();
             Preferences();
             PresentationAndNavigation();
             ThemeAndNarrowLayout();
@@ -84,18 +104,827 @@ internal static class NativeReaderRegressionTests
         }
     }
 
+    private static void ExplicitDeliveredContent()
+    {
+        var request = new VsCopilotChatVoice.Bridge.ExplicitReplyRequest
+        {
+            ClientPid = System.Diagnostics.Process.GetCurrentProcess().Id, InstanceId = Guid.NewGuid(), SessionId = Guid.NewGuid(),
+            ClientId = "actual-native-reply", Epoch = Guid.NewGuid(), ReplyId = "delivered-one", Completed = true,
+            Detailed = new[] { new ReadAlongTrial.ReplyBlock { Id = "body", Kind = "paragraph", Text = "Detailed delivered test reply." } },
+            Concise = new[] { new ReadAlongTrial.ReplyBlock { Id = "body", Kind = "paragraph", Text = "Brief delivered reply." } }
+        };
+        string json = System.Text.Encoding.UTF8.GetString(VsCopilotChatVoice.Bridge.BridgeProtocol.Serialize(request));
+        object parsed = assembly.GetType("VsCopilotChatVoice.Bridge.ExplicitReplyProtocol", true).GetMethod("ParseRequest", Static).Invoke(null, new object[] { json });
+        Type targetType = assembly.GetType("VsCopilotChatVoice.Bridge.BridgeTarget", true);
+        var target = new VsCopilotChatVoice.Bridge.BridgeTarget { SessionId = request.SessionId, ClientId = request.ClientId,
+            Epoch = request.Epoch, Status = "Observed", Trusted = true, Responding = false };
+        object targets;
+        using (var stream = new MemoryStream(VsCopilotChatVoice.Bridge.BridgeProtocol.Serialize(new[] { target })))
+            targets = new System.Runtime.Serialization.Json.DataContractJsonSerializer(targetType.MakeArrayType()).ReadObject(stream);
+        Type inboxType = assembly.GetType("VsCopilotChatVoice.Bridge.ExplicitReplyInbox", true);
+        using (var inbox = (IDisposable)Activator.CreateInstance(inboxType, Members, null, new object[] { request.InstanceId }, null))
+        {
+            Check((string)inboxType.GetMethod("Receive", Members).Invoke(inbox, new[] { parsed, targets }) == "Added", "Actual native inbox refused explicit content.");
+            object reply = inboxType.GetMethod("Latest", Members).Invoke(inbox, new[] { targets });
+            request.ReplyId = "delivered-two";
+            json = System.Text.Encoding.UTF8.GetString(VsCopilotChatVoice.Bridge.BridgeProtocol.Serialize(request));
+            parsed = assembly.GetType("VsCopilotChatVoice.Bridge.ExplicitReplyProtocol", true).GetMethod("ParseRequest", Static).Invoke(null, new object[] { json });
+            Check((string)inboxType.GetMethod("Receive", Members).Invoke(inbox, new[] { parsed, targets }) == "Added", "Actual native inbox refused the next explicit reply.");
+            PresentationOrchestration(reply, inboxType.GetMethod("Latest", Members).Invoke(inbox, new[] { targets }));
+            var backend = new FakeBackend();
+            string path = Path.Combine(directory, "delivered-version.txt");
+            File.WriteAllText(path, "Concise");
+            var observed = new ConcurrentBag<Task>();
+            object view = viewType.GetMethod("CreateDelivered", Static).Invoke(null,
+                new object[] { backend.Proxy, path, reply, new Action(() => { }), new Action<Task>(observed.Add) });
+            try
+            {
+                using (var prepared = new Fixture())
+                {
+                    Type paneType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderToolWindow", true);
+                    var host = (ContentControl)paneType.GetMethod("CreateNativeHost", Static).Invoke(null, new[] { prepared.View });
+                    var capturedRoot = new Border { Child = host };
+                    capturedRoot.Measure(new Size(800, 600));
+                    capturedRoot.Arrange(new Rect(0, 0, 800, 600));
+                    capturedRoot.UpdateLayout();
+                    Check(host.IsAncestorOf((DependencyObject)prepared.View) && !host.Focusable && !host.IsTabStop,
+                        "Native host did not display its initial child or added a keyboard stop.");
+                    host.Content = view;
+                    capturedRoot.Measure(new Size(800, 600));
+                    capturedRoot.Arrange(new Rect(0, 0, 800, 600));
+                    capturedRoot.UpdateLayout();
+                    Check(ReferenceEquals(capturedRoot.Child, host) && host.IsAncestorOf((DependencyObject)view) &&
+                        !host.IsAncestorOf((DependencyObject)prepared.View),
+                        "The retained frame root still displayed the replaced fixture instead of the supplied view.");
+                    host.Content = null;
+                    Check(!host.IsAncestorOf((DependencyObject)view), "Host retirement retained the supplied visual.");
+                }
+                Void(view, "SetFrameAvailable", true, null);
+                Check(AutomationProperties.GetName((DependencyObject)view).Contains("Explicitly delivered"), "Delivered view still claims it is a prepared fixture.");
+                Check(Phase(view) == "Stopped" && (bool)Get(Owner(view), "IsConcise"), "Delivered view autoplayed or lost saved Concise.");
+                Check(new TextRange(Field<RichTextBox>(view, "reader").Document.ContentStart,
+                    Field<RichTextBox>(view, "reader").Document.ContentEnd).Text.Contains("Brief delivered reply"), "Delivered view did not display supplied Concise.");
+                Await(Call(view, "ChooseVersionAsync", false));
+                Check(Phase(view) == "Paused" && File.ReadAllText(path).Trim() == "Detailed", "Delivered version switching lost paused persistence.");
+                Check(new TextRange(Field<RichTextBox>(view, "reader").Document.ContentStart,
+                    Field<RichTextBox>(view, "reader").Document.ContentEnd).Text.Contains("Detailed delivered test reply"), "Delivered Detailed text was fabricated or lost.");
+            }
+            finally { ((IDisposable)view).Dispose(); foreach (Task task in observed) Await(task); }
+        }
+    }
+
+    private static async Task<T> AdaptPlaybackPresentation<T>(Func<object, CancellationToken, Task<object>> present,
+        object reply, CancellationToken cancellation) => (T)await present(reply, cancellation);
+
+    private sealed class PlaybackFixture : IDisposable
+    {
+        private readonly Type adapterType = assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReplyPlayback", true);
+        private readonly Type inboxType = assembly.GetType("VsCopilotChatVoice.Bridge.ExplicitReplyInbox", true);
+        private readonly Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+        private readonly object inbox, targets;
+        private readonly Guid instance = Guid.NewGuid(), session = Guid.NewGuid(), epoch = Guid.NewGuid();
+        private const string Client = "native-playback-test";
+        internal readonly object Adapter;
+        internal readonly FakeBackend Backend;
+        internal readonly List<object> Replies = new List<object>(), Presented = new List<object>(), Views = new List<object>();
+        internal readonly List<Exception> Errors = new List<Exception>();
+        internal readonly ConcurrentBag<Task> Observed = new ConcurrentBag<Task>();
+        internal readonly string PreferencePath = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".txt");
+        internal object View;
+        internal Func<object, CancellationToken, Task<object>> Presenter;
+        internal bool FrameAvailable = true;
+        internal int Hides;
+
+        internal PlaybackFixture(FakeBackend backend = null)
+        {
+            Backend = backend ?? new FakeBackend();
+            inbox = Activator.CreateInstance(inboxType, Members, null, new object[] { instance }, null);
+            var target = new VsCopilotChatVoice.Bridge.BridgeTarget
+            { SessionId = session, ClientId = Client, Epoch = epoch, Status = "Observed", Trusted = true, Responding = false };
+            using (var stream = new MemoryStream(VsCopilotChatVoice.Bridge.BridgeProtocol.Serialize(new[] { target })))
+                targets = new System.Runtime.Serialization.Json.DataContractJsonSerializer(
+                    assembly.GetType("VsCopilotChatVoice.Bridge.BridgeTarget", true).MakeArrayType()).ReadObject(stream);
+            Type originType = assembly.GetType("VsCopilotChatVoice.History.CapturedConversationIdentity", true);
+            object origin = Activator.CreateInstance(originType, instance, session, Client);
+            ConstructorInfo constructor = adapterType.GetConstructors(Members).Single();
+            Type callbackType = constructor.GetParameters()[2].ParameterType;
+            ParameterExpression reply = Expression.Parameter(callbackType.GetGenericArguments()[0], "reply");
+            ParameterExpression cancellation = Expression.Parameter(typeof(CancellationToken), "cancellation");
+            MethodInfo convert = typeof(NativeReaderRegressionTests).GetMethod(nameof(AdaptPlaybackPresentation), Static).MakeGenericMethod(viewType);
+            Delegate callback = Expression.Lambda(callbackType, Expression.Call(convert,
+                Expression.Constant(new Func<object, CancellationToken, Task<object>>(PresentAsync)),
+                Expression.Convert(reply, typeof(object)), cancellation), reply, cancellation).Compile();
+            Adapter = constructor.Invoke(new object[] { dispatcher, origin, callback, new Action<Exception>(Errors.Add), CancellationToken.None });
+            Check(!adapterType.IsPublic, "Native playback widened the public API.");
+        }
+
+        internal object Capture(string id)
+        {
+            var request = new VsCopilotChatVoice.Bridge.ExplicitReplyRequest
+            {
+                ClientPid = System.Diagnostics.Process.GetCurrentProcess().Id, InstanceId = instance, SessionId = session,
+                ClientId = Client, Epoch = epoch, ReplyId = id, Completed = true,
+                Detailed = new[] { new ReadAlongTrial.ReplyBlock { Id = "body", Kind = "paragraph", Text = "Detailed reply " + id + "." } },
+                Concise = new[] { new ReadAlongTrial.ReplyBlock { Id = "body", Kind = "paragraph", Text = "Brief reply " + id + "." } }
+            };
+            string json = System.Text.Encoding.UTF8.GetString(VsCopilotChatVoice.Bridge.BridgeProtocol.Serialize(request));
+            object parsed = assembly.GetType("VsCopilotChatVoice.Bridge.ExplicitReplyProtocol", true)
+                .GetMethod("ParseRequest", Static).Invoke(null, new object[] { json });
+            Check((string)inboxType.GetMethod("Receive", Members).Invoke(inbox, new[] { parsed, targets }) == "Added",
+                "Playback fixture did not retain an actual inbox reply.");
+            object retained = inboxType.GetMethod("Latest", Members).Invoke(inbox, new[] { targets });
+            Replies.Add(retained);
+            return retained;
+        }
+
+        internal bool IsRetained(object reply) => (bool)inboxType.GetMethod("IsRetained", Members)
+            .Invoke(inbox, new object[] { targets, session, Client, epoch, reply });
+        internal object Deliver(string id) { object reply = Capture(id); Receive(reply); return reply; }
+        internal void Receive(object reply, bool allowAutomatic = true) => Invoke("Receive", reply, allowAutomatic);
+        internal string PolicyPhase => Get(Adapter, "Phase").ToString();
+        internal void Preferences(bool enabled, string policy = "FinishCurrentThenLatest", bool replay = false) =>
+            Invoke("SetPreferences", enabled, Enum.Parse(assembly.GetType("VsCopilotChatVoice.History.ReplyQueuePolicy", true), policy), replay);
+        internal object Invoke(string method, params object[] args) => adapterType.GetMethod(method, Members).Invoke(Adapter, args);
+        internal Task Work => (Task)adapterType.GetField("commandWork", Members).GetValue(Adapter);
+        internal void Playing(int presentations) => PumpUntil(() => Presented.Count == presentations &&
+            View != null && Phase(View) == "Speaking" && PolicyPhase == "Playing");
+        internal void Finish() { Backend.Latest.Finish(); Settle(); }
+
+        private async Task<object> PresentAsync(object reply, CancellationToken cancellation)
+        {
+            Check(dispatcher.CheckAccess() && Replies.Any(value => ReferenceEquals(value, reply)) && IsRetained(reply),
+                "Adapter presentation did not receive the canonical actual-inbox reference on its dispatcher.");
+            Presented.Add(reply);
+            if (Presenter != null) return await Presenter(reply, cancellation);
+            object previous = View;
+            if (previous != null) await Call(previous, "StopAsync");
+            return await dispatcher.InvokeAsync(() =>
+            {
+                cancellation.ThrowIfCancellationRequested();
+                if (previous != null) ((IDisposable)previous).Dispose();
+                return CreateView(reply);
+            }).Task;
+        }
+
+        internal object CreateView(object reply)
+        {
+            View = viewType.GetMethod("CreateDelivered", Static).Invoke(null,
+                new object[] { Backend.Proxy, PreferencePath, reply, new Action(() => Hides++), new Action<Task>(Observed.Add) });
+            Views.Add(View);
+            Void(View, "SetFrameAvailable", FrameAvailable, FrameAvailable ? null : "fixture frame unavailable");
+            return View;
+        }
+
+        public void Dispose() => Dispose(true);
+
+        internal void Dispose(bool settle)
+        {
+            foreach (Launch launch in Backend.Launches) launch.Session.CancelReady.TrySetResult(true);
+            Await((Task)Invoke("RetireAsync"));
+            foreach (object view in Views) ((IDisposable)view).Dispose();
+            foreach (Task task in Observed) Await(task);
+            ((IDisposable)inbox).Dispose();
+            if (settle) Settle();
+        }
+    }
+
+    private static void NativeReplyPlaybackPreferencesAndDuplicates()
+    {
+        using (var f = new PlaybackFixture())
+        {
+            f.Deliver("A"); object latest = f.Deliver("B"); Settle();
+            Check(f.PolicyPhase == "Stopped" && f.Presented.Count == 0 && f.Backend.Launches.Count == 0,
+                "Speaker Off launched or presented captured replies.");
+            f.Preferences(true); f.Preferences(true, "ReadAll"); Settle();
+            Check(f.Presented.Count == 0 && f.Backend.Launches.Count == 0, "Passive preferences replayed retained history.");
+            f.Preferences(true, replay: true); f.Playing(1);
+            Check(ReferenceEquals(f.Presented.Single(), latest) && f.Backend.Latest.Last.Text == "Detailed reply B.",
+                "Explicit Speaker enable did not play the latest canonical supplied reply.");
+            f.Receive(latest); f.Finish(); f.Receive(latest); Settle();
+            Check(f.PolicyPhase == "Stopped" && f.Presented.Count == 1 && f.Backend.Launches.Count == 1 && f.Errors.Count == 0,
+                "Duplicate delivery replayed playback or failed after completion.");
+        }
+    }
+
+    private static void NativeReplyPlaybackQueuePolicies()
+    {
+        foreach (string policy in new[] { "FinishCurrentThenLatest", "ReadAll" })
+        using (var f = new PlaybackFixture())
+        {
+            f.Preferences(true, policy); object a = f.Deliver("A"); f.Playing(1);
+            object b = f.Deliver("B"), c = f.Deliver("C"); Settle();
+            Check(f.Presented.Count == 1 && f.Backend.Launches.Count == 1 && f.IsRetained(b), "Queued replies interrupted current speech or lost B.");
+            f.Finish(); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[0], a) && ReferenceEquals(f.Presented[1], policy == "ReadAll" ? b : c),
+                policy + " selected the wrong second reply.");
+            if (policy == "ReadAll") { f.Finish(); f.Playing(3); Check(ReferenceEquals(f.Presented[2], c), "ReadAll reordered C."); }
+            f.Finish();
+            Check(f.PolicyPhase == "Stopped" && f.IsRetained(b) && f.Errors.Count == 0 &&
+                f.Backend.Launches.Count == (policy == "ReadAll" ? 3 : 2), policy + " replayed or discarded retained history.");
+        }
+    }
+
+    private static void NativeReplyPlaybackImmediateRetirement()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true, "SwitchImmediately"); f.Deliver("A"); f.Playing(1);
+            FakeSession old = f.Backend.Latest; Action<long> lateCompletion = old.Completed; long oldGeneration = old.Last.Generation;
+            object b = f.Deliver("B"); PumpUntil(() => old.Cancels == 1);
+            object c = f.Deliver("C"); lateCompletion?.Invoke(oldGeneration); Settle();
+            Check(f.PolicyPhase == "Stopping" && old.Disposals == 0 && f.Presented.Count == 1 && f.Backend.Launches.Count == 1,
+                "SwitchImmediately acknowledged Stop or replaced A before held cancellation retired.");
+            old.CancelReady.SetResult(true); f.Playing(2);
+            Check(old.Disposals == 1 && ReferenceEquals(f.Presented[1], c) && f.IsRetained(b) && f.Backend.Launches.Count == 2 && f.Errors.Count == 0,
+                "SwitchImmediately failed true retirement/latest selection or accepted stale completion.");
+        }
+    }
+
+    private static void NativeReplyPlaybackCompletionBeforeDeferredStop()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true, "SwitchImmediately"); f.Deliver("A"); f.Playing(1); Settle();
+            FakeSession old = f.Backend.Latest;
+            // Queue real completion first, then submit Stop without pumping its deferred dispatcher callback.
+            old.Finish(); object b = f.Deliver("B");
+            Check(f.PolicyPhase == "Stopping" && old.Cancels == 0, "Deferred Stop race was not established.");
+            PumpUntil(() => old.Cancels == 1); Settle();
+            Check(f.PolicyPhase == "Stopping" && old.Disposals == 0 && f.Presented.Count == 1 && f.Backend.Launches.Count == 1,
+                "Completion displaced the pending Stop or acknowledged retirement before held cancellation.");
+            old.CancelReady.SetResult(true); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], b) && old.Disposals == 1 && f.Backend.Launches.Count == 2 && f.Errors.Count == 0,
+                "Completion before deferred Stop lost its acknowledgement or blocked the queued replacement.");
+        }
+    }
+
+    private static void NativeReplyPlaybackRapidSpeakerOffOn()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true); f.Deliver("A"); f.Playing(1); object b = f.Deliver("B"); FakeSession old = f.Backend.Latest;
+            f.Preferences(false); object latest = f.Deliver("C"); f.Preferences(true, replay: true);
+            PumpUntil(() => old.Cancels == 1); Settle();
+            Check(f.PolicyPhase == "Stopping" && old.Disposals == 0 && f.Presented.Count == 1 && f.Backend.Launches.Count == 1,
+                "Rapid Speaker Off/On bypassed pending cancellation retirement.");
+            old.CancelReady.SetResult(true); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], latest) && old.Disposals == 1 && f.IsRetained(b) &&
+                f.Backend.Latest.Last.Text == "Detailed reply C." && f.Errors.Count == 0,
+                "Explicit enable during Stopping lost the latest replay or revived cleared pending B.");
+        }
+    }
+
+    private static void NativeReplyPlaybackStoppedVersionPlay()
+    {
+        foreach (bool complete in new[] { false, true })
+        using (var f = new PlaybackFixture())
+        {
+            f.Preferences(true); object a = f.Deliver("A"); f.Playing(1);
+            if (complete) f.Finish(); else Await(Call(f.View, "StopFromUserAsync"));
+            PumpUntil(() => f.PolicyPhase == "Stopped");
+            object retainedView = f.View;
+            Await(Call(retainedView, "ChooseVersionAsync", true)); Settle();
+            Check(f.PolicyPhase == "Stopped" && Phase(retainedView) == "Paused" && f.Backend.Launches.Count == 1 &&
+                File.ReadAllText(f.PreferencePath).Trim() == "Concise", "Version choice after Stop/completion started speech or changed the stopped policy.");
+            f.Presenter = (reply, token) => Task.FromResult(retainedView);
+            Await(Call(retainedView, "TogglePlaybackAsync")); f.Playing(2);
+            Check(ReferenceEquals(f.View, retainedView) && ReferenceEquals(f.Presented[1], a) &&
+                f.Backend.Launches.Count == 2 && f.Backend.Latest.Last.Text == "Brief reply A." && f.Errors.Count == 0,
+                "Play after stopped/finished version switching used an inapplicable Resume instead of explicit latest replay.");
+        }
+    }
+
+    private static void NativeReplyPlaybackManualAttachment()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true); object a = f.Deliver("A"); f.Playing(1); FakeSession old = f.Backend.Latest;
+            Check((bool)f.Invoke("IsDisplaying", a), "Automatic playback did not track its displayed canonical reply.");
+            Reject(() => f.Invoke("AttachManualView", f.View, a), typeof(InvalidOperationException), "Manual attachment during playback");
+            Task stop = (Task)f.Invoke("StopAsync"); PumpUntil(() => old.Cancels == 1);
+            Reject(() => f.Invoke("AttachManualView", f.View, a), typeof(InvalidOperationException), "Manual attachment before true retirement");
+            Check(!stop.IsCompleted && old.Disposals == 0 && f.Presented.Count == 1, "Manual replacement Stop acknowledged held cancellation early.");
+            old.CancelReady.SetResult(true); Await(stop);
+            object b = f.Capture("B"); f.Receive(b, false); object manual = f.CreateView(b);
+            using (var foreign = new PlaybackFixture())
+            {
+                object sameId = foreign.Capture("B");
+                Reject(() => f.Invoke("AttachManualView", manual, sameId), typeof(InvalidOperationException), "Noncanonical manual reply attachment");
+                Check(!(bool)f.Invoke("IsDisplaying", sameId), "Displayed identity matched a foreign same-ID reply.");
+            }
+            f.Invoke("AttachManualView", manual, b); Settle();
+            Check(f.PolicyPhase == "Stopped" && Phase(manual) == "Stopped" && f.Presented.Count == 1 &&
+                f.Backend.Launches.Count == 1 && !(bool)f.Invoke("IsDisplaying", a) && (bool)f.Invoke("IsDisplaying", b),
+                "Manual Receive(false)/attachment autoplayed or retained the wrong displayed identity.");
+            Await(Call(manual, "ChooseVersionAsync", true)); Settle();
+            Check(Phase(manual) == "Paused" && f.PolicyPhase == "Stopped" && f.Backend.Launches.Count == 1,
+                "Manual version choice autoplayed or claimed an active policy reply.");
+            f.Presenter = (reply, token) => Task.FromResult(manual);
+            Await(Call(manual, "TogglePlaybackAsync")); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], b) && f.Backend.Latest.Last.Text == "Brief reply B.",
+                "Manually attached version could not explicitly play its canonical reply.");
+            f.Backend.Latest.CancelReady.SetResult(true);
+            f.Finish(); f.Presenter = null; object c = f.Deliver("C"); f.Playing(3);
+            Check(ReferenceEquals(f.Presented[2], c) && (bool)f.Invoke("IsDisplaying", c) && f.Backend.Launches.Count == 3 && f.Errors.Count == 0,
+                "Manual retention/attachment disabled later automatic arrivals or corrupted the displayed reply.");
+        }
+    }
+
+    private static void NativeReplyPlaybackManualSpeakerOffTransport()
+    {
+        using (var f = new PlaybackFixture())
+        {
+            f.Preferences(false); File.WriteAllText(f.PreferencePath, "Concise");
+            object a = f.Capture("A"); f.Receive(a, false); object manual = f.CreateView(a);
+            f.Invoke("AttachManualView", manual, a);
+            Await(Call(manual, "TogglePlaybackAsync"));
+            Check(Phase(manual) == "Speaking" && f.PolicyPhase == "Stopped" && f.Backend.Launches.Count == 1 &&
+                f.Backend.Latest.Last.Text == "Brief reply A." && f.Errors.Count == 0,
+                "Speaker Off blocked explicit manual Play or fabricated an automatic policy generation.");
+            FakeSession session = f.Backend.Latest;
+            Await(Call(manual, "TogglePlaybackAsync"));
+            Check(Phase(manual) == "Paused" && session.Pauses == 1 && f.PolicyPhase == "Stopped" && f.Errors.Count == 0,
+                "Speaker Off manual Pause changed policy state or reported an uncorrelated signal.");
+            Await(Call(manual, "TogglePlaybackAsync"));
+            Check(Phase(manual) == "Speaking" && session.Resumes == 1 && session.Speeches.Count == 1 &&
+                session.PauseGeneration == session.ResumeGeneration && f.Errors.Count == 0,
+                "Speaker Off manual Resume relaunched speech or lost its transport generation.");
+            object b = f.Deliver("B"); Settle();
+            Check(ReferenceEquals(f.View, manual) && (bool)f.Invoke("IsDisplaying", a) && f.IsRetained(b) &&
+                Phase(manual) == "Speaking" && f.Presented.Count == 0 && f.Backend.Launches.Count == 1,
+                "A Speaker Off arrival automatically replaced manually playing speech.");
+            session.Finish(); PumpUntil(() => Phase(manual) == "Finished"); Settle();
+            Check(f.PolicyPhase == "Stopped" && f.Errors.Count == 0 && f.Presented.Count == 0 && f.Backend.Launches.Count == 1 &&
+                (bool)Get(Owner(manual), "IsConcise") && File.ReadAllText(f.PreferencePath).Trim() == "Concise",
+                "Speaker Off manual completion fabricated a policy signal, replayed history or lost the isolated preference.");
+        }
+    }
+
+    private static void NativeReplyPlaybackPauseResumeAndVersion()
+    {
+        using (var f = new PlaybackFixture())
+        {
+            f.Preferences(true); f.Deliver("A"); f.Playing(1); FakeSession session = f.Backend.Latest;
+            session.HoldPause = true; Task pause = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => session.Pauses == 1);
+            f.Deliver("B");
+            Check(!pause.IsCompleted && f.PolicyPhase == "Pausing" && f.Presented.Count == 1, "Pause was acknowledged before transport.");
+            session.PauseReady.SetResult(true); Await(pause); PumpUntil(() => f.PolicyPhase == "Paused");
+            session.HoldResume = true; Task resume = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => session.Resumes == 1);
+            Check(!resume.IsCompleted && f.PolicyPhase == "Resuming" && session.Speeches.Count == 1,
+                "Resume restarted speech or acknowledged before transport.");
+            session.ResumeReady.SetResult(true); Await(resume); f.Playing(1);
+            Check(session.PauseGeneration == session.ResumeGeneration && f.Backend.Launches.Count == 1, "Resume lost its existing speech generation.");
+            Await(Call(f.View, "ChooseVersionAsync", true)); PumpUntil(() => f.PolicyPhase == "Paused");
+            f.Preferences(true); f.Invoke("Tick"); Settle();
+            Check(Phase(f.View) == "Paused" && f.Presented.Count == 1 && f.Backend.Launches.Count == 1 &&
+                File.ReadAllText(f.PreferencePath).Trim() == "Concise", "Version switch or preference refresh replayed a paused reply.");
+            Await(Call(f.View, "TogglePlaybackAsync")); f.Playing(1);
+            Check(f.Backend.Launches.Count == 2 && f.Backend.Latest.Last.Text == "Brief reply A.", "Explicit Play did not resume the chosen paused version.");
+            f.Finish(); f.Playing(2);
+            Check(f.Backend.Latest.Last.Text == "Brief reply B." && f.Errors.Count == 0, "Queued reply lost the isolated saved version.");
+        }
+    }
+
+    private static void NativeReplyPlaybackUserStopAndClose()
+    {
+        foreach (string action in new[] { "stop", "close" })
+        using (var f = new PlaybackFixture())
+        {
+            f.Preferences(true, "ReadAll"); f.Deliver("A"); f.Playing(1); object b = f.Deliver("B");
+            if (action == "stop") Await(Call(f.View, "StopFromUserAsync"));
+            else Void(f.View, "FrameClosed");
+            PumpUntil(() => f.PolicyPhase == "Stopped"); Settle();
+            Check(f.Presented.Count == 1 && f.Backend.Launches.Count == 1 && f.IsRetained(b), "User " + action + " replayed pending speech or discarded B.");
+            object c = f.Deliver("C"); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], c) && f.Errors.Count == 0, "User " + action + " changed Speaker preference or retained pending B.");
+        }
+    }
+
+    private static void NativeReplyPlaybackCaptureHold()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true); f.Deliver("A"); f.Playing(1); f.Deliver("B"); FakeSession old = f.Backend.Latest;
+            Type capture = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReadAloudCaptureStop", true);
+            Task hold = (Task)capture.GetMethod("StopAsync", Static).Invoke(null, new object[] { CancellationToken.None });
+            IDisposable lease = null;
+            try
+            {
+                PumpUntil(() => old.Cancels == 1); f.Deliver("C"); f.Preferences(true, replay: true); Settle();
+                Check(!hold.IsCompleted && (bool)capture.GetProperty("IsCaptureHeld", Static).GetValue(null) &&
+                    f.Presented.Count == 1 && old.Disposals == 0, "Capture acknowledged silence early or allowed speech during its hold.");
+                old.CancelReady.SetResult(true); Await(hold); lease = (IDisposable)Get(hold, "Result");
+                Check(f.PolicyPhase == "Stopped" && old.Disposals == 1 && f.Presented.Count == 1, "Capture stop did not clear pending speech after true retirement.");
+            }
+            finally
+            {
+                old.CancelReady.TrySetResult(true);
+                if (lease == null) { Await(hold); lease = (IDisposable)Get(hold, "Result"); }
+                lease.Dispose();
+            }
+            f.Preferences(true); Settle();
+            Check(f.Presented.Count == 1, "Capture release replayed pre-capture retained replies.");
+            object d = f.Deliver("D"); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], d) && f.Replies.All(f.IsRetained) && f.Errors.Count == 0, "Post-capture reply replayed stale pending speech or lost history.");
+        }
+    }
+
+    private static void NativeReplyPlaybackOwnerRetirement()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true }))
+        {
+            f.Preferences(true); f.Deliver("A"); f.Playing(1); object b = f.Deliver("B"); FakeSession old = f.Backend.Latest;
+            Task retirement = (Task)f.Invoke("RetireAsync"); PumpUntil(() => old.Cancels == 1); Settle();
+            Check(!retirement.IsCompleted && old.Disposals == 0 && f.Presented.Count == 1 &&
+                ReferenceEquals(retirement, f.Invoke("RetireAsync")), "Owner retirement completed before cancellation or was not single-flight.");
+            Reject(() => f.Receive(b), typeof(ObjectDisposedException), "Retiring adapter reply delivery");
+            old.CancelReady.SetResult(true); Await(retirement);
+            Check(old.Disposals == 1 && f.Backend.Launches.Count == 1 && Get(f.View, "PolicyTogglePlayback") == null &&
+                Get(f.View, "PlaybackStopped") == null && f.Errors.Count == 0, "Retired adapter retained callbacks or replayed its queue.");
+        }
+    }
+
+    private static void NativeReplyPlaybackStoppedDispatcherShutdown()
+    {
+        foreach (bool attachStoppedView in new[] { false, true })
+        {
+            Exception failure = null;
+            var thread = new Thread(() =>
+            {
+                Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+                try
+                {
+                    var f = new PlaybackFixture();
+                    if (attachStoppedView)
+                    {
+                        object reply = f.Deliver("stopped-shutdown");
+                        object view = f.CreateView(reply);
+                        f.Invoke("AttachManualView", view, reply);
+                    }
+                    Task retirement = (Task)f.Invoke("RetireAsync");
+                    if (retirement.IsCompleted) f.Dispose(settle: false);
+                    dispatcher.InvokeShutdown();
+                    Check(retirement.Status == TaskStatus.RanToCompletion && f.Errors.Count == 0,
+                        "Stopped native retirement depended on an aborted dispatcher callback or reported a shutdown cancellation.");
+                    Check(f.Backend.Launches.Count == 0 && ReferenceEquals(retirement, f.Invoke("RetireAsync")),
+                        "Stopped dispatcher shutdown launched speech or lost single-flight retirement.");
+                    if (attachStoppedView)
+                        Check(Get(f.View, "PolicyTogglePlayback") == null && Get(f.View, "PlaybackStopped") == null,
+                            "Stopped dispatcher shutdown retained native view callbacks.");
+                }
+                catch (Exception error) { failure = error; }
+                finally { if (!dispatcher.HasShutdownFinished) dispatcher.InvokeShutdown(); }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            Check(thread.Join(5000) && failure == null,
+                "Stopped native dispatcher-shutdown fixture failed (view=" + attachStoppedView + "): " + failure);
+        }
+    }
+
+    private static void NativeReplyPlaybackActiveDispatcherShutdown()
+    {
+        foreach (string mode in new[] { "manual", "automatic", "speaker-off", "disposed-view" })
+        foreach (string outcome in new[] { "success", "failure", "refusal" })
+        {
+            PlaybackFixture f = null;
+            Task retirement = null;
+            Exception failure = null;
+            var retirementFailure = new IOException("Synthetic worker retirement failure.");
+            var thread = new Thread(() =>
+            {
+                Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+                try
+                {
+                    f = new PlaybackFixture(new FakeBackend { Configure = s => s.HoldCancel = true });
+                    bool automatic = mode != "manual";
+                    f.Preferences(automatic);
+                    object reply = f.Deliver("active-shutdown");
+                    if (automatic) f.Playing(1);
+                    else
+                    {
+                        object view = f.CreateView(reply);
+                        f.Invoke("AttachManualView", view, reply);
+                        Await(Call(view, "TogglePlaybackAsync"));
+                    }
+                    Check(Phase(f.View) == "Speaking", "Active shutdown fixture did not establish speech.");
+                    if (mode == "speaker-off") f.Preferences(false);
+                    if (mode == "disposed-view") ((IDisposable)f.View).Dispose();
+                    SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+                    retirement = (Task)f.Invoke("RetireAsync");
+                    Check(!retirement.IsCompleted && f.Backend.Latest.Disposals == 0 &&
+                        f.Backend.Latest.Cancels == 1 &&
+                        ReferenceEquals(retirement, f.Invoke("RetireAsync")),
+                        "Active shutdown completed before exact retirement or lost single-flight ownership.");
+                }
+                catch (Exception error) { failure = error; }
+                finally
+                {
+                    if (f != null) foreach (object view in f.Views) ((IDisposable)view).Dispose();
+                    dispatcher.InvokeShutdown();
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            bool joined = thread.Join(7000);
+            if (f != null) foreach (Launch launch in f.Backend.Launches)
+            {
+                if (outcome == "failure") launch.Session.CancelReady.TrySetException(retirementFailure);
+                else launch.Session.CancelReady.TrySetResult(outcome == "success");
+            }
+            Check(joined && failure == null, "Active dispatcher-shutdown fixture failed (" + mode + "): " + failure);
+            PumpUntil(() => retirement.IsCompleted && f.Work.IsCompleted);
+            if (outcome == "failure")
+                Check(retirement.IsFaulted && retirement.Exception.Flatten().InnerExceptions.Contains(retirementFailure) &&
+                    f.Errors.Count == 1 && ReferenceEquals(f.Errors[0], retirementFailure),
+                    "Shutdown swallowed or replaced an unverified worker-retirement failure (" + mode + ").");
+            else if (outcome == "refusal")
+                Check(retirement.IsFaulted && f.Errors.Count == 1 && f.Errors[0] is IOException &&
+                    f.Errors[0].Message == "The speech worker's retirement was not acknowledged." &&
+                    retirement.Exception.Flatten().InnerExceptions.Contains(f.Errors[0]),
+                    "Shutdown accepted an unacknowledged worker retirement (" + mode + ").");
+            else
+                Check(retirement.Status == TaskStatus.RanToCompletion && f.Errors.Count == 0,
+                    "Active native retirement required a dead dispatcher (" + mode + "): " + retirement.Exception);
+            Check(f.Backend.Launches.Count == 1 && f.Backend.Latest.Disposals == 1 && f.Backend.Latest.WrongThreadCommands == 0 &&
+                Get(f.View, "PolicyTogglePlayback") == null && Get(f.View, "PlaybackStopped") == null,
+                "Active shutdown leaked a session/callback, replayed speech or issued an off-dispatcher command (" + mode + ").");
+        }
+    }
+
+    private static void NativeReplyPlaybackStartingDispatcherShutdown()
+    {
+        foreach (bool automatic in new[] { false, true })
+        foreach (bool pendingSpeak in new[] { false, true })
+        foreach (bool disposeViewFirst in new[] { false, true })
+        foreach (string outcome in new[] { "success", "failure", "refusal" })
+        {
+            PlaybackFixture f = null;
+            Task startup = null, retirement = null;
+            Exception failure = null;
+            var retirementFailure = new IOException("Synthetic late startup retirement failure.");
+            string scenario = "automatic=" + automatic + ", pendingSpeak=" + pendingSpeak +
+                ", disposed=" + disposeViewFirst + ", outcome=" + outcome;
+            var thread = new Thread(() =>
+            {
+                Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+                try
+                {
+                    f = new PlaybackFixture(new FakeBackend
+                    {
+                        HoldLaunch = !pendingSpeak,
+                        Configure = s => { s.HoldCancel = true; s.HoldSpeak = pendingSpeak; }
+                    });
+                    f.Preferences(automatic);
+                    object reply = f.Deliver("starting-shutdown");
+                    if (automatic) startup = f.Work;
+                    else
+                    {
+                        object view = f.CreateView(reply);
+                        f.Invoke("AttachManualView", view, reply);
+                        startup = Call(view, "TogglePlaybackAsync");
+                    }
+                    PumpUntil(() => f.Backend.Launches.Count == 1 && (!pendingSpeak || f.Backend.Latest.Speeches.Count == 1));
+                    Check(Phase(f.View) == "Starting" && f.Backend.Latest.Speeches.Count == (pendingSpeak ? 1 : 0),
+                        "Startup shutdown fixture did not establish a pending external launch.");
+                    if (disposeViewFirst) ((IDisposable)f.View).Dispose();
+                    SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(dispatcher));
+                    retirement = (Task)f.Invoke("RetireAsync");
+                    Check(!retirement.IsCompleted && f.Backend.Launches[0].Token.IsCancellationRequested &&
+                        ReferenceEquals(retirement, f.Invoke("RetireAsync")),
+                        "Startup retirement lost its pending launch after repeated Stop/disposal or was not single-flight.");
+                }
+                catch (Exception error) { failure = error; }
+                finally
+                {
+                    if (f != null) foreach (object view in f.Views) ((IDisposable)view).Dispose();
+                    dispatcher.InvokeShutdown();
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            bool joined = thread.Join(7000);
+            if (f != null)
+            {
+                if (pendingSpeak) f.Backend.Latest.Last.Ready.TrySetResult(1);
+                else f.Backend.Launches[0].Complete();
+            }
+            try
+            {
+                Check(joined && failure == null, "Starting dispatcher fixture failed (" + scenario + "): " + failure);
+                PumpUntil(() => f.Backend.Latest.Cancels == 1 || retirement.IsCompleted);
+                Check(f.Backend.Latest.Cancels == 1 && f.Backend.Latest.Disposals == 0 && !retirement.IsCompleted,
+                    "Late startup skipped acknowledged worker retirement or completed before its held exit (" + scenario + ").");
+            }
+            finally
+            {
+                if (f != null)
+                {
+                    if (outcome == "failure") f.Backend.Latest.CancelReady.TrySetException(retirementFailure);
+                    else f.Backend.Latest.CancelReady.TrySetResult(outcome == "success");
+                }
+            }
+            PumpUntil(() => startup.IsCompleted && retirement.IsCompleted);
+            if (outcome == "success")
+                Check(startup.Status == TaskStatus.RanToCompletion && retirement.Status == TaskStatus.RanToCompletion && f.Errors.Count == 0,
+                    "Successful late startup cleanup required a dead dispatcher (" + scenario + ").");
+            else
+                Check(retirement.IsFaulted && (outcome == "failure" ?
+                    retirement.Exception.Flatten().InnerExceptions.Contains(retirementFailure) :
+                    retirement.Exception.Flatten().InnerExceptions.Any(e => e is IOException &&
+                        e.Message == "The speech worker's retirement was not acknowledged.")) && f.Errors.Count > 0,
+                    "Late startup cleanup swallowed a retirement failure/refusal (" + scenario + ").");
+            Check(f.Backend.Latest.Disposals == 1 && f.Backend.Latest.Speeches.Count == (pendingSpeak ? 1 : 0) &&
+                f.Backend.Latest.WrongThreadCommands == 0 && f.Backend.Launches.Count == 1 &&
+                Get(f.View, "PolicyTogglePlayback") == null && Get(f.View, "PlaybackStopped") == null,
+                "Late startup leaked, spoke again, retained callbacks or violated dispatcher affinity (" + scenario + ").");
+        }
+    }
+
+    private static void NativeReplyPlaybackColdStartup()
+    {
+        using (var f = new PlaybackFixture(new FakeBackend { HoldLaunch = true }))
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            f.Preferences(true); f.Deliver("cold-start");
+            PumpUntil(() => f.Backend.Launches.Count == 1);
+            PumpUntil(() => elapsed.Elapsed >= TimeSpan.FromMilliseconds(5100), 7000);
+            f.Invoke("Tick"); Settle();
+            Check(f.PolicyPhase == "Starting" && f.Errors.Count == 0 && !f.Backend.Launches[0].Token.IsCancellationRequested,
+                "Cold native worker startup was cancelled at the five-second control deadline.");
+            f.Backend.Launches[0].Complete(); f.Playing(1);
+            Check(f.Errors.Count == 0 && f.Backend.Latest.Last.Text == "Detailed reply cold-start.",
+                "Delayed native startup did not acknowledge the retained reply after the control deadline.");
+        }
+    }
+
+    private static void NativeReplyPlaybackStalePresentationAndErrors()
+    {
+        using (var f = new PlaybackFixture())
+        {
+            var pending = new TaskCompletionSource<object>(TaskCreationOptions.RunContinuationsAsynchronously);
+            f.Presenter = (reply, token) => pending.Task;
+            f.Preferences(true); object a = f.Deliver("A"); Task starting = f.Work;
+            f.Preferences(false); Await(f.Work); object stale = f.CreateView(a);
+            pending.SetResult(stale); Await(starting);
+            Check(f.Backend.Launches.Count == 0 && Phase(stale) == "Stopped" && Get(stale, "PolicyTogglePlayback") == null && f.Errors.Count == 0,
+                "Superseded async presentation launched or attached a stale view.");
+            f.Presenter = null; object b = f.Deliver("B"); f.Preferences(true, replay: true); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], b), "Stale presentation poisoned the next explicit enable.");
+        }
+        foreach (string failure in new[] { "presentation", "frame", "worker" })
+        using (var f = new PlaybackFixture(new FakeBackend { HoldLaunch = failure == "worker" }))
+        {
+            if (failure == "presentation") f.Presenter = (reply, token) => Task.FromException<object>(new InvalidOperationException("presentation test failure"));
+            if (failure == "frame") f.FrameAvailable = false;
+            f.Preferences(true); f.Deliver("A");
+            if (failure == "worker")
+            { PumpUntil(() => f.Backend.Launches.Count == 1); f.Backend.Launches[0].Fail(new IOException("worker test failure")); }
+            PumpUntil(() => f.PolicyPhase == "Failed" && f.Errors.Count != 0);
+            f.Deliver("B"); f.Invoke("Tick"); Settle();
+            Check(f.Presented.Count == 1 && f.Errors.Any(error => error.Message.Contains(failure == "frame" ? "frame" : failure + " test failure")) &&
+                f.Backend.Launches.Count == (failure == "worker" ? 1 : 0), "Adapter " + failure + " failure was unreported or replayed pending speech.");
+            int reported = f.Errors.Count;
+            f.Preferences(false); f.Preferences(true); f.Invoke("Tick"); Settle();
+            Check(f.PolicyPhase == "Failed" && f.Presented.Count == 1 && f.Errors.Count == reported,
+                "Passive Speaker synchronization cleared a failed playback owner or replayed history.");
+            f.Presenter = null; f.FrameAvailable = true; f.Backend.HoldLaunch = false;
+            f.Preferences(true, replay: true); f.Playing(2);
+            Check(ReferenceEquals(f.Presented[1], f.Replies[1]) && f.Backend.Latest.Last.Text == "Detailed reply B." &&
+                f.Errors.Count == reported, "Explicit enable did not recover the retained latest reply after acknowledged failure retirement.");
+        }
+    }
+
+    private sealed class PaneFixture : IDisposable
+    {
+        internal readonly object Pane;
+        internal readonly ContentControl Host;
+        private readonly object factory;
+        private readonly IDisposable context;
+        private readonly MethodInfo present;
+
+        internal PaneFixture(Fixture view, object reply)
+        {
+            Type paneType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderToolWindow", true);
+            Type contextType = Assembly.Load(assembly.GetReferencedAssemblies().Single(a => a.Name == "Microsoft.VisualStudio.Threading"))
+                .GetType("Microsoft.VisualStudio.Threading.JoinableTaskContext", true);
+            context = (IDisposable)Activator.CreateInstance(contextType,
+                new object[] { Thread.CurrentThread, new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher) });
+            factory = contextType.GetProperty("Factory").GetValue(context);
+            // Exercise the production orchestration without constructing a VS-owned pane/frame.
+            Pane = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(paneType);
+            Host = (ContentControl)paneType.GetMethod("CreateNativeHost", Static).Invoke(null, new[] { view.View });
+            paneType.GetField("nativeHost", Members).SetValue(Pane, Host);
+            paneType.GetField("displayedReply", Members).SetValue(Pane, reply);
+            present = paneType.GetMethod("PresentOnMainThreadAsync", Members);
+        }
+
+        internal Task Present(object reply, Func<CancellationToken, Task<bool>> current, CancellationToken cancellation = default(CancellationToken)) =>
+            (Task)present.Invoke(Pane, new object[] { reply, current, cancellation, factory });
+
+        public void Dispose() { Host.Content = null; context.Dispose(); }
+    }
+
+    private static void PresentationOrchestration(object reply, object nextReply)
+    {
+        using (var f = new Fixture())
+        using (var pane = new PaneFixture(f, reply))
+        {
+            f.Seek(1, 8); f.Choose(true);
+            long operation = (long)Get(Owner(f.View), "Operation");
+            int checks = 0;
+            Await(pane.Present(reply, token => { checks++; return Task.FromResult(true); }));
+            Check(checks == 1 && ReferenceEquals(pane.Host.Content, f.View), "Retained reopening skipped validation or replaced its view.");
+            Check((long)Get(Owner(f.View), "Operation") == operation && Phase(f.View) == "Paused" &&
+                (bool)Get(Owner(f.View), "IsConcise") && Segment(f.View) == 0 && File.ReadAllText(f.Path) == "Concise" &&
+                f.Backend.Launches.Count == 0, "Retained reopening stopped/autoplayed or lost paused version/section preferences.");
+            Reject(() => Await(pane.Present(reply, token => Task.FromResult(false))), typeof(OperationCanceledException), "Retained stale-origin reopening");
+            Check(ReferenceEquals(pane.Host.Content, f.View) && (long)Get(Owner(f.View), "Operation") == operation,
+                "Stale-origin retained reopening mutated the current reader.");
+            using (var cancellation = new CancellationTokenSource())
+            {
+                Reject(() => Await(pane.Present(reply, token => { cancellation.Cancel(); return Task.FromResult(true); }, cancellation.Token)),
+                    typeof(OperationCanceledException), "Cancellation during retained origin validation");
+                Check(ReferenceEquals(pane.Host.Content, f.View) && Phase(f.View) == "Paused",
+                    "Cancelled retained reopening replaced or stopped the current reply.");
+            }
+        }
+
+        foreach (bool holdStop in new[] { true, false })
+        using (var f = new Fixture(backend: new FakeBackend { Configure = session => session.HoldCancel = holdStop }))
+        using (var pane = new PaneFixture(f, reply))
+        {
+            f.Start(); FakeSession old = f.Session;
+            var current = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            Task replacing = pane.Present(nextReply, token => current.Task);
+            if (!holdStop) PumpUntil(() => old.Disposals == 1);
+            Check(!replacing.IsCompleted, "Replacement did not wait for its pending Stop/origin validation.");
+            long retainingAt = (long)Get(Owner(f.View), "Operation");
+            Await(pane.Present(reply, token => Task.FromResult(true)));
+            old.CancelReady.TrySetResult(true); current.TrySetResult(true);
+            Reject(() => Await(replacing), typeof(OperationCanceledException), "Replacement superseded by retained reopening");
+            Check(ReferenceEquals(pane.Host.Content, f.View) && (long)Get(Owner(f.View), "Operation") == retainingAt &&
+                Phase(f.View) == "Stopped" && old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
+                "Retained reopening failed to supersede pending replacement or added another Stop/launch.");
+        }
+
+        foreach (string action in new[] { "hide", "version", "play", "dispose" })
+        using (var f = new Fixture(backend: new FakeBackend { Configure = session => session.HoldCancel = true }))
+        using (var pane = new PaneFixture(f, reply))
+        {
+            f.Start(); FakeSession old = f.Session; object owner = Owner(f.View);
+            bool entered = false; Task mutation = Task.CompletedTask;
+            Action reenter = () =>
+            {
+                if (entered || Phase(f.View) != "Stopped") return;
+                entered = true;
+                if (action == "hide") mutation = Call(f.View, "HideAsync", true);
+                else if (action == "version") mutation = Call(f.View, "ChooseVersionAsync", true);
+                else if (action == "play") mutation = Call(f.View, "TogglePlaybackAsync");
+                else ((IDisposable)f.View).Dispose();
+            };
+            EventInfo changed = ownerType.GetEvent("Changed", Members);
+            var parameter = System.Linq.Expressions.Expression.Parameter(ownerType);
+            Delegate handler = System.Linq.Expressions.Expression.Lambda(changed.EventHandlerType,
+                System.Linq.Expressions.Expression.Invoke(System.Linq.Expressions.Expression.Constant(reenter)), parameter).Compile();
+            changed.GetAddMethod(true).Invoke(owner, new object[] { handler });
+            try
+            {
+                Task replacing = pane.Present(nextReply, token => Task.FromResult(true));
+                Check(entered && !replacing.IsCompleted, "Stop did not synchronously exercise " + action + " reentrancy while retirement was pending.");
+                old.CancelReady.TrySetResult(true);
+                Reject(() => Await(replacing), typeof(OperationCanceledException), "Replacement after reentrant " + action);
+                Await(mutation);
+                Check(ReferenceEquals(pane.Host.Content, f.View) && old.Cancels == 1 && old.Disposals == 1,
+                    "Replacement overwrote reentrant " + action + " or lost exact old-session cleanup.");
+                Check(Phase(f.View) == (action == "version" ? "Paused" : action == "play" ? "Speaking" : action == "dispose" ? "Disposed" : "Stopped"),
+                    "Replacement discarded the newer " + action + " state.");
+                if (action == "version") Check(File.ReadAllText(f.Path) == "Concise", "Replacement lost the newer saved version.");
+                if (action == "hide") Check(f.Hides == 1, "Replacement lost the newer dismissal.");
+            }
+            finally { changed.GetRemoveMethod(true).Invoke(owner, new object[] { handler }); old.CancelReady.TrySetResult(true); }
+        }
+    }
+
     // SDK packages are build prerequisites, not new test dependencies. Resolve only already-provisioned assemblies.
     internal static Assembly ResolveSdk(object sender, ResolveEventArgs args)
     {
-        string name = new AssemblyName(args.Name).Name;
-        if (!name.StartsWith("Microsoft.VisualStudio", StringComparison.Ordinal) && !name.StartsWith("Microsoft.ServiceHub", StringComparison.Ordinal)) return null;
+        var requested = new AssemblyName(args.Name);
+        string name = requested.Name;
+        bool transitive = new[] { "System.Memory", "System.Buffers", "System.Runtime.CompilerServices.Unsafe",
+            "System.Threading.Tasks.Extensions", "System.Numerics.Vectors" }.Contains(name, StringComparer.Ordinal);
+        if (!transitive && !name.StartsWith("Microsoft.VisualStudio", StringComparison.Ordinal) &&
+            !name.StartsWith("Microsoft.ServiceHub", StringComparison.Ordinal)) return null;
         string package = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages", name.ToLowerInvariant());
         if (!Directory.Exists(package)) return null;
         foreach (string version in Directory.GetDirectories(package).OrderByDescending(p => p, StringComparer.Ordinal))
-            foreach (string target in new[] { "net472", "net48", "net45", "netstandard2.0", "net20" })
+            foreach (string target in new[] { "net472", "net48", "net462", "net461", "net46", "net45", "netstandard2.0", "net20" })
             {
                 string path = Path.Combine(version, "lib", target, name + ".dll");
-                if (File.Exists(path)) return Assembly.LoadFrom(path);
+                if (!File.Exists(path)) continue;
+                if (transitive && !string.Equals(AssemblyName.GetAssemblyName(path).FullName, requested.FullName,
+                    StringComparison.OrdinalIgnoreCase)) continue;
+                return Assembly.LoadFrom(path);
             }
         return null;
     }

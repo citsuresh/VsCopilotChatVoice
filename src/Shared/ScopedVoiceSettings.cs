@@ -13,8 +13,9 @@ using ReadAlongTrial;
 namespace VsCopilotChatVoice.Settings;
 
 internal enum SettingOrigin { BuiltIn, Global, Solution, Window }
-internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey }
+internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey, QueuePolicy }
 internal enum HoldGestureKey { LeftCtrl, RightCtrl }
+internal enum VoiceReplyQueuePolicy { FinishCurrentThenLatest, SwitchImmediatelyToLatest, ReadEveryReplyInOrder }
 
 internal readonly struct EffectiveSetting<T>
 {
@@ -38,11 +39,12 @@ internal sealed class VoiceOverrides
     internal string? PillColor { get; }
     internal int? PillTransparency { get; }
     internal HoldGestureKey? HoldKey { get; }
+    internal VoiceReplyQueuePolicy? QueuePolicy { get; }
 
     internal VoiceOverrides(bool? speakerEnabled = null, bool? concise = null,
         string? voiceName = null, int? rate = null, int? volume = null, int? audioPolicy = null,
         int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null,
-        HoldGestureKey? holdKey = null)
+        HoldGestureKey? holdKey = null, VoiceReplyQueuePolicy? queuePolicy = null)
     {
         if (voiceName != null && (voiceName.Length > 256 || voiceName.Any(char.IsControl) ||
             !string.Equals(voiceName, voiceName.Trim(), StringComparison.Ordinal)))
@@ -65,6 +67,8 @@ internal sealed class VoiceOverrides
             throw new ArgumentOutOfRangeException(nameof(pillTransparency));
         if (holdKey.HasValue && !Enum.IsDefined(typeof(HoldGestureKey), holdKey.Value))
             throw new ArgumentOutOfRangeException(nameof(holdKey));
+        if (queuePolicy.HasValue && !Enum.IsDefined(typeof(VoiceReplyQueuePolicy), queuePolicy.Value))
+            throw new ArgumentOutOfRangeException(nameof(queuePolicy));
         SpeakerEnabled = speakerEnabled;
         Concise = concise;
         VoiceName = voiceName;
@@ -77,6 +81,7 @@ internal sealed class VoiceOverrides
         PillColor = pillColor;
         PillTransparency = pillTransparency;
         HoldKey = holdKey;
+        QueuePolicy = queuePolicy;
     }
 
     internal const int MinimumPillTransparency = 0;
@@ -107,6 +112,7 @@ internal sealed class EffectiveVoiceSettings
     internal EffectiveSetting<string> PillColor { get; }
     internal EffectiveSetting<int> PillTransparency { get; }
     internal EffectiveSetting<HoldGestureKey> HoldKey { get; }
+    internal EffectiveSetting<VoiceReplyQueuePolicy> QueuePolicy { get; }
 
     internal EffectiveVoiceSettings(VoiceOverrides global, VoiceOverrides solution, VoiceOverrides window)
     {
@@ -122,6 +128,7 @@ internal sealed class EffectiveVoiceSettings
         Theme = Resolve(0, global.Theme, solution.Theme, window.Theme);
         FontSize = Resolve(13, global.FontSize, solution.FontSize, window.FontSize);
         HoldKey = Resolve(HoldGestureKey.LeftCtrl, global.HoldKey, solution.HoldKey, window.HoldKey);
+        QueuePolicy = Resolve(VoiceReplyQueuePolicy.FinishCurrentThenLatest, global.QueuePolicy, solution.QueuePolicy, window.QueuePolicy);
         PillTransparency = Resolve(VoiceOverrides.DefaultPillTransparency, global.PillTransparency, solution.PillTransparency, window.PillTransparency);
         PillColor = window.PillColor != null ? new EffectiveSetting<string>(window.PillColor, SettingOrigin.Window) :
             solution.PillColor != null ? new EffectiveSetting<string>(solution.PillColor, SettingOrigin.Solution) :
@@ -173,7 +180,8 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.FontSize) ? values.FontSize : current.FontSize,
             fields.Contains(VoiceSetting.PillColor) ? values.PillColor : current.PillColor,
             fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency,
-            fields.Contains(VoiceSetting.HoldKey) ? values.HoldKey : current.HoldKey);
+            fields.Contains(VoiceSetting.HoldKey) ? values.HoldKey : current.HoldKey,
+            fields.Contains(VoiceSetting.QueuePolicy) ? values.QueuePolicy : current.QueuePolicy);
     }
 
     internal bool IsSpeakerOnly => fields.Count == 1 && fields.Contains(VoiceSetting.SpeakerEnabled);
@@ -196,7 +204,7 @@ internal sealed class ScopedSettingsStore
     private readonly string root;
     private readonly string legacyPath;
     private readonly bool importLegacy;
-    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey" };
+    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey", "queuePolicy" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
@@ -311,7 +319,7 @@ internal sealed class ScopedSettingsStore
                     audioPolicy == null ? null : XmlConvert.ToInt32(audioPolicy), duckPercent == null ? null : XmlConvert.ToInt32(duckPercent),
                     theme == null ? null : XmlConvert.ToInt32(theme), fontSize == null ? null : XmlConvert.ToInt32(fontSize),
                                         reader.GetAttribute("pillColor"), pillTransparency == null ? null : XmlConvert.ToInt32(pillTransparency),
-                    ParseHoldKey(reader.GetAttribute("holdKey")));
+                    ParseHoldKey(reader.GetAttribute("holdKey")), ParseQueuePolicy(reader.GetAttribute("queuePolicy")));
                 bool empty = reader.IsEmptyElement;
                 reader.ReadStartElement();
                 if (!empty) reader.ReadEndElement();
@@ -331,6 +339,15 @@ internal sealed class ScopedSettingsStore
         "LeftCtrl" => HoldGestureKey.LeftCtrl,
         "RightCtrl" => HoldGestureKey.RightCtrl,
         _ => throw new InvalidDataException("Invalid stored hold key.")
+    };
+
+    private static VoiceReplyQueuePolicy? ParseQueuePolicy(string? value) => value switch
+    {
+        null => null,
+        "FinishCurrentThenLatest" => VoiceReplyQueuePolicy.FinishCurrentThenLatest,
+        "SwitchImmediatelyToLatest" => VoiceReplyQueuePolicy.SwitchImmediatelyToLatest,
+        "ReadEveryReplyInOrder" => VoiceReplyQueuePolicy.ReadEveryReplyInOrder,
+        _ => throw new InvalidDataException("Invalid stored reply queue policy.")
     };
 
     private static void Save(string path, VoiceScopeSnapshot snapshot)
@@ -362,6 +379,7 @@ internal sealed class ScopedSettingsStore
                     if (values.PillColor != null) writer.WriteAttributeString("pillColor", values.PillColor);
                     if (values.PillTransparency.HasValue) writer.WriteAttributeString("pillTransparency", XmlConvert.ToString(values.PillTransparency.Value));
                     if (values.HoldKey.HasValue) writer.WriteAttributeString("holdKey", values.HoldKey.Value.ToString());
+                    if (values.QueuePolicy.HasValue) writer.WriteAttributeString("queuePolicy", values.QueuePolicy.Value.ToString());
                     writer.WriteEndElement();
                     writer.Flush();
                     stream.Flush(true);

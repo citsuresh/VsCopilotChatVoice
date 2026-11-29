@@ -142,10 +142,10 @@ internal static class ReaderReplyBindingRegressionTests
         Check(entry.Starts.Last() == "four" && entry.Calls[entry.Calls.Count - 2] == "stop", "Immediate policy started before acknowledged stop.");
         runtime.Policy.Driver.Pause();
         source.Emit(Input(source.Origin, "five"));
-        Check(entry.Starts.Last() == "four" && !entry.Playing && runtime.Policy.Driver.Phase == ReplyPlaybackPhase.Stopped,
-            "Immediate policy did not stop a paused reply while retaining the pause latch.");
-        runtime.Policy.Driver.Resume(); entry.Complete();
-        Check(entry.Starts.Last() == "five", "Paused pending reply did not resume in policy order.");
+        // A newer reply ends the user pause: the paused reading is stopped and the new reply is read.
+        Check(entry.Starts.Last() == "five" && entry.Playing && runtime.Policy.Driver.Phase == ReplyPlaybackPhase.Playing,
+            "A new reply did not end the user pause and start under the immediate policy.");
+        entry.Complete();
         var lateSource = source.Saved; var lateEntry = entry.Saved;
         runtime.Dispose(); runtime.Tick();
         Check(source.Subscribers == 0 && entry.Subscribers == 0 && runtime.Policy.Driver.IsClosed, "Close did not detach after acknowledged stop.");

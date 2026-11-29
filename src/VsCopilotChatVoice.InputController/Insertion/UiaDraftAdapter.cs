@@ -63,6 +63,13 @@ internal interface IUiaComposerObserver
     UiaComposerObservation? Observe(CommitOrigin origin);
 }
 
+// Optional: an observer that can re-read the already identified composer right after a write without searching the window again
+// (no second-input check, no button state). Used only for the read-back that proves the text arrived; observers without it get a full read.
+internal interface IUiaWriteVerificationObserver
+{
+    UiaComposerObservation? ObserveAfterWrite(CommitOrigin origin);
+}
+
 internal sealed class UiaMutationGuard
 {
     internal UiaMutationGuard(UiaMechanism mechanism, CommitOrigin origin, Guid instanceId, int processId,
@@ -477,7 +484,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         {
             if (attempt > 0) pause(options.ReadBackInterval);
             UiaComposerObservation? obs;
-            try { obs = observer.Observe(ctx.Origin); }
+            try { obs = observer is IUiaWriteVerificationObserver quick ? quick.ObserveAfterWrite(ctx.Origin) : observer.Observe(ctx.Origin); }
             catch (Exception) { last = UiaRefusal.ReadBackUnavailable; continue; }
             if (obs == null) { last = UiaRefusal.ReadBackUnavailable; continue; }
             UiaRefusal state = IdentityAndState(obs, ctx.Origin, ctx, ctx.AllowBusy);

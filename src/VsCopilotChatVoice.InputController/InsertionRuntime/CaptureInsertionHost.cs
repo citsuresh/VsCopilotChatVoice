@@ -198,7 +198,7 @@ internal sealed class ProviderInsertionAdapter : IInsertionAdapter
             if (refusal == UiaProviderRefusal.RevisionChanged && provider.LastSendDetail.Length != 0 && !loggedSendState)
             { loggedSendState = true; report("insertion-send-state:" + provider.LastSendDetail); }
             UiaPasteReport paste = provider.LastPaste;
-            if (paste.TypedFallback && !loggedTyping) { loggedTyping = true; report("insertion-typed-fallback:" + paste.Stage + ":verified=" + paste.DraftVerified + " chars=" + paste.TypedCharacters + " typeMs=" + paste.TypeMilliseconds + " verifyMs=" + paste.VerifyMilliseconds + " verifyReads=" + paste.VerifyReads); }
+            if (paste.TypedFallback && !loggedTyping) { loggedTyping = true; report("insertion-typed-fallback:" + paste.Stage + ":verified=" + paste.DraftVerified + " chars=" + paste.TypedCharacters + " typeMs=" + paste.TypeMilliseconds + " verifyMs=" + paste.VerifyMilliseconds + " verifyReads=" + paste.VerifyReads + " lastFullRead=" + provider.LastReadTiming); }
             lastLogged = refusal;
             return refusal;
         }

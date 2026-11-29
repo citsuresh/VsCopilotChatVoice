@@ -476,7 +476,7 @@ internal sealed class UiaChatProvider : IDisposable
 
     private static Reading Refused(UiaProviderRefusal reason) => new Reading { Refusal = reason };
 
-    private Reading ReadOnWorker(bool probe)
+    private Reading ReadOnWorker(bool probe, bool skipSearch = false)
     {
         if (!desktop.TryGetWindowOwner(window, out int pid)) return Refused(UiaProviderRefusal.WindowGone);
         if (pid != ownerProcessId) return Refused(UiaProviderRefusal.OwnerPidMismatch);
@@ -484,18 +484,26 @@ internal sealed class UiaChatProvider : IDisposable
             return Refused(UiaProviderRefusal.OwnerProcessChanged);
         if (stale) return Refused(UiaProviderRefusal.ElementStale);
 
-        UiaTreeFind find;
-        // Once the prompt box is bound, re-reads search only its chat panel when the tree supports it; binding always uses a full search.
-        try { find = bound != null && tree is IUiaScopedTree scopedTree ? scopedTree.FindScoped(window, options.InputName, buttonNames) : tree.Find(window, options.InputName, buttonNames); }
-        catch (Exception) { return Refused(UiaProviderRefusal.ReadFailed); }
+        readCheckpoint[0] = Environment.TickCount;
+        // skipSearch (only the read-back right after a write, only once bound): the bound element is read directly, with all its identity checks,
+        // but the window is not searched again, so a second input and the button state are not re-examined; the chat state of the last full read is kept.
+        bool searched = !(skipSearch && bound != null);
+        UiaTreeFind find = null!;
+        if (searched)
+        {
+            // Once the prompt box is bound, re-reads search only its chat panel when the tree supports it; binding always uses a full search.
+            try { find = bound != null && tree is IUiaScopedTree scopedTree ? scopedTree.FindScoped(window, options.InputName, buttonNames) : tree.Find(window, options.InputName, buttonNames); }
+            catch (Exception) { return Refused(UiaProviderRefusal.ReadFailed); }
+        }
 
         var visible = new List<IUiaElement>();
-        foreach (IUiaElement candidate in find.Inputs)
+        if (searched) foreach (IUiaElement candidate in find.Inputs)
         {
             try { if (!candidate.IsOffscreen) visible.Add(candidate); }
             catch (Exception) { /* a vanished candidate is simply not a candidate */ }
         }
 
+        readCheckpoint[1] = Environment.TickCount;
         var reading = new Reading { InputCandidates = visible.Count };
         IUiaElement element;
         if (bound == null)
@@ -553,6 +561,7 @@ internal sealed class UiaChatProvider : IDisposable
             }
             else obs.ReadOnly = null;
 
+            readCheckpoint[2] = Environment.TickCount;
             string? text = null;
             bool complete = false;
             if (element.SupportsValue)
@@ -568,6 +577,7 @@ internal sealed class UiaChatProvider : IDisposable
             }
             obs.Text = text;
             obs.TextComplete = complete;
+            readCheckpoint[3] = Environment.TickCount;
             if (probe && element.SupportsValue && element.SupportsText && text != null)
             {
                 UiaTextRead second = element.ReadText(UiaDraftHelper.MaximumDraftLength + 1);
@@ -592,11 +602,46 @@ internal sealed class UiaChatProvider : IDisposable
             return Refused(UiaProviderRefusal.ElementStale);
         }
 
-        DescribeButtons(find, reading, obs);
+        readCheckpoint[4] = Environment.TickCount;
+        if (searched)
+        {
+            DescribeButtons(find, reading, obs);
+            lastResponding = obs.Responding;
+        }
+        else obs.Responding = lastResponding;
         obs.ForegroundWindow = desktop.ForegroundWindow();
+        readCheckpoint[5] = Environment.TickCount;
         obs.Trusted = true;
         reading.Observation = obs;
         return reading;
+    }
+
+    // Content-free milliseconds of the last full read, split into: search for the input and buttons, the input's properties, reading its text,
+    // caret and revision, and describing the buttons. Only for the diagnostic log.
+    private readonly int[] readCheckpoint = new int[6];
+    private bool? lastResponding;
+    internal string LastReadTiming =>
+        "readMs[find=" + unchecked(readCheckpoint[1] - readCheckpoint[0]) + " props=" + unchecked(readCheckpoint[2] - readCheckpoint[1]) +
+        " text=" + unchecked(readCheckpoint[3] - readCheckpoint[2]) + " caret=" + unchecked(readCheckpoint[4] - readCheckpoint[3]) +
+        " buttons=" + unchecked(readCheckpoint[5] - readCheckpoint[4]) + "]";
+
+    // A lighter read for polling the draft right after text was typed: no search of the window, no properties, caret or buttons; only the
+    // bound input's identity and its text. The bound element was fully verified immediately before the keys went out, and the full read-back
+    // that follows re-verifies everything; this only waits for the typed text to appear. Null when the text cannot be read.
+    private (string? Text, bool Complete)? ReadBoundTextLight()
+    {
+        if (bound == null || stale) return null;
+        try
+        {
+            if (!desktop.TryGetWindowOwner(window, out int pid) || pid != ownerProcessId) return null;
+            IUiaElement element = bound;
+            if (!string.Equals(element.RuntimeKey, boundKey, StringComparison.Ordinal)) return null;
+            if (element.SupportsValue) { string? value = element.ReadValue(); return (value, value != null); }
+            if (!element.SupportsText) return null;
+            UiaTextRead read = element.ReadText(UiaDraftHelper.MaximumDraftLength + 1);
+            return (read.Text, read.Text != null && read.Complete);
+        }
+        catch (Exception) { return null; }
     }
 
     private Reading Ambiguous(Reading reading, int pid, long ticks, string promptId)
@@ -676,7 +721,7 @@ internal sealed class UiaChatProvider : IDisposable
 
     // ---- Observer ------------------------------------------------------------------------------------------
 
-    private sealed class ChatObserver : IUiaComposerObserver
+    private sealed class ChatObserver : IUiaComposerObserver, IUiaWriteVerificationObserver
     {
         private readonly UiaChatProvider owner;
         internal ChatObserver(UiaChatProvider owner) => this.owner = owner;
@@ -698,6 +743,25 @@ internal sealed class UiaChatProvider : IDisposable
             }
             owner.Note(reading.Refusal);
             // An ambiguous composer still yields an observation so the adapter reports PromptNotUnique, not a vague fault.
+            return reading.Observation;
+        }
+
+        public UiaComposerObservation? ObserveAfterWrite(CommitOrigin requested)
+        {
+            if (requested == null) throw new ArgumentNullException(nameof(requested));
+            if (!owner.origin.Equals(requested))
+            {
+                owner.Note(UiaProviderRefusal.IdentityMismatch);
+                return null;
+            }
+            Reading reading;
+            try { reading = Unwrap(() => owner.worker.Run(() => owner.ReadOnWorker(false, true), owner.options.OperationTimeout)); }
+            catch (UiaProviderException ex)
+            {
+                owner.Note(ex.Reason);
+                return null;
+            }
+            owner.Note(reading.Refusal);
             return reading.Observation;
         }
     }
@@ -1038,13 +1102,11 @@ internal sealed class UiaChatProvider : IDisposable
         {
             if (attempt > 0) s.Sleep(s.VerifyInterval);
             report.VerifyReads = attempt + 1;
-            Reading reading;
-            try { reading = ReadOnWorker(false); }
-            catch (Exception) { continue; }
-            UiaComposerObservation? obs = reading.Observation;
-            if (obs == null || reading.Element == null || obs.Text == null || !obs.TextComplete) continue;
-            if (string.Equals(obs.Text, expected, StringComparison.Ordinal)) { verified = true; break; }
-            if (!(obs.Text.Length < expected.Length && expected.StartsWith(obs.Text, StringComparison.Ordinal) && obs.Text.StartsWith(baseline, StringComparison.Ordinal))) break;
+            (string? Text, bool Complete)? lightRead = ReadBoundTextLight();
+            if (lightRead == null || lightRead.Value.Text == null || !lightRead.Value.Complete) continue;
+            string current = lightRead.Value.Text;
+            if (string.Equals(current, expected, StringComparison.Ordinal)) { verified = true; break; }
+            if (!(current.Length < expected.Length && expected.StartsWith(current, StringComparison.Ordinal) && current.StartsWith(baseline, StringComparison.Ordinal))) break;
         }
         report.VerifyMilliseconds = unchecked(Environment.TickCount - verifyStart);
         report.DraftVerified = verified;
@@ -1100,13 +1162,10 @@ internal sealed class UiaChatProvider : IDisposable
         for (int attempt = 0; attempt < s.VerifyAttempts; attempt++)
         {
             if (attempt > 0) s.Sleep(s.VerifyInterval);
-            Reading reading;
-            try { reading = ReadOnWorker(false); }
-            catch (Exception) { continue; }
-            UiaComposerObservation? obs = reading.Observation;
-            if (obs == null || reading.Element == null || obs.Text == null || !obs.TextComplete) continue;
-            if (string.Equals(obs.Text, expected, StringComparison.Ordinal)) return true;
-            if (!string.Equals(obs.Text, pending, StringComparison.Ordinal)) return false;
+            (string? Text, bool Complete)? lightRead = ReadBoundTextLight();
+            if (lightRead == null || lightRead.Value.Text == null || !lightRead.Value.Complete) continue;
+            if (string.Equals(lightRead.Value.Text, expected, StringComparison.Ordinal)) return true;
+            if (!string.Equals(lightRead.Value.Text, pending, StringComparison.Ordinal)) return false;
         }
         return false;
     }

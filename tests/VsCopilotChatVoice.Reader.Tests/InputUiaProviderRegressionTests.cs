@@ -391,6 +391,15 @@ internal static class InputUiaProviderRegressionTests
             var other = new CommitOrigin(Guid.NewGuid(), "uia-provider-other", Guid.NewGuid());
             Check(rig.Provider.Observer.Observe(other) == null && rig.Provider.LastRefusal == UiaProviderRefusal.IdentityMismatch, "A different origin was observed.");
             Check(rig.Tree.Finds == finds, "A different origin triggered UI work.");
+
+            // The read-back right after a write reads the bound input directly: no new window search, same text/revision/state.
+            var quick = (IUiaWriteVerificationObserver)rig.Provider.Observer;
+            rig.Input.Text = UserText + "x";
+            UiaComposerObservation after = quick.ObserveAfterWrite(rig.Origin);
+            Check(rig.Tree.Finds == finds, "The read-back after a write searched the window again.");
+            Check(after != null && after.Text == UserText + "x" && after.Revision == 3 && after.Responding == false && after.Trusted == true &&
+                after.PromptUnique == true && after.Focused == true && after.ForegroundWindow == Win, "The read-back after a write lost state.");
+            Check(quick.ObserveAfterWrite(other) == null && rig.Provider.LastRefusal == UiaProviderRefusal.IdentityMismatch, "A different origin was read back.");
         }
 
         using (var rig = new Rig())

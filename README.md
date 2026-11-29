@@ -3,7 +3,7 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
-## Current candidate: 0.5.82 (installed in Exp; manual acceptance largely done, 2026-11-29)
+## Current candidate: 0.5.84 (installed in Exp; manual acceptance largely done, 2026-11-29)
 
 This candidate replaces the 0.5.44 state below. Everything runs in the experimental (Exp) instance only; nothing is installed in the
 main Visual Studio instance and nothing is pushed. Speech synthesis, microphone/computer-audio capture and transcription stay in

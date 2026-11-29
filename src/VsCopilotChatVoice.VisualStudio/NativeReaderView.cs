@@ -223,6 +223,40 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     internal bool IsDisposed { get { Dispatcher.VerifyAccess(); return disposed; } }
     private List<Segment> Segments => detailed;
 
+    // Streaming: a reply handed over before it was finished. Blocks appended later are added to the document and read in turn.
+    private bool streamBegun;
+    private int streamApplied;
+    internal bool StreamBegun { get { Dispatcher.VerifyAccess(); return streamBegun; } }
+    internal int StreamApplied { get { Dispatcher.VerifyAccess(); return streamApplied; } }
+
+    internal void BeginStream()
+    {
+        Dispatcher.VerifyAccess();
+        if (disposed || streamBegun) return;
+        streamBegun = true;
+        controller.BeginStream();
+    }
+
+    internal void AppendBlocks(IReadOnlyList<ReplyBlock> blocks)
+    {
+        Dispatcher.VerifyAccess();
+        if (disposed || !streamBegun || blocks == null || blocks.Count == 0) return;
+        var added = new List<Segment>();
+        foreach (ReplyBlock block in blocks) added.Add(DocumentBuilder.Add(detailedDocument, block.Id, block.Kind, block.Text, block.Number));
+        detailed.AddRange(added);
+        streamApplied += blocks.Count;
+        controller.AppendSegments(added);
+        ApplyResolvedDocumentColors();
+        Refresh();
+    }
+
+    internal void EndStream()
+    {
+        Dispatcher.VerifyAccess();
+        if (disposed || !streamBegun) return;
+        controller.EndStream();
+    }
+
     private static FlowDocument NewDocument() => new FlowDocument
     { PagePadding = new Thickness(4), FontFamily = new FontFamily("Segoe UI"), FontSize = 13, ColumnWidth = double.PositiveInfinity };
     private static List<Segment> Load(FlowDocument document, string fixture, bool plainText = false)
@@ -431,7 +465,23 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         Label(follow, following ? "Following speech" : "Follow speech");
         Refresh();
     }
-    private void Follow() { if (following && highlighted != null) highlighted.BringIntoView(); }
+    // Keeps the word being read in view. Run.BringIntoView does not reliably scroll inside a paragraph taller than the viewport (a long
+    // paragraph kept highlighting words below the visible area), so the word's own rectangle is measured and the text scrolled to it,
+    // leaving it a little below the top. Scrolling by code does not suspend Follow (only the wheel and scroll bar do).
+    private void Follow()
+    {
+        if (!following || highlighted == null) return;
+        try
+        {
+            Rect word = highlighted.ContentStart.GetCharacterRect(LogicalDirection.Forward);
+            double view = reader.ViewportHeight;
+            if (word.IsEmpty || double.IsNaN(word.Top) || view <= 0) { highlighted.BringIntoView(); return; }
+            double margin = Math.Min(48, view / 4);
+            if (word.Top >= margin * 0.5 && word.Bottom <= view - margin * 0.5) return;
+            reader.ScrollToVerticalOffset(Math.Max(0, reader.VerticalOffset + word.Top - margin));
+        }
+        catch (InvalidOperationException) { highlighted.BringIntoView(); }
+    }
     private void OnChanged(ReaderPlaybackController owner) { Dispatcher.VerifyAccess(); if (!disposed) Refresh(); }
     private void Refresh()
     {

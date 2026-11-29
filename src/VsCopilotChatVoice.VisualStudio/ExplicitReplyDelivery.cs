@@ -29,6 +29,9 @@ internal sealed class ExplicitReplyDelivery : IDisposable
     private readonly ExplicitReplyServer server;
     private readonly Action<Exception> report;
     private bool disposed;
+    // Reply IDs this process handed over while the chat was still writing them (bounded; UI thread only).
+    private readonly System.Collections.Generic.List<string> streamed = new System.Collections.Generic.List<string>();
+    private const int MaxStreamedIds = 16;
 
     internal Guid InstanceId => metadata.InstanceId;
     internal event Action<ExplicitReplySelection>? Added;
@@ -42,6 +45,7 @@ internal sealed class ExplicitReplyDelivery : IDisposable
         this.metadata = metadata ?? throw new ArgumentNullException(nameof(metadata));
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         inbox = new ExplicitReplyInbox(metadata.InstanceId);
+        inbox.StreamedReply = id => streamed.Contains(id);
         try { server = new ExplicitReplyServer(ExplicitReplyProtocol.PipeName(Process.GetCurrentProcess().Id), metadata.InstanceId, ReceiveAsync, report); }
         catch { inbox.Dispose(); throw; }
         _ = server.Completion.ContinueWith(task => report(task.Exception!.GetBaseException()), CancellationToken.None,
@@ -93,6 +97,19 @@ internal sealed class ExplicitReplyDelivery : IDisposable
 
     // Hands a reply observed inside this process to the same admission path a delivered reply takes (same target checks, same inbox).
     internal Task<string> SubmitAsync(ExplicitReplyRequest request, CancellationToken cancellation) => ReceiveAsync(request, cancellation);
+
+    // The first part of a reply the chat is still writing (streamed read aloud): admitted while the chat is responding. In-process only.
+    internal async Task<string> SubmitStreamingAsync(ExplicitReplyRequest request, CancellationToken cancellation)
+    {
+        if (request == null) throw new ArgumentNullException(nameof(request));
+        await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
+        if (!streamed.Contains(request.ReplyId))
+        {
+            if (streamed.Count == MaxStreamedIds) streamed.RemoveAt(0);
+            streamed.Add(request.ReplyId);
+        }
+        return await ReceiveAsync(request, cancellation);
+    }
 
     internal Task<BridgeTarget[]> TargetsAsync(CancellationToken cancellation) => metadata.CaptureAsync(cancellation, report);
 

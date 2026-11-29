@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
 using System.Threading;
@@ -24,6 +25,7 @@ internal sealed class ReplyMonitor : IDisposable
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(300);
     private static readonly TimeSpan RediscoverInterval = TimeSpan.FromSeconds(3);
     private readonly ExplicitReplyDelivery delivery;
+    private readonly ReplyStreamRegistry streams;
     private readonly Action<string> log;
     private readonly Action<Exception> report;
     private readonly CancellationToken lifetime;
@@ -50,9 +52,24 @@ internal sealed class ReplyMonitor : IDisposable
     private bool delivering;
     private bool disposed;
 
-    internal ReplyMonitor(ExplicitReplyDelivery delivery, Action<string> log, Action<Exception> report, CancellationToken lifetime)
+    // Streaming: while the chat is still writing a reply, its finished paragraphs are handed to the Reader as one reply that grows. The first
+    // paragraphs go through the normal admission path; later ones are appended through the stream registry; the stream is closed when the
+    // reply is finished. A reply that could not be streamed is delivered whole when it is finished, as before.
+    private static readonly TimeSpan StreamStallLimit = TimeSpan.FromSeconds(20);
+    private string? streamId;
+    private readonly List<ReplyBlock> streamSent = new List<ReplyBlock>();
+    private DateTime streamGrewAt;
+    private bool streamMismatch;
+    private bool streamFailed;
+    // Only a reply written after a new question is streamed: armed when a newer turn is seen after the last finished reply, or when the reply's
+    // first paragraph differs from that reply's (so the reply already on screen is never streamed as a new one).
+    private bool streamArmed;
+    private string? lastFinishedFirst;
+
+    internal ReplyMonitor(ExplicitReplyDelivery delivery, ReplyStreamRegistry streams, Action<string> log, Action<Exception> report, CancellationToken lifetime)
     {
         this.delivery = delivery ?? throw new ArgumentNullException(nameof(delivery));
+        this.streams = streams ?? throw new ArgumentNullException(nameof(streams));
         this.log = log ?? throw new ArgumentNullException(nameof(log));
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         this.lifetime = lifetime;
@@ -81,6 +98,7 @@ internal sealed class ReplyMonitor : IDisposable
 
     private void Stop()
     {
+        EndStream("monitor stopped");
         DispatcherTimer? old = timer;
         timer = null; chat = null;
         if (old == null) return;
@@ -116,6 +134,7 @@ internal sealed class ReplyMonitor : IDisposable
             if (!ReferenceEquals(list, observedList) || !ReferenceEquals(list.DataContext, observedContext))
             {
                 if (observedList != null) log("reply monitor: the chat was switched; replies already shown in it are not read");
+                EndStream("chat switched");
                 observedList = list; observedContext = list.DataContext;
                 needBaseline = true; settleKey = null; settleCount = 0; sawResponding = false;
             }
@@ -133,10 +152,23 @@ internal sealed class ReplyMonitor : IDisposable
                 sawResponding = false;
                 string key = snapshot == null ? "none" : ReplyCompletionTracker.Identity(snapshot.Text) + "|" + snapshot.LaterTurns;
                 if (key == settleKey) settleCount++; else { settleKey = key; settleCount = 1; }
-                if (settleCount >= SettleLooks) { needBaseline = false; log("reply monitor baseline taken; replies already on screen are not read"); }
+                if (settleCount >= SettleLooks)
+                {
+                    needBaseline = false;
+                    lastFinishedFirst = FirstBlock(snapshot?.Text);
+                    streamArmed = false; streamFailed = false;
+                    log("reply monitor baseline taken; replies already on screen are not read");
+                }
                 return;
             }
             if (responding == true) sawResponding = true;
+            if (snapshot != null && snapshot.LaterTurns > 0)
+            {
+                // A newer question: whatever was streaming has ended, and the next reply may be streamed.
+                EndStream("newer turn");
+                streamArmed = true; streamFailed = false;
+            }
+            if (Streamed(snapshot, responding)) return;
             ChatReplySnapshot? reply = tracker.Observe(snapshot, responding == true);
             if (reply == null) return;
             if (!sawResponding)
@@ -144,7 +176,11 @@ internal sealed class ReplyMonitor : IDisposable
                 log("reply monitor skipped a reply that appeared without the chat responding (an older chat or a reload), chars=" + reply.Text.Length);
                 return;
             }
+            if (streamId != null && responding != false) { tracker.Unoffer(reply); return; }
             sawResponding = false;
+            lastFinishedFirst = FirstBlock(reply.Text);
+            streamArmed = false; streamFailed = false;
+            if (streamId != null) { FinishStream(reply.Text); return; }
             log("reply monitor offers a finished reply chars=" + reply.Text.Length);
             delivering = true;
             ThreadHelper.JoinableTaskFactory.RunAsync(() => DeliverAsync(reply)).FileAndForget("vscopilotchatvoice/reply-monitor");
@@ -189,6 +225,111 @@ internal sealed class ReplyMonitor : IDisposable
             delivering = false;
             if (outcome != "logged" && outcome != "Failed") log("reply monitor did not deliver: " + outcome);
         }
+    }
+
+    private static string? FirstBlock(string? text)
+    {
+        ReplyBlock[] blocks = ReplyBlockConverter.Convert(text);
+        return blocks.Length == 0 ? null : blocks[0].Text;
+    }
+
+    // Streams the reply being written. Returns true when this look started a stream (its delivery is in flight).
+    private bool Streamed(ChatReplySnapshot? snapshot, bool? responding)
+    {
+        if (snapshot == null || snapshot.LaterTurns != 0 || !sawResponding) return false;
+        if (streamId != null)
+        {
+            if (streamMismatch) return false;
+            ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, snapshot.Text, false, out ReplyBlock[] add);
+            if (step == ReplyStreamStep.Append)
+            {
+                if (streams.Append(streamId, add))
+                {
+                    streamSent.AddRange(add); streamGrewAt = DateTime.UtcNow;
+                    log("reply monitor streamed blocks=" + add.Length + " total=" + streamSent.Count);
+                }
+                else { streamMismatch = true; streams.Close(streamId); log("reply monitor stopped streaming: the Reader stream is full or closed"); }
+            }
+            else if (step == ReplyStreamStep.Mismatch)
+            {
+                streamMismatch = true; streams.Close(streamId);
+                log("reply monitor stopped streaming: earlier paragraphs changed; the rest of this reply is not read");
+            }
+            else if (responding != true && DateTime.UtcNow - streamGrewAt > StreamStallLimit)
+                EndStream("no growth for " + StreamStallLimit.TotalSeconds + " s");
+            return false;
+        }
+        if (streamFailed || responding != true) return false;
+        if (!streamArmed)
+        {
+            string? first = FirstBlock(snapshot.Text);
+            if (first == null || first == lastFinishedFirst) return false;
+            streamArmed = true;
+        }
+        if (ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), snapshot.Text, false, out ReplyBlock[] head) != ReplyStreamStep.Append) return false;
+        delivering = true;
+        ThreadHelper.JoinableTaskFactory.RunAsync(() => StartStreamAsync(head)).FileAndForget("vscopilotchatvoice/reply-monitor-stream");
+        return true;
+    }
+
+    private async Task StartStreamAsync(ReplyBlock[] head)
+    {
+        string id = "uia-s-" + ReplyCompletionTracker.Identity(Guid.NewGuid().ToString("N")).Substring(0, 26);
+        string outcome = "Failed";
+        try
+        {
+            Stopwatch clock = Stopwatch.StartNew();
+            BridgeTarget[] targets = await delivery.TargetsAsync(lifetime);
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(lifetime);
+            BridgeTarget? target = targets.Length == 1 ? targets[0] : null;
+            if (target == null || target.Status != "Observed" || target.Trusted != true || target.ReadOnly != false) { outcome = "NoEligibleTarget"; return; }
+            // Open before admission, so the Reader finds the stream even if it starts reading at once.
+            streams.Open(id);
+            var request = new ExplicitReplyRequest
+            {
+                ClientPid = Process.GetCurrentProcess().Id, InstanceId = delivery.InstanceId, SessionId = target.SessionId,
+                ClientId = target.ClientId, Epoch = target.Epoch, ReplyId = id, Completed = true, Detailed = head, Concise = null
+            };
+            outcome = await delivery.SubmitStreamingAsync(request, lifetime);
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(lifetime);
+            log("reply monitor started streaming blocks=" + head.Length + " result=" + outcome + " totalMs=" + clock.ElapsedMilliseconds);
+            if (outcome != "Added") { streams.Close(id); return; }
+            streamId = id; streamSent.Clear(); streamSent.AddRange(head); streamGrewAt = DateTime.UtcNow; streamMismatch = false;
+        }
+        catch (OperationCanceledException) { outcome = "Cancelled"; streams.Close(id); }
+        catch (Exception error) when (!(error is OutOfMemoryException)) { streams.Close(id); report(error); }
+        finally
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            if (streamId != id)
+            {
+                streamFailed = true;
+                log("reply monitor could not stream (" + outcome + "); the reply is read when it is finished");
+            }
+            delivering = false;
+        }
+    }
+
+    // The streamed reply is finished: append what is left and close the stream. Nothing is delivered again.
+    private void FinishStream(string text)
+    {
+        string id = streamId!;
+        if (!streamMismatch)
+        {
+            ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, text, true, out ReplyBlock[] add);
+            if (step == ReplyStreamStep.Append && streams.Append(id, add)) streamSent.AddRange(add);
+            else if (step == ReplyStreamStep.Mismatch) log("reply monitor: the finished reply changed earlier paragraphs; the rest is not read");
+        }
+        log("reply monitor finished streaming blocks=" + streamSent.Count + " chars=" + text.Length);
+        EndStream(null);
+    }
+
+    private void EndStream(string? reason)
+    {
+        if (streamId == null) return;
+        streams.Close(streamId);
+        if (reason != null) log("reply monitor closed the stream: " + reason);
+        streamId = null; streamSent.Clear(); streamMismatch = false;
     }
 
     public void Dispose()

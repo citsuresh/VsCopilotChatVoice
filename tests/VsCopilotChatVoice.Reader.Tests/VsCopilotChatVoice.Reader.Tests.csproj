@@ -11,6 +11,7 @@
     <Compile Include="..\..\src\Shared\ChatTranscriptAnalyzer.cs" Link="Shared\ChatTranscriptAnalyzer.cs" />
     <Compile Include="..\..\src\Shared\ReplyCompletionTracker.cs" Link="Shared\ReplyCompletionTracker.cs" />
     <Compile Include="..\..\src\Shared\ReplyBlockConverter.cs" Link="Shared\ReplyBlockConverter.cs" />
+    <Compile Include="..\..\src\Shared\ReplyStream.cs" Link="Shared\ReplyStream.cs" />
     <Compile Include="..\..\src\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
     <Compile Include="..\..\src\Shared\OwnedResourceCleanup.cs" Link="Shared\OwnedResourceCleanup.cs" />
     <Compile Include="..\..\src\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />

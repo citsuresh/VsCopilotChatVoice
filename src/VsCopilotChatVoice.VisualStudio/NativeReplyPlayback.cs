@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using System.Windows.Threading;
 using ReadAlongTrial;
 using VsCopilotChatVoice.History;
+using VsCopilotChatVoice.Monitor;
 
 // All policy callbacks and actual-controller observations belong to the injected dispatcher.
 #pragma warning disable VSTHRD001, VSTHRD003, VSTHRD010, VSTHRD109
@@ -55,6 +56,45 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
     public CapturedConversationIdentity Origin { get; }
     public event Action<ReplyReaderSignal>? Changed;
     internal ReplyPlaybackPhase Phase { get { dispatcher.VerifyAccess(); return driver.Phase; } }
+
+    // Replies handed over before they were finished: blocks appended to them are applied to the reply being shown, when it is shown.
+    private ReplyStreamRegistry? streams;
+    internal ReplyStreamRegistry? Streams
+    {
+        get { dispatcher.VerifyAccess(); return streams; }
+        set
+        {
+            VerifyAlive();
+            if (streams != null) streams.Changed -= OnStreamChanged;
+            streams = value;
+            if (streams != null) streams.Changed += OnStreamChanged;
+        }
+    }
+
+    private void OnStreamChanged(string replyId)
+    {
+        if (disposed || retiring || view == null || view.IsDisposed || displayedReply?.ReplyId != replyId) return;
+        try { SyncStream(view, replyId); }
+        catch (Exception error) { report(error); }
+    }
+
+    // Brings the shown reply up to date with its stream: opens streaming on the view once, appends what it has not seen, closes when finished.
+    private void SyncStream(NativeReaderView selected, string replyId)
+    {
+        if (streams == null || !streams.TryGet(replyId, out IReadOnlyList<ReplyBlock> appended, out bool closed)) return;
+        if (!selected.StreamBegun)
+        {
+            if (closed && appended.Count == 0) return;
+            selected.BeginStream();
+        }
+        if (appended.Count > selected.StreamApplied)
+        {
+            var missing = new ReplyBlock[appended.Count - selected.StreamApplied];
+            for (int i = 0; i < missing.Length; i++) missing[i] = appended[selected.StreamApplied + i];
+            selected.AppendBlocks(missing);
+        }
+        if (closed) selected.EndStream();
+    }
 
     internal void Receive(CapturedReply reply, bool allowAutomatic = true)
     {
@@ -137,6 +177,7 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
             token.ThrowIfCancellationRequested();
             if (disposed || !ReferenceEquals(command, decision)) throw new OperationCanceledException("Native playback was superseded.");
             if (!selected.CanPlay) throw new InvalidOperationException("The native frame cannot acknowledge playback.");
+            SyncStream(selected, retained.ReplyId);
             playback = selected.Controller.PlayAsync();
         }).Task.ConfigureAwait(false);
         if (playback != null) await playback.ConfigureAwait(false);
@@ -321,6 +362,7 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
         dispatcher.VerifyAccess();
         if (disposed || retiring) return;
         captureRegistration.Dispose();
+        if (streams != null) { streams.Changed -= OnStreamChanged; streams = null; }
         driver.Dispose();
         retiring = true;
         lifetime.Cancel();

@@ -39,6 +39,11 @@ internal sealed class ExplicitReplyInbox : IDisposable
         }
     }
 
+    // Replies this process hands over while the chat is still writing them (streamed read aloud). Only these may be admitted, looked up and kept
+    // while the chat is responding; every other reply still requires an idle chat. Set by the in-process owner; never by a pipe client.
+    internal Func<string, bool>? StreamedReply { get; set; }
+    private bool Streamed(string? replyId) => replyId != null && StreamedReply?.Invoke(replyId) == true;
+
     private static bool Usable(BridgeTarget target) => target.Status == "Observed" && target.Trusted == true &&
         !target.ReadOnly && !target.Transcript;
 
@@ -49,7 +54,7 @@ internal sealed class ExplicitReplyInbox : IDisposable
         Prune(targets);
         BridgeTarget[] matching = targets.Where(t => t.SessionId == request.SessionId && t.ClientId == request.ClientId &&
             t.Epoch == request.Epoch).ToArray();
-        if (matching.Length != 1 || !Usable(matching[0]) || matching[0].Responding != false) return "TargetUnavailable";
+        if (matching.Length != 1 || !Usable(matching[0]) || (matching[0].Responding != false && !Streamed(request.ReplyId))) return "TargetUnavailable";
         if (entries.TryGetValue(request.SessionId, out Entry? entry) &&
             (entry.Epoch != request.Epoch || entry.Catalog.Origin.ClientId != request.ClientId))
         { entry.Dispose(); entries.Remove(request.SessionId); entry = null; }
@@ -72,10 +77,10 @@ internal sealed class ExplicitReplyInbox : IDisposable
         if (disposed) throw new ObjectDisposedException(nameof(ExplicitReplyInbox));
         Prune(targets);
         // A single pane must not guess which of several visible conversations owns the request.
-        if (targets.Length != 1 || !Usable(targets[0]) || targets[0].Responding != false ||
-            !entries.TryGetValue(targets[0].SessionId, out Entry? entry)) return null;
+        if (targets.Length != 1 || !Usable(targets[0]) || !entries.TryGetValue(targets[0].SessionId, out Entry? entry)) return null;
         CapturedReplySnapshot snapshot = entry.Catalog.Snapshot();
-        return snapshot.Replies.Count == 0 ? null : snapshot.Replies[snapshot.Replies.Count - 1];
+        CapturedReply? latest = snapshot.Replies.Count == 0 ? null : snapshot.Replies[snapshot.Replies.Count - 1];
+        return latest == null || (targets[0].Responding != false && !Streamed(latest.ReplyId)) ? null : latest;
     }
 
     internal bool IsRetained(BridgeTarget[] targets, Guid sessionId, string clientId, Guid epoch, CapturedReply reply)
@@ -89,7 +94,7 @@ internal sealed class ExplicitReplyInbox : IDisposable
     {
         if (disposed) throw new ObjectDisposedException(nameof(ExplicitReplyInbox));
         Prune(targets);
-        if (targets.Length != 1 || !Usable(targets[0]) || (requireIdle && targets[0].Responding != false) ||
+        if (targets.Length != 1 || !Usable(targets[0]) || (requireIdle && targets[0].Responding != false && !Streamed(reply.ReplyId)) ||
             targets[0].SessionId != sessionId || targets[0].ClientId != clientId || targets[0].Epoch != epoch ||
             !entries.TryGetValue(sessionId, out Entry? entry)) return false;
         return entry.Catalog.Snapshot().Replies.Any(retained => ReferenceEquals(retained, reply));

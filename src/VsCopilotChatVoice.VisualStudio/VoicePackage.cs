@@ -44,6 +44,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private ReplyMonitor? replyMonitor;
     private bool wasShowReader = true, wasShowReaderKnown;
     private NativeReplyPlayback? nativePlayback;
+    // Blocks of replies that are read while they are still being written (filled by the reply monitor, applied by the playback).
+    private readonly VsCopilotChatVoice.Monitor.ReplyStreamRegistry replyStreams = new VsCopilotChatVoice.Monitor.ReplyStreamRegistry();
     private ExplicitReplySelection? playbackOrigin;
     private CapturedReply? copiedReply;
     private ReaderToolWindow? copiedReader;
@@ -178,7 +180,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 ReaderSpeechBackend.PoolEnabled = true;
                 ReaderSpeechBackend.Log = LogReader;
                 ReaderSpeechBackend.WarmUpOptions = () => VoiceRuntimeSettings.Speech;
-                replyMonitor = new ReplyMonitor(explicitReplies, LogReader, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+                replyMonitor = new ReplyMonitor(explicitReplies, replyStreams, LogReader, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     "Reply monitor failed: " + error.GetType().FullName + " (" + error.HResult + ")."), DisposalToken);
                 // The first settings refresh ran before the monitor existed, so start it now if read aloud is already on.
                 replyMonitor.Sync(VoiceRuntimeSettings.SpeakerEnabled);
@@ -471,6 +473,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 (reply, cancellation) => PresentNativeReplyAsync(source, selection.WithReply(reply), cancellation),
                 ReportPlaybackFailure, DisposalToken);
             nativePlayback.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy));
+            nativePlayback.Streams = replyStreams;
             nativePlayback.Changed += signal => LogReader("playback " + signal.Kind + (signal.Action != ReplyPlaybackAction.None ? " " + signal.Action : ""));
         }
         return nativePlayback;

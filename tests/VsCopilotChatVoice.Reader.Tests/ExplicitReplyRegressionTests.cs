@@ -133,6 +133,17 @@ internal static class ExplicitReplyRegressionTests
         Check(!inbox.IsOriginCurrent(targets, target.SessionId, target.ClientId, Guid.NewGuid(), first),
             "Active-lifetime validation accepted a wrong epoch with unknown responding state.");
         Check(inbox.Receive(request, targets) == "TargetUnavailable", "Active-lifetime validation relaxed unknown-state admission.");
+        // Streamed read aloud: only reply IDs the in-process owner registered as streamed may be admitted, looked up and kept while busy.
+        target.Responding = true;
+        inbox.StreamedReply = id => id == "streamed-head";
+        Check(inbox.Receive(request, targets) == "TargetUnavailable", "An unregistered reply was admitted while busy.");
+        request.ReplyId = "streamed-head";
+        Check(inbox.Receive(request, targets) == "Added", "A registered streamed reply was refused while busy.");
+        CapturedReply streamedHead = inbox.Latest(targets)!;
+        Check(streamedHead != null && streamedHead.ReplyId == "streamed-head" && Retained(streamedHead), "A streamed reply was not found or kept while busy.");
+        Check(!Retained(first), "Registering a streamed reply relaxed the idle rule for other replies.");
+        inbox.StreamedReply = null;
+        Check(inbox.Latest(targets) == null && !Retained(streamedHead), "The busy relaxation outlived the streamed registration.");
         target.Responding = false;
         Check(Retained(first), "Temporary busy state discarded retained replies.");
         BridgeTarget other = Target(Request());

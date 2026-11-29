@@ -29,6 +29,7 @@
     <Compile Include="..\Shared\ChatTranscriptAnalyzer.cs" Link="Shared\ChatTranscriptAnalyzer.cs" />
     <Compile Include="..\Shared\ReplyCompletionTracker.cs" Link="Shared\ReplyCompletionTracker.cs" />
     <Compile Include="..\Shared\ReplyBlockConverter.cs" Link="Shared\ReplyBlockConverter.cs" />
+    <Compile Include="..\Shared\ReplyStream.cs" Link="Shared\ReplyStream.cs" />
     <Compile Include="..\Shared\ReaderBlockValidation.cs" Link="Shared\ReaderBlockValidation.cs" />
     <Compile Include="..\Shared\CapturedReplyCatalog.cs" Link="Shared\CapturedReplyCatalog.cs" />
     <Compile Include="..\Shared\ReplyPlaybackPolicy.cs" Link="Shared\ReplyPlaybackPolicy.cs" />

@@ -36,6 +36,7 @@ $specs = [ordered]@{
     '--speaker-state-probe' = 'dll'
     '--chat-monitor-probe' = 'plain'
     '--reply-blocks-probe' = 'plain'
+    '--reply-stream-probe' = 'plain'
     '--transcription-setup-probe' = 'plain'
     '--input-pill-probe' = 'dll'
     '--input-pill-isolation-probe' = 'plain'

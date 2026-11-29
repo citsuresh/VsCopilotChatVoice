@@ -37,6 +37,10 @@ internal sealed class ReaderPlaybackController : IDisposable
     private Task retirement = Task.CompletedTask;
     private Task workerRetirement = Task.CompletedTask;
     private bool retirementUnverified;
+    // A reply that is still being written: reading the last section waits for more (phase stays Speaking or Paused) instead of finishing,
+    // until EndStream. Appended sections continue the same reading without restarting it.
+    private bool streamOpen;
+    private bool waitingForMore;
     private readonly IDisposable captureStopRegistration;
 
     internal ReaderPlaybackController(Dispatcher dispatcher, IReaderSpeechBackend backend, Guid replyId,
@@ -78,6 +82,52 @@ internal sealed class ReaderPlaybackController : IDisposable
     internal int PromptBase { get { dispatcher.VerifyAccess(); return promptBase; } }
     internal long SpeechGeneration { get { dispatcher.VerifyAccess(); return active?.Generation ?? 0; } }
     internal WordAnchor? SelectedWord { get { dispatcher.VerifyAccess(); return segments[index].FindWord(position); } }
+    internal bool StreamOpen { get { dispatcher.VerifyAccess(); return streamOpen; } }
+    internal bool WaitingForMore { get { dispatcher.VerifyAccess(); return waitingForMore; } }
+    internal int SegmentCount { get { dispatcher.VerifyAccess(); return segments.Count; } }
+
+    internal void BeginStream()
+    {
+        VerifyAlive();
+        if (useConcise) throw new InvalidOperationException("Only the single reply version can be streamed.");
+        streamOpen = true;
+    }
+
+    // Adds sections to the end of the reply. If reading was waiting at the end, it continues with the first new section (or, when paused,
+    // resumes there later).
+    internal void AppendSegments(List<Segment> added)
+    {
+        VerifyAlive();
+        if (!streamOpen) throw new InvalidOperationException("Sections can only be appended while the reply is streaming.");
+        if (added == null || added.Count == 0) return;
+        var ids = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Segment existing in detailed) ids.Add(existing.Id);
+        foreach (Segment value in added)
+            if (value == null || string.IsNullOrWhiteSpace(value.Id) || !ids.Add(value.Id) ||
+                string.IsNullOrWhiteSpace(value.Spoken) || value.Words.Count == 0 || value.SentenceStarts.Count == 0)
+                throw new ArgumentException("Valid, uniquely identified reader sections are required.");
+        detailed.AddRange(added);
+        if (waitingForMore)
+        {
+            waitingForMore = false;
+            index++;
+            position = 0;
+            promptBase = 0;
+            if (phase == ReaderPlaybackPhase.Speaking) { Track(StartSegmentAsync()); return; }
+        }
+        Notify();
+    }
+
+    // The reply is complete: reading that was waiting at the end finishes now; otherwise it finishes normally at its last section.
+    internal void EndStream()
+    {
+        VerifyAlive();
+        if (!streamOpen) return;
+        streamOpen = false;
+        if (!waitingForMore) return;
+        waitingForMore = false;
+        if (phase == ReaderPlaybackPhase.Speaking || phase == ReaderPlaybackPhase.Paused) { phase = ReaderPlaybackPhase.Finished; Notify(); }
+    }
 
     // Changed is synchronous on the supplied dispatcher; BackgroundWork passes tasks only, including queued drains.
     internal event Action<ReaderPlaybackController>? Changed;
@@ -88,6 +138,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     internal Task PlayAsync()
     {
         VerifyAlive();
+        if (waitingForMore && phase == ReaderPlaybackPhase.Paused) { phase = ReaderPlaybackPhase.Speaking; Notify(); return Task.CompletedTask; }
         if (phase == ReaderPlaybackPhase.Paused && active != null) return ChangeStateAsync(false);
         if (phase == ReaderPlaybackPhase.Starting || phase == ReaderPlaybackPhase.Speaking ||
             phase == ReaderPlaybackPhase.Pausing || phase == ReaderPlaybackPhase.Resuming) return Task.CompletedTask;
@@ -98,6 +149,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     internal Task PauseAsync()
     {
         VerifyAlive();
+        if (waitingForMore && phase == ReaderPlaybackPhase.Speaking) { phase = ReaderPlaybackPhase.Paused; Notify(); return Task.CompletedTask; }
         return phase == ReaderPlaybackPhase.Speaking && active != null ? ChangeStateAsync(true) : Task.CompletedTask;
     }
 
@@ -112,6 +164,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         position = target.Offset;
         promptBase = 0;
         error = null;
+        waitingForMore = false;
         phase = paused ? ReaderPlaybackPhase.Paused : ReaderPlaybackPhase.Stopped;
         long selectedVersion = version;
         Task release = InvalidateAsync(true, out long selectedAt);
@@ -150,6 +203,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     {
         VerifyAlive();
         phase = ReaderPlaybackPhase.Stopped;
+        waitingForMore = false;
         error = null;
         Task release = InvalidateAsync(true);
         Notify();
@@ -362,6 +416,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     {
         Task release = InvalidateAsync(true);
         error = message;
+        waitingForMore = false;
         phase = ReaderPlaybackPhase.Error;
         Notify();
         Track(release);
@@ -386,7 +441,12 @@ internal sealed class ReaderPlaybackController : IDisposable
         Task release = InvalidateAsync(statePending, out long completedAt);
         Track(release);
         if (operation != completedAt || version != value.Version || phase == ReaderPlaybackPhase.Disposed) return;
-        if (index + 1 == segments.Count) { phase = ReaderPlaybackPhase.Finished; Notify(); return; }
+        if (index + 1 == segments.Count)
+        {
+            // A reply that is still being written waits here for more sections instead of finishing.
+            if (streamOpen) { waitingForMore = true; phase = pause ? ReaderPlaybackPhase.Paused : ReaderPlaybackPhase.Speaking; Notify(); return; }
+            phase = ReaderPlaybackPhase.Finished; Notify(); return;
+        }
         index++;
         position = 0;
         promptBase = 0;

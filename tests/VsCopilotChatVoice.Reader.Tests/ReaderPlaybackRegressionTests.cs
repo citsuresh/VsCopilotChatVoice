@@ -54,6 +54,7 @@ internal static class ReaderPlaybackRegressionTests
             BasicAndSeeking();
             VersionAndValidation();
             PauseResumeAndCompletion();
+            Streaming();
             PendingStateLifetimeRaces();
             CompletionStateOrdering();
             EarlyEventsAndBounds();
@@ -429,6 +430,63 @@ internal static class ReaderPlaybackRegressionTests
             Await(Call(owner, "PauseAsync"));
         }
         finally { Dispose(owner); }
+    }
+
+    // A reply that is still being written: reading waits at its last section instead of finishing, continues with appended sections
+    // without restarting, can be paused and resumed while waiting, and finishes only when the stream ends.
+    private static void Streaming()
+    {
+        var backend = new FakeBackend();
+        object owner = Owner(backend, Detailed, null);
+        try
+        {
+            Reject(() => Call(owner, "AppendSegments", Load("[{\"id\":\"c\",\"kind\":\"paragraph\",\"text\":\"Gamma.\"}]")), typeof(InvalidOperationException),
+                "Sections were appended to a reply that is not streaming");
+            controllerType.GetMethod("BeginStream", Members).Invoke(owner, null);
+            Check(Get<bool>(owner, "StreamOpen") && !Get<bool>(owner, "WaitingForMore"), "BeginStream did not open the stream.");
+            Await(Call(owner, "PlayAsync")); FakeSession session = backend.Latest;
+            session.Completed(session.Last.Generation); Settle();
+            Check(Segment(owner) == 1 && session.Speeches.Count == 2, "The first section did not continue to the second.");
+            session.Completed(session.Last.Generation); Settle();
+            Check(Phase(owner) == "Speaking" && Get<bool>(owner, "WaitingForMore") && Segment(owner) == 1 && session.Speeches.Count == 2,
+                "An open stream finished (or re-spoke) at its last section instead of waiting.");
+            Reject(() => Call(owner, "AppendSegments", Load("[{\"id\":\"a\",\"kind\":\"paragraph\",\"text\":\"Duplicate id.\"}]")), typeof(ArgumentException),
+                "A section with an existing id was appended");
+            Call(owner, "AppendSegments", Load("[{\"id\":\"c\",\"kind\":\"paragraph\",\"text\":\"Gamma delta.\"}]")); Settle();
+            Check(Phase(owner) == "Speaking" && !Get<bool>(owner, "WaitingForMore") && Segment(owner) == 2 && session.Speeches.Count == 3 &&
+                session.Last.Text == "Gamma delta." && backend.Launches.Count == 1, "An appended section did not continue the same reading.");
+            session.Completed(session.Last.Generation); Settle();
+            Check(Get<bool>(owner, "WaitingForMore") && Phase(owner) == "Speaking", "Reading did not wait again after the appended section.");
+            Await(Call(owner, "PauseAsync"));
+            Check(Phase(owner) == "Paused" && Get<bool>(owner, "WaitingForMore"), "Pause while waiting was not honoured.");
+            Call(owner, "AppendSegments", Load("[{\"id\":\"d\",\"kind\":\"bullet\",\"text\":\"Epsilon item.\"}]")); Settle();
+            Check(Phase(owner) == "Paused" && Segment(owner) == 3 && session.Speeches.Count == 3, "A section appended while paused was read without Play.");
+            Await(Call(owner, "PlayAsync"));
+            Check(Phase(owner) == "Speaking" && Segment(owner) == 3 && backend.Latest.Last.Text == "Epsilon item.", "Play after a paused append did not read the new section.");
+            FakeSession reading = backend.Latest;
+            reading.Completed(reading.Last.Generation); Settle();
+            Check(Get<bool>(owner, "WaitingForMore"), "Reading did not wait after the last appended section.");
+            controllerType.GetMethod("EndStream", Members).Invoke(owner, null); Settle();
+            Check(Phase(owner) == "Finished" && !Get<bool>(owner, "StreamOpen") && !Get<bool>(owner, "WaitingForMore"), "Ending the stream while waiting did not finish the reading.");
+            Reject(() => Call(owner, "AppendSegments", Load("[{\"id\":\"e\",\"kind\":\"paragraph\",\"text\":\"Late.\"}]")), typeof(InvalidOperationException),
+                "Sections were appended after the stream ended");
+        }
+        finally { Dispose(owner); }
+
+        // Ending the stream before reading reaches the end: reading finishes normally at its last section.
+        var second = new FakeBackend();
+        object early = Owner(second, Detailed, null);
+        try
+        {
+            controllerType.GetMethod("BeginStream", Members).Invoke(early, null);
+            Await(Call(early, "PlayAsync")); FakeSession session = second.Latest;
+            controllerType.GetMethod("EndStream", Members).Invoke(early, null);
+            Check(Phase(early) == "Speaking" && !Get<bool>(early, "StreamOpen"), "Ending the stream interrupted the reading.");
+            session.Completed(session.Last.Generation); Settle();
+            session.Completed(session.Last.Generation); Settle();
+            Check(Phase(early) == "Finished" && !Get<bool>(early, "WaitingForMore"), "A closed stream did not finish at its last section.");
+        }
+        finally { Dispose(early); }
     }
 
     private static void PendingStateLifetimeRaces()

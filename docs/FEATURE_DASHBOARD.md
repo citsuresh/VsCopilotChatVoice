@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-29 18:12 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-29 18:30 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 74% (101 of 135 complete, 26 in progress (Phase 3, Phase 4b, Phase 5, Phase 6, Phase 7), 3 blocked (Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟦🟦🟥
+**Overall: 75% (102 of 135 complete, 26 in progress (Phase 3, Phase 4b, Phase 5, Phase 6, Phase 7), 3 blocked (Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -49,7 +49,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔵 | Phase 4b - Transcription, pill and model discovery (live acceptance/deferred items remain) | 30/33 (+2 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦 90% |
 | 🔴 | Phase 5 - Input gestures and safe insertion | 16/30 (+11 in progress) (3 blocked) | 🟩🟩🟩🟩🟩🟦🟦🟦🟦🟥 53% |
-| 🔵 | Phase 6 - Reply delivery and playback policy | 10/17 (+6 in progress) | 🟩🟩🟩🟩🟩🟩🟦🟦🟦🟦 58% |
+| 🔵 | Phase 6 - Reply delivery and playback policy | 11/17 (+6 in progress) | 🟩🟩🟩🟩🟩🟩🟦🟦🟦🟦 64% |
 | 🔵 | Phase 7 - Hardening and release acceptance | 2/9 (+6 in progress) | 🟩🟩🟦🟦🟦🟦🟦🟦🟦⬜ 22% |
 
 ## ✅ Phase 1 - Metadata foundation - 4/4
@@ -179,7 +179,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Fake-adapter contract refuses changed drafts/wrong origins and gates a single never-retried send (`--input-commit-probe` 198; not live insertion proof).
 - ✅ Fake-adapter unreachable-chat recovery retains text on failed Copy, gives content-free notices and clears on explicit cancel/dismiss (`--input-recovery-probe` 324).
 
-## 🔵 Phase 6 - Reply delivery and playback policy - 10/17
+## 🔵 Phase 6 - Reply delivery and playback policy - 11/17
 
 - 🟦 Reply delivery into the catalog (identity, ordering, deduplication). Candidate0.5.19 connects sole-target Added arrivals to the native playback owner using exact retained origin/epoch references; duplicates never dispatch twice. Explicit176/native824 pass. Earlier0.5.18 real supplied-reply Added/Duplicate and stable native presentation passed. Separately, user-accepted0.5.30 manual copied reading speaks, closes during playback and reopens silently at the retained position; this is not catalog admission or native capture. Metadata remains replyFeed=false; a producer's completed flag is not native completion proof. Automatic native capture/default subscription remains unproved.
 - 🟦 Speaker remembered-state integration (on/off remembered per scope). Manual Test13 FAILS in44: toolbar TTS Off leaves the reopened This-solution checkbox On. Local same-solution Settings reload fix passes878 actual-DLL settings assertions/no-deploy builds, preserving scope/inheritance, pending sliders, failed edits/error and no passive save/replay. Not installed/live-accepted; repeat Test13 after fresh approval for combined Exp deployment. Original checkbox restoration is unconfirmed. Prior21 normal supplied-reply audible enable/active Off/stopped reopen remains accepted. Installed22 both builds/ten routes2,898/package/four installed hashes pass. Live silent22 verifies stale-Off Settings Volume save preserves actual persisted/effective On, solution On -> no-solution/global Off -> reopened On without replay, real rapid Off/On with exact prior worker exit and successor Speaking, final active Off/exact worker exit and five-second stopped no-autoplay reopen. Original Volume100/inherited queue/both private Speaker=false and seven protected hashes restored. Silent Exp closes exit0/no children; one shutdown cancellation diagnostic remains in the separate failure/cleanup release gate. Automatic native completion/capture and microphone interaction remain open.
@@ -187,7 +187,6 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - 🟦 (Superseded 2026-11-29 by the in-process reply monitor below; the script remains a test tool) Automatic reading of completed Copilot replies: external `Watch-ChatRepliesAuto.ps1` delivers new UIA-observed replies (HEURISTIC completion, not native proof; Detailed-only) to the native inbox. Block-conversion self-test passes offline; no live run yet.
 - 🟦 Native TTS control presentation/accessibility repair: themed T plus speech waves, visibly latched On/Off, mouse/keyboard/native Toggle persistence once, failed-save rollback and no passive-refresh save. Source44 toolbar93/policy377 and automated mouse/native/keyboard persistence pass; historical Off/revision4 confirms four saves. On/Off pixel difference and exact Off restoration, empty-chat recreation and150% DPI metadata pass. Manual Test1: user sees the icon and accepts gray On highlight, but reports the shared three-icon border barely visible in Dark theme. Pending, not implemented: stronger neutral VS-theme group border, theme-based hover/pressed/focus/disabled/selected combinations for all three controls and a non-colour On cue. Face/profile+waves is only a discussed alternative. Keep24-DIP alignment/gesture behavior; contrast, audible/Narrator/other DPI and full visual acceptance remain open. No automatic capture proof. Manual Test2 passes keyboard focus/Space but exposes late voice-button tab placement; local Local-group/native-slot binding correction passes147 actual-WPF toolbar assertions and no-deploy builds. Native indices, disabled skips and gestures are preserved. Not installed/live-accepted; user says no new Exp installation yet. Manual Test3 Settings keyboard Enter passes. Local shared group border now binds to the theme neutral CommandBarTextInactive (Dark/Light/High Contrast contrast unverified; glyph alternative and a separate non-colour On cue not implemented); Test1 on installed 0.5.45 (Dark): the user judges the border "visible enough" (measured 1.75:1; Light, hover/pressed/focus states and High Contrast remain unchecked). Narrow-pane Voice ComboBox squeeze observed and untouched.
 - 🟦 Meeting-aware Reader audio: mute (default) or duck while another app holds the microphone; Settings > Online meetings. Offline settings/policy/detector checks pass; not verified live or audibly.
-- ⬜ The Reader scrolls to the word being read inside a long paragraph (0.5.86; not yet tested live).
 - ✅ Speech-free captured reply catalog with stable identity, ordering, deduplication and capacity outcomes.
 - ✅ Automatic reader reopen behavior for a new reply, without stealing focus. Corrected installed0.5.19 uses the concrete native pane, stopped/fenced replacement and VS ShowNoActivate with immediate foreground/WPF-focus verification; native824 passes. After closing Reader and focusing the Exp textbox, fresh Gamma was Added without agent activation/input, native status Speaking -> Finished, and the user confirmed continued typing with retained textbox focus. This closes supplied-reply consumer acceptance, not automatic native completion/capture.
 - ✅ Queue policy: finish current then latest. Corrected installed0.5.19 wires accepted explicit native arrivals through the shared driver and actual controller, retaining skipped items in bounded history. Scoped selector/default and queue533/native824 pass. Fresh numbered fixtures were each Added with revalidated/pinned origin; user confirms ONE finished -> THREE, with TWO not played. Supplied-reply live consumer acceptance passes; authoritative native completion capture remains unproved.
@@ -197,6 +196,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Reader voice, speed and volume strip collapsed by default, themed, and changes apply from the current word within about half a second; spare speech worker (warmed silently) gives 0.05-0.15 s from the Reader showing to the voice starting. Live: user confirmed 2026-11-29.
 - ✅ A new reply ends a user pause and is read (the paused reading is dropped); Stop clears the queue. Offline: queue, automatic and native reader probes updated. Live: user confirmed 2026-11-29.
 - ✅ Reading text while a reply is still streaming (append to a growing Reader). Built in 0.5.85; verified live once (long reply streamed, pause/resume worked). Copilot Chat showed the reply in one step, so the gain is small; a very long reply is untested.
+- ✅ The Reader scrolls to the word being read inside a long paragraph (0.5.86; confirmed live).
 - ✅ Real-chat Concise/Detailed acceptance and reply-version correlation: no longer applicable; the Concise version was removed on 2026-11-29 at the user's request.
 
 ## 🔵 Phase 7 - Hardening and release acceptance - 2/9

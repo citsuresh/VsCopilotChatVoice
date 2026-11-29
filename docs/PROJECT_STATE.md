@@ -1,10 +1,10 @@
 # Project state
 
-Updated: 2026-11-29. The work of 2026-11-28/29 (candidates 0.5.45 through 0.5.86) is committed on `main` (not pushed).
-Candidate 0.5.85 is installed (0.5.86 is built, not deployed) in the Exp instance of Visual Studio (instance 063a2394, `/RootSuffix Exp`); nothing is installed in the main instance and
-nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.86") for the behavior, settings keys, measured timings and known gaps.
+Updated: 2026-11-29. The work of 2026-11-28/29 (candidates 0.5.45 through 0.5.87) is committed on `main` (not pushed).
+Candidate 0.5.87 is installed in the Exp instance of Visual Studio (instance 063a2394, `/RootSuffix Exp`); nothing is installed in the main instance and
+nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.87") for the behavior, settings keys, measured timings and known gaps.
 
-## Session 2026-11-29 (0.5.45 -> 0.5.86), summary
+## Session 2026-11-29 (0.5.45 -> 0.5.87), summary
 
 - Reading replies aloud now runs inside Visual Studio (`ReplyMonitor`, `ChatTranscriptReader`, shared `ChatTranscriptAnalyzer`, `ReplyCompletionTracker`,
   `ReplyBlockConverter`): no watcher script. Replies are read only if the monitor saw the chat respond after its baseline; chat switches retake the baseline.
@@ -18,6 +18,7 @@ nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.86") for 
 - Tests: new routes `--chat-monitor-probe`, `--reply-blocks-probe`, `--transcription-setup-probe` (also in the offline sweep); many existing probes updated for the
   removed Concise UI, the new pause rule and tap-on-release.
 - 0.5.85/0.5.86: streaming read aloud (`ReplyStream.cs`, reader append/wait, inbox admits only registered streamed replies while the chat responds) and follow-scrolling inside long paragraphs. New route `--reply-stream-probe`.
+- 0.5.87: the pill host logs which program covers the pill when it hides (name, rectangle, point; no titles). Live: a Brave window over the chat hid the pill by design. Open gap: no cue while the pill is hidden.
 - Open: Hold-mode chord safety, a persistent Whisper server (roadmap), a setup-time engine check,
   bringing Visual Studio forward before inserting (refused today, by design, into recovery).
 - 0.5.83/0.5.84: the typed fallback and paste verification poll the bound input with a light read, and the read-back after a write no longer searches the

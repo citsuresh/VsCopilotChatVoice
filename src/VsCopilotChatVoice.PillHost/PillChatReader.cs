@@ -179,15 +179,31 @@ internal sealed class PillChatReader
         foreach (KeyValuePair<int, int> point in PillChatMeasure.CoverageSamples(textbox))
         {
             IntPtr hit = WindowFromPoint(new Point32 { X = point.Key, Y = point.Value });
-            if (hit == IntPtr.Zero) return true;
+            if (hit == IntPtr.Zero) { LastCover = "no window at (" + point.Key + "," + point.Value + ")"; return true; }
             IntPtr hitRoot = GetAncestor(hit, GaRoot);
             if (hitRoot == IntPtr.Zero) hitRoot = hit;
             if (hitRoot == root) continue;
             GetWindowThreadProcessId(hitRoot, out uint processId);
             if (processId == (uint)ownProcessId) continue;
+            LastCover = Describe(hitRoot, processId, point.Key, point.Value);
             return true;
         }
+        LastCover = "";
         return false;
+    }
+
+    // Content-free description of whatever covered the pill the last time a check said covered: the other program's name, its window's
+    // class and rectangle, and the sampled point. No window title or text. For the diagnostic log only.
+    internal string LastCover { get; private set; } = "";
+
+    private static string Describe(IntPtr window, uint processId, int x, int y)
+    {
+        string name = "?";
+        try { using (Process process = Process.GetProcessById((int)processId)) name = process.ProcessName; }
+        catch (Exception) { /* the program ended or cannot be read */ }
+        string rect = "";
+        if (GetWindowRect(window, out Rect32 bounds)) rect = " rect=(" + bounds.Left + "," + bounds.Top + "," + bounds.Right + "," + bounds.Bottom + ")";
+        return "program=" + name + rect + " at (" + x + "," + y + ")";
     }
 
     // The same hit test for the pill's own rectangle. Reads no UI Automation state, so it is safe on the dispatcher thread;

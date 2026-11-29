@@ -93,12 +93,23 @@ internal static class Program
             PillMeasurementCache measurements = new PillMeasurementCache();
             // Set once the chat reader exists (anchored to a window); without one there is nothing to be covered against.
             PillChatReader? coverReader = null;
+            string lastCoverLogged = "";
             PillHostController controller = new PillHostController(window,
                 () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.GetOrRecent(clock.ElapsedMilliseconds, FreshMeasurementMilliseconds,
                     Volatile.Read(ref operationActive) != 0 ? RecentWhileActiveMilliseconds : FreshMeasurementMilliseconds)),
                 () => Volatile.Read(ref level),
                 appearance, PillWindow.WidthDipFor, PillWindow.PillHeightDip,
-                boundsCovered: rect => coverReader != null && coverReader.IsRectCovered(rect),
+                boundsCovered: rect =>
+                {
+                    bool covered = coverReader != null && coverReader.IsRectCovered(rect);
+                    string detail = covered ? coverReader!.LastCover : "";
+                    if (detail != lastCoverLogged)
+                    {
+                        lastCoverLogged = detail;
+                        if (covered) { try { Console.Error.WriteLine("Pill host: covered by " + detail + "."); } catch (Exception) { } }
+                    }
+                    return covered;
+                },
                 previewWidthDip: PillWindow.MessageWidthDip, previewHeightDip: PillWindow.PreviewHeightDip,
                 trace: message => { try { Console.Error.WriteLine("Pill host: " + message + "."); } catch (Exception) { } });
 

@@ -47,7 +47,7 @@ internal enum TranscriptStatus { Completed, Partial, Failed, Cancelled }
 internal sealed class CommitRequest
 {
     internal CommitRequest(Guid requestId, CommitOrigin origin, long draftRevision, string? text,
-        TranscriptStatus status, bool autoSend, bool reviewOnly)
+        TranscriptStatus status, bool autoSend, bool reviewOnly, bool allowBusyInsert = false)
     {
         if (requestId == Guid.Empty) throw new ArgumentException("A request needs an identity.", nameof(requestId));
         if (draftRevision < 0) throw new ArgumentOutOfRangeException(nameof(draftRevision));
@@ -58,6 +58,7 @@ internal sealed class CommitRequest
         Status = status;
         AutoSend = autoSend;
         ReviewOnly = reviewOnly;
+        AllowBusyInsert = allowBusyInsert;
     }
 
     internal Guid RequestId { get; }
@@ -68,6 +69,9 @@ internal sealed class CommitRequest
     internal TranscriptStatus Status { get; }
     internal bool AutoSend { get; }
     internal bool ReviewOnly { get; }
+    // A responding chat still has an editable composer, so the transcript may be appended to the draft. This never relaxes
+    // the pre-send check below: a send still requires an idle chat.
+    internal bool AllowBusyInsert { get; }
 }
 
 internal sealed class CommitTargetState
@@ -217,6 +221,17 @@ internal sealed class GuardedCommitPolicy
         }
     }
 
+    // The retained transcript, for display in the recovery window only so the user can see it before choosing Copy or Dismiss.
+    // It is never logged and never placed in a notice, a title or an accessible name.
+    internal string? RecoveryText
+    {
+        get
+        {
+            guard.Enter();
+            return recoveryText;
+        }
+    }
+
     // The request that owns the retained text, or Guid.Empty when nothing is retained.
     internal Guid RecoveryRequestId
     {
@@ -328,7 +343,7 @@ internal sealed class GuardedCommitPolicy
         CommitTargetState? state = Inspect(request.Origin);
         if (shutdown) return Decide(id, CommitOutcome.Refused, "Shutdown", ErrorNoticeSeconds);
         if (!IsOriginReady(state, request.Origin)) return Unreachable(request, text);
-        if (state!.Responding) return Retain(request, text, "TargetBusy");
+        if (state!.Responding && !request.AllowBusyInsert) return Retain(request, text, "TargetBusy");
         if (state.DraftRevision != request.DraftRevision) return Retain(request, text, "DraftChanged");
         bool existingDraft = state.DraftHasText;
 
@@ -357,7 +372,10 @@ internal sealed class GuardedCommitPolicy
         // The draft and chat must still be exactly what the verified insertion produced before one send attempt.
         if (shutdown) return Decide(id, CommitOutcome.Inserted, "Shutdown", ErrorNoticeSeconds);
         CommitTargetState? before = Inspect(request.Origin);
-        if (shutdown || !IsOriginReady(before, request.Origin) || before!.Responding || before.DraftRevision != inserted.NewRevision)
+        bool unchanged = !shutdown && IsOriginReady(before, request.Origin) && before!.DraftRevision == inserted.NewRevision;
+        // A chat that is working is the normal case when the busy allowance applied: the text stays in the draft for the user to send.
+        if (unchanged && before!.Responding && request.AllowBusyInsert) return Decide(id, CommitOutcome.Inserted, "BusyNotSent", 0);
+        if (!unchanged || before!.Responding)
             return Decide(id, CommitOutcome.Inserted, "StateChangedBeforeSend", ErrorNoticeSeconds);
 
         SendStatus sent;

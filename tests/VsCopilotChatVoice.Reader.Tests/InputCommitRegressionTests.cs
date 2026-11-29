@@ -169,6 +169,33 @@ internal static class InputCommitRegressionTests
         Check(d.Outcome == CommitOutcome.Recovery && d.Reason == "TargetBusy" && f.Target.Appends == 0 && f.Target.Sends == 0,
             "A responding chat was inserted into or sent.");
 
+        // The busy allowance covers the draft append only: a responding chat is inserted into without Send, and even a request that
+        // asks for auto-send is refused at the pre-send check, so a busy chat can never be sent to.
+        f = new Fix();
+        f.Target.Responding = true;
+        d = f.Policy.Commit(new CommitRequest(Guid.NewGuid(), f.Origin, 5, "hello world", TranscriptStatus.Completed, false, true, allowBusyInsert: true));
+        Check(d.Outcome == CommitOutcome.Inserted && f.Target.Appends == 1 && f.Target.Sends == 0 && !d.HasRecovery,
+            "A responding chat refused a draft-only insertion with the busy allowance.");
+        f = new Fix();
+        f.Target.Responding = true;
+        d = f.Policy.Commit(new CommitRequest(Guid.NewGuid(), f.Origin, 5, "hello world", TranscriptStatus.Completed, true, false, allowBusyInsert: true));
+        Check(d.Outcome == CommitOutcome.Inserted && d.Reason == "BusyNotSent" && d.NoticeSeconds == 0 && f.Target.Appends == 1 && f.Target.Sends == 0,
+            "The busy allowance let a send reach a responding chat, or reported it as an error.");
+        // A chat that starts working only after the insertion is the same normal case; an untrusted or recreated chat is still an error.
+        foreach (var change in new (string Name, Action<FakeTarget> Mutate, string Reason, bool Quiet)[]
+        {
+            ("busy after insert", t => t.Responding = true, "BusyNotSent", true),
+            ("untrusted after insert", t => t.Trusted = false, "StateChangedBeforeSend", false),
+            ("edited after insert", t => t.Revision += 3, "StateChangedBeforeSend", false)
+        })
+        {
+            f = new Fix();
+            f.Target.AfterInsert = () => change.Mutate(f.Target);
+            d = f.Policy.Commit(new CommitRequest(Guid.NewGuid(), f.Origin, 5, "hello world", TranscriptStatus.Completed, true, false, allowBusyInsert: true));
+            Check(d.Outcome == CommitOutcome.Inserted && d.Reason == change.Reason && (d.NoticeSeconds == 0) == change.Quiet && f.Target.Sends == 0,
+                "Busy allowance changed the pre-send state handling: " + change.Name);
+        }
+
         var statuses = new[]
         {
             Tuple.Create(DraftInsertStatus.RevisionMismatch, "DraftChanged"),

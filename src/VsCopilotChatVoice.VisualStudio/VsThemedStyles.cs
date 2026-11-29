@@ -74,7 +74,7 @@ internal static class VsThemedStyles
     internal static Style CheckBox() => Parse(Header + "TargetType='CheckBox'>" +
         Common("ToolWindowBackground", "ToolWindowText", "ToolWindowBorder", "0", "0") +
         "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='CheckBox'>" +
-        "<Border x:Name='root' Background='Transparent' SnapsToDevicePixels='True'><StackPanel Orientation='Horizontal'>" +
+        "<Border x:Name='root' Background='Transparent' BorderBrush='Transparent' BorderThickness='1' CornerRadius='3' Padding='2' SnapsToDevicePixels='True'><StackPanel Orientation='Horizontal'>" +
         "<Grid Width='20' Height='20' VerticalAlignment='Center' Margin='0,0,10,0'>" +
         "<Border x:Name='box' BorderThickness='1' CornerRadius='4' BorderBrush='@ComboBoxBorder@' Background='@ToolWindowBackground@'/>" +
         "<Path x:Name='mark' Data='M 5,10 L 8.5,13.5 L 15,6.5' Stroke='@SystemHighlightText@' StrokeThickness='2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round' Visibility='Collapsed'/>" +
@@ -86,7 +86,21 @@ internal static class VsThemedStyles
         "<MultiTrigger><MultiTrigger.Conditions><Condition Property='IsChecked' Value='{x:Null}'/><Condition Property='Tag' Value='On'/></MultiTrigger.Conditions><Setter TargetName='mixed' Property='Visibility' Value='Collapsed'/><Setter TargetName='mark' Property='Visibility' Value='Visible'/><Setter TargetName='box' Property='Opacity' Value='0.55'/><Setter TargetName='mark' Property='Opacity' Value='0.55'/></MultiTrigger>" +
         "<MultiTrigger><MultiTrigger.Conditions><Condition Property='IsChecked' Value='{x:Null}'/><Condition Property='Tag' Value='Off'/></MultiTrigger.Conditions><Setter TargetName='mixed' Property='Visibility' Value='Collapsed'/><Setter TargetName='box' Property='Background' Value='@ToolWindowBackground@'/><Setter TargetName='box' Property='BorderBrush' Value='@ComboBoxBorder@'/><Setter TargetName='box' Property='Opacity' Value='0.55'/></MultiTrigger>" +
         "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='box' Property='BorderBrush' Value='@ToolWindowButtonHoverActiveBorder@'/></Trigger>" +
+        // The default focus rectangle is disabled in Common(), so draw the same accent cue the Button uses around the whole row.
+        "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='root' Property='BorderBrush' Value='@MainWindowActiveDefaultBorder@'/></Trigger>" +
         Disabled("root") +
+        "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
+
+    // Single-line text input: themed border that switches to the accent border while it has keyboard focus.
+    internal static Style TextBox() => Parse(Header + "TargetType='TextBox'>" +
+        Common("ComboBoxBackground", "ComboBoxText", "ComboBoxBorder", "1", "4,3") +
+        "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='TextBox'>" +
+        "<Border x:Name='chrome' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' SnapsToDevicePixels='True'>" +
+        "<ScrollViewer x:Name='PART_ContentHost' Margin='{TemplateBinding Padding}' Focusable='False'/></Border>" +
+        "<ControlTemplate.Triggers>" +
+        "<Trigger Property='IsMouseOver' Value='True'><Setter TargetName='chrome' Property='BorderBrush' Value='@ToolWindowButtonHoverActiveBorder@'/></Trigger>" +
+        "<Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='chrome' Property='BorderBrush' Value='@MainWindowActiveDefaultBorder@'/><Setter TargetName='chrome' Property='BorderThickness' Value='2'/></Trigger>" +
+        Disabled("chrome") +
         "</ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter></Style>");
 
     internal static Style ComboBox() => Parse(Header + "TargetType='ComboBox'>" +
@@ -100,10 +114,12 @@ internal static class VsThemedStyles
         "<ControlTemplate.Triggers><Trigger Property='IsMouseOver' Value='True'><Setter TargetName='frame' Property='BorderBrush' Value='@ToolWindowButtonHoverActiveBorder@'/></Trigger></ControlTemplate.Triggers>" +
         "</ControlTemplate></ToggleButton.Template></ToggleButton>" +
         "<ContentPresenter IsHitTestVisible='False' Margin='8,3,26,3' VerticalAlignment='Center' HorizontalAlignment='Left' Content='{TemplateBinding SelectionBoxItem}' ContentTemplate='{TemplateBinding SelectionBoxItemTemplate}' ContentStringFormat='{TemplateBinding SelectionBoxItemStringFormat}'/>" +
+        "<Border x:Name='focus' IsHitTestVisible='False' BorderBrush='@MainWindowActiveDefaultBorder@' BorderThickness='2' Visibility='Collapsed'/>" +
         "<Popup x:Name='popup' Placement='Bottom' IsOpen='{TemplateBinding IsDropDownOpen}' AllowsTransparency='True' Focusable='False' PopupAnimation='None'>" +
         "<Border MinWidth='{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}' MaxHeight='{TemplateBinding MaxDropDownHeight}' Background='@ToolWindowBackground@' BorderBrush='@ToolWindowBorder@' BorderThickness='1'>" +
         "<ScrollViewer><ItemsPresenter KeyboardNavigation.DirectionalNavigation='Contained'/></ScrollViewer></Border></Popup></Grid>" +
-        "<ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='" + DisabledOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture) + "'/></Trigger></ControlTemplate.Triggers>" +
+        "<ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='focus' Property='Visibility' Value='Visible'/></Trigger>" +
+        "<Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='" + DisabledOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture) + "'/></Trigger></ControlTemplate.Triggers>" +
         "</ControlTemplate></Setter.Value></Setter></Style>");
 
     internal static Style ComboBoxItem() => Parse(Header + "TargetType='ComboBoxItem'>" +
@@ -120,13 +136,15 @@ internal static class VsThemedStyles
         "<Setter Property='FocusVisualStyle' Value='{x:Null}'/>" +
         "<Setter Property='Template'><Setter.Value><ControlTemplate TargetType='Slider'>" +
         "<Grid Height='22'>" +
+        "<Border x:Name='focus' IsHitTestVisible='False' CornerRadius='2' BorderBrush='@MainWindowActiveDefaultBorder@' BorderThickness='1' Visibility='Collapsed'/>" +
         "<Border Height='4' VerticalAlignment='Center' Background='@ToolWindowBorder@'/>" +
         "<Track x:Name='PART_Track'>" +
         "<Track.DecreaseRepeatButton><RepeatButton Command='Slider.DecreaseLarge' Focusable='False'><RepeatButton.Template><ControlTemplate TargetType='RepeatButton'><Grid Background='Transparent'><Border Height='4' VerticalAlignment='Center' Background='@MainWindowActiveDefaultBorder@'/></Grid></ControlTemplate></RepeatButton.Template></RepeatButton></Track.DecreaseRepeatButton>" +
         "<Track.IncreaseRepeatButton><RepeatButton Command='Slider.IncreaseLarge' Focusable='False'><RepeatButton.Template><ControlTemplate TargetType='RepeatButton'><Border Background='Transparent'/></ControlTemplate></RepeatButton.Template></RepeatButton></Track.IncreaseRepeatButton>" +
         "<Track.Thumb><Thumb Focusable='False'><Thumb.Template><ControlTemplate TargetType='Thumb'><Border Width='8' Height='16' CornerRadius='2' Background='@MainWindowActiveDefaultBorder@'/></ControlTemplate></Thumb.Template></Thumb></Track.Thumb>" +
         "</Track></Grid>" +
-        "<ControlTemplate.Triggers><Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='" + DisabledOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture) + "'/></Trigger></ControlTemplate.Triggers>" +
+        "<ControlTemplate.Triggers><Trigger Property='IsKeyboardFocused' Value='True'><Setter TargetName='focus' Property='Visibility' Value='Visible'/></Trigger>" +
+        "<Trigger Property='IsEnabled' Value='False'><Setter Property='Opacity' Value='" + DisabledOpacity.ToString(System.Globalization.CultureInfo.InvariantCulture) + "'/></Trigger></ControlTemplate.Triggers>" +
         "</ControlTemplate></Setter.Value></Setter></Style>");
 
     private static string Common(string background, string foreground, string border, string thickness, string padding) =>

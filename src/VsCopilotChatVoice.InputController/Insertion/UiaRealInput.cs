@@ -1,99 +1,73 @@
 #nullable enable
 using System;
-using System.Collections.Generic;
 using System.Runtime.InteropServices;
-using System.Windows.Forms;
+using VsCopilotChatVoice.InputController;
 
 namespace VsCopilotChatVoice.Gestures;
 
 // The real clipboard and keyboard bindings behind the TextPatternClipboard mechanism. Compiled ONLY into the opt-in smoke
-// executable (src\VsCopilotChatVoice.InsertSmoke); never referenced by the controller, the VSIX or the regression test
+// executable and external controller; never referenced by the VSIX or the regression test
 // executable, and never run by the offline probes (the probe only source-scans this file).
 //
-// Clipboard: plain text only. Save refuses whenever the clipboard holds any format other than text (and the locale entry the
-// system adds with it), because those cannot be put back faithfully. Restore runs only if nothing else changed the clipboard
-// since our own write.
+// Clipboard: bounded native snapshots preserve reconstructable bitmap and byte-based formats in memory. The shared backend
+// fences every write/restore by exact sequence and owner; private/unreconstructable formats still refuse before mutation.
 // Keys: exactly three fixed chords (Ctrl+V, Ctrl+A, Delete). There is no submit key and no free-form key API, so Send cannot be
 // pressed. It never focuses or activates a window: it refuses unless the expected window is already the foreground window,
 // and refuses while the user is physically holding a modifier.
 
-internal sealed class UiaRealClipboard : IUiaPasteClipboard
+internal sealed class UiaRealClipboard : IUiaPasteClipboard, IDisposable
 {
-    [DllImport("user32.dll")] private static extern uint GetClipboardSequenceNumber();
-
-    private static readonly HashSet<string> AllowedFormats = new HashSet<string>(StringComparer.Ordinal)
+    private NativeRecoveryClipboard? port;
+    private RecoveryPasteClipboard? backend;
+    private bool disposed;
+    private readonly Action<string>? report;
+    internal UiaRealClipboard(Action<string>? report = null) => this.report = report;
+    private RecoveryPasteClipboard Backend
     {
-        DataFormats.UnicodeText, DataFormats.Text, DataFormats.OemText, DataFormats.Locale,
-    };
-
-    private uint writtenSequence;
-    private bool wroteText;
-
+        get
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(UiaRealClipboard));
+            return backend ??= new RecoveryPasteClipboard(port ??= new NativeRecoveryClipboard());
+        }
+    }
     public UiaClipboardSave Save()
     {
-        try
-        {
-            IDataObject? data = Clipboard.GetDataObject();
-            if (data == null) return new UiaClipboardSave(UiaClipboardSaveStatus.Failed, null);
-            string[] formats = data.GetFormats(false);
-            if (formats.Length == 0) return new UiaClipboardSave(UiaClipboardSaveStatus.Saved, new UiaClipboardSnapshot(null));
-            bool hasText = false;
-            foreach (string format in formats)
-            {
-                if (!AllowedFormats.Contains(format)) return new UiaClipboardSave(UiaClipboardSaveStatus.UnsupportedFormats, null);
-                if (format != DataFormats.Locale) hasText = true;
-            }
-            if (!hasText) return new UiaClipboardSave(UiaClipboardSaveStatus.UnsupportedFormats, null);
-            string? text = data.GetData(DataFormats.UnicodeText, false) as string;
-            if (text == null) return new UiaClipboardSave(UiaClipboardSaveStatus.UnsupportedFormats, null);
-            return new UiaClipboardSave(UiaClipboardSaveStatus.Saved, new UiaClipboardSnapshot(text));
-        }
-        catch (System.Runtime.InteropServices.ExternalException) { return new UiaClipboardSave(UiaClipboardSaveStatus.Busy, null); }
-        catch (Exception) { return new UiaClipboardSave(UiaClipboardSaveStatus.Failed, null); }
+        UiaClipboardSave saved = Backend.Save();
+        if (report != null) report("insertion-clipboard-save:" + Backend.LastReason);
+        return saved;
     }
-
     public bool TrySetText(string text)
     {
-        if (string.IsNullOrEmpty(text)) return false;
-        wroteText = false;
-        try
-        {
-            Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, text), true, 5, 20);
-            if (!string.Equals(Clipboard.GetText(TextDataFormat.UnicodeText), text, StringComparison.Ordinal)) return false;
-            writtenSequence = GetClipboardSequenceNumber();
-            wroteText = true;
-            return true;
-        }
-        catch (Exception) { return false; }
+        bool written = Backend.TrySetText(text);
+        if (report != null) report("insertion-clipboard-write:" + Backend.LastReason);
+        return written;
     }
-
     public bool Restore(UiaClipboardSnapshot snapshot)
     {
-        if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
-        try
-        {
-            // Another writer changed the clipboard after us: its content wins, we never overwrite it.
-            if (!wroteText || GetClipboardSequenceNumber() != writtenSequence) return false;
-            if (snapshot.Text == null)
-            {
-                Clipboard.Clear();
-                return !Clipboard.ContainsText();
-            }
-            Clipboard.SetDataObject(new DataObject(DataFormats.UnicodeText, snapshot.Text), true, 5, 20);
-            return string.Equals(Clipboard.GetText(TextDataFormat.UnicodeText), snapshot.Text, StringComparison.Ordinal);
-        }
-        catch (Exception) { return false; }
+        bool restored = Backend.Restore(snapshot);
+        if (report != null) report("insertion-clipboard-restore:" + Backend.LastReason);
+        return restored;
+    }
+    public void Dispose()
+    {
+        if (disposed) return;
+        port?.Dispose();
+        port = null; backend = null; disposed = true;
     }
 }
 
-internal sealed class UiaRealKeySender : IUiaKeySender
+internal sealed class UiaRealKeySender : IUiaKeySender, IUiaTextTyper
 {
     private const ushort VkControl = 0x11;
     private const ushort VkV = 0x56;
     private const ushort VkA = 0x41;
     private const ushort VkDelete = 0x2E;
+    private const ushort VkEnd = 0x23;
     private const uint InputKeyboard = 1;
     private const uint KeyUp = 0x0002;
+    private const uint KeyExtended = 0x0001;
+    private const uint KeyUnicode = 0x0004;
+    private const int TypeChunkCharacters = 16;
 
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int virtualKey);
@@ -142,6 +116,8 @@ internal sealed class UiaRealKeySender : IUiaKeySender
             case UiaKeyChord.Paste: sequence = Chord(VkControl, VkV); break;
             case UiaKeyChord.SelectAll: sequence = Chord(VkControl, VkA); break;
             case UiaKeyChord.Delete: sequence = new[] { Key(VkDelete, false), Key(VkDelete, true) }; break;
+            // End is a navigation key, so it is sent with the extended-key flag (otherwise it can act as numpad 1).
+            case UiaKeyChord.CaretToEnd: sequence = new[] { Key(VkControl, false), Key(VkEnd, false, true), Key(VkEnd, true, true), Key(VkControl, true) }; break;
             default: return UiaKeySendResult.NotSent;
         }
         if (expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground) return UiaKeySendResult.NotSent;
@@ -157,15 +133,51 @@ internal sealed class UiaRealKeySender : IUiaKeySender
         return UiaKeySendResult.Uncertain;
     }
 
+    // Text typing fallback (used only when the clipboard cannot be saved). Plain text goes out as Unicode key events, never as a
+    // virtual key, so it cannot produce a shortcut, a line break or a submit: anything with control characters is refused up front.
+    // It goes out in small chunks and the foreground window and the modifier keys are re-checked before each one; if the user
+    // switches window or presses a modifier part-way, the rest is not typed and the result is Uncertain.
+    public UiaKeySendResult Type(string text, IntPtr expectedForeground)
+    {
+        if (IntPtr.Size != 8 || !UiaTextTyping.IsTypeable(text) || expectedForeground == IntPtr.Zero) return UiaKeySendResult.NotSent;
+        bool any = false;
+        int index = 0;
+        while (index < text.Length)
+        {
+            if (GetForegroundWindow() != expectedForeground) return any ? UiaKeySendResult.Uncertain : UiaKeySendResult.NotSent;
+            foreach (int modifier in new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C })
+                if ((GetAsyncKeyState(modifier) & 0x8000) != 0) return any ? UiaKeySendResult.Uncertain : UiaKeySendResult.NotSent;
+            int end = Math.Min(text.Length, index + TypeChunkCharacters);
+            if (end < text.Length && char.IsHighSurrogate(text[end - 1])) end++;
+            var inputs = new Input[(end - index) * 2];
+            for (int i = index, k = 0; i < end; i++)
+            {
+                inputs[k++] = UnicodeKey(text[i], false);
+                inputs[k++] = UnicodeKey(text[i], true);
+            }
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Input)));
+            if (sent != inputs.Length) return any || sent != 0 ? UiaKeySendResult.Uncertain : UiaKeySendResult.NotSent;
+            any = true;
+            index = end;
+        }
+        return UiaKeySendResult.Sent;
+    }
+
+    private static Input UnicodeKey(char unit, bool up)
+    {
+        var input = new Input { Type = InputKeyboard };
+        input.Data.Keyboard = new KeyboardInput { Key = 0, Scan = unit, Flags = KeyUnicode | (up ? KeyUp : 0) };
+        return input;
+    }
     private static Input[] Chord(ushort modifier, ushort key) => new[]
     {
         Key(modifier, false), Key(key, false), Key(key, true), Key(modifier, true),
     };
 
-    private static Input Key(ushort virtualKey, bool up)
+    private static Input Key(ushort virtualKey, bool up, bool extended = false)
     {
         var input = new Input { Type = InputKeyboard };
-        input.Data.Keyboard = new KeyboardInput { Key = virtualKey, Flags = up ? KeyUp : 0 };
+        input.Data.Keyboard = new KeyboardInput { Key = virtualKey, Flags = (up ? KeyUp : 0) | (extended ? KeyExtended : 0) };
         return input;
     }
 }

@@ -55,7 +55,7 @@ internal static class PillHostProtocolRegressionTests
         (string Word, PillHostCommandKind Kind)[] simple =
         {
             ("ready", PillHostCommandKind.Ready), ("transcribing", PillHostCommandKind.Transcribing), ("committing", PillHostCommandKind.Committing),
-            ("complete", PillHostCommandKind.Complete), ("cancel", PillHostCommandKind.Cancel), ("clipboard", PillHostCommandKind.Clipboard),
+            ("complete", PillHostCommandKind.Complete), ("inserted", PillHostCommandKind.Inserted), ("cancel", PillHostCommandKind.Cancel), ("clipboard", PillHostCommandKind.Clipboard),
         };
         foreach ((string word, PillHostCommandKind kind) in simple)
         {
@@ -176,12 +176,78 @@ internal static class PillHostProtocolRegressionTests
         return command;
     }
 
+    private static void InsertedSuccess()
+    {
+        foreach (bool capture in new[] { false, true })
+        foreach (bool committing in new[] { false, true })
+        {
+            var surface = new CountingSurface();
+            var controller = NewController(surface);
+            Guid id = Guid.NewGuid(), stale = Guid.NewGuid();
+            void Send(string line) => PillHostProtocol.Dispatch(controller, Parse(line), 100, captureLifecycle: capture);
+            Send("inserted " + id);
+            Check(!controller.Current.IsVisible && surface.Hides == 0, "Inserted without an active request was not ignored.");
+            Send("start " + id);
+            PillPresentation starting = controller.Current;
+            Send("inserted " + id);
+            Check(ReferenceEquals(controller.Current, starting), "Inserted bypassed Starting state guard.");
+            Send("ready " + id);
+            PillPresentation listening = controller.Current;
+            Send("inserted " + id);
+            Check(ReferenceEquals(controller.Current, listening), "Inserted bypassed Listening state guard.");
+            Send("transcribing " + id);
+            if (committing) Send("committing " + id);
+            PillPresentation active = controller.Current;
+            int applies = surface.Applies, hides = surface.Hides;
+            Send("inserted " + stale);
+            Check(ReferenceEquals(controller.Current, active) && surface.Applies == applies && surface.Hides == hides,
+                "Stale inserted success changed an active request.");
+            Send("inserted " + id);
+            Check(controller.Current.State == PillState.Hidden && controller.Level == 0 && surface.Hides == hides + 1 && surface.Applies == applies,
+                "Verified insertion did not hide immediately through existing completion in both host modes.");
+            Send("inserted " + id); Send("complete " + id); Send("cancel " + id); Send("fail " + id + " WorkerFailure");
+            Check(!controller.Current.IsVisible && surface.Hides == hides + 1 && surface.Applies == applies,
+                "Duplicate or late terminal events resurrected a completed insertion.");
+            Send("start " + stale); Send("ready " + stale); Send("transcribing " + stale);
+            active = controller.Current; applies = surface.Applies; hides = surface.Hides;
+            Send("inserted " + id);
+            Check(ReferenceEquals(controller.Current, active) && surface.Applies == applies && surface.Hides == hides,
+                "Old inserted success hid a newer request.");
+            controller.Shutdown(); hides = surface.Hides;
+            Send("inserted " + stale);
+            Check(!controller.Current.IsVisible && surface.Hides == hides, "Inserted bypassed shutdown guard.");
+        }
+
+        foreach (string terminal in new[] { "complete", "cancel", "fail TooShort", "fail WorkerFailure", "fail RecoveryPending", "clipboard" })
+        {
+            var surface = new CountingSurface();
+            var controller = NewController(surface);
+            Guid id = Guid.NewGuid();
+            void Send(string line) => PillHostProtocol.Dispatch(controller, Parse(line), 100, captureLifecycle: true);
+            Send("start " + id); Send("ready " + id); Send("transcribing " + id);
+            string[] parts = terminal.Split(' ');
+            Send(parts[0] + " " + id + (parts.Length == 2 ? " " + parts[1] : ""));
+            long duration = terminal == "complete" || terminal == "cancel" || terminal == "fail TooShort" ? 3000 : 10000;
+            PillPresentation notice = controller.Current;
+            int applies = surface.Applies, hides = surface.Hides;
+            Check(notice.IsNotice && notice.ExpiresAtMilliseconds == 100 + duration, "Existing terminal dwell changed: " + terminal);
+            Send("inserted " + id); Send("inserted " + Guid.NewGuid());
+            Check(ReferenceEquals(controller.Current, notice) && surface.Applies == applies && surface.Hides == hides,
+                "Inserted success replaced a completed/error/cancellation/recovery notice: " + terminal);
+            controller.Tick(100 + duration - 1);
+            Check(controller.Current.IsVisible, "Existing terminal notice expired early: " + terminal);
+            controller.Tick(100 + duration);
+            Check(!controller.Current.IsVisible && surface.Hides == hides + 1, "Existing terminal notice did not expire: " + terminal);
+        }
+    }
+
     internal static int Run()
     {
         try
         {
             Parsing();
             Dispatching();
+            InsertedSuccess();
         }
         catch (Exception error)
         {

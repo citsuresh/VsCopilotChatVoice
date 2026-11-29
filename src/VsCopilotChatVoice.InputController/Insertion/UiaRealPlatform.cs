@@ -46,9 +46,24 @@ internal sealed class UiaRealDesktop : IUiaDesktop
     public IntPtr ForegroundWindow() => GetForegroundWindow();
 }
 
-internal sealed class UiaRealTree : IUiaTree
+internal sealed class UiaRealTree : IUiaScopedTree
 {
-    public UiaTreeFind Find(IntPtr window, string inputName, IReadOnlyList<string> buttonNames)
+    // A full read searches the whole Visual Studio window for the prompt box and the Send/Stop buttons, which takes about half a second when
+    // idle and several seconds when the machine is busy; one insertion does about six of them. After a full read finds exactly one prompt box,
+    // the chat panel around it (the same panel the button search is limited to) is remembered, and later reads within ScopeLifetime search only
+    // that panel (about 2.5 times faster), but only when the provider asks for it after the prompt box is bound; binding itself always reads
+    // the whole window, so a second chat elsewhere is still noticed. Any failure, a stale panel or a read that finds no prompt box there falls
+    // back to a full read.
+    private static readonly TimeSpan ScopeLifetime = TimeSpan.FromMinutes(4);
+    private AutomationElement? panelScope;
+    private IntPtr panelWindow;
+    private DateTime panelFullReadAt = DateTime.MinValue;
+
+    public UiaTreeFind Find(IntPtr window, string inputName, IReadOnlyList<string> buttonNames) => FindCore(window, inputName, buttonNames, false);
+
+    public UiaTreeFind FindScoped(IntPtr window, string inputName, IReadOnlyList<string> buttonNames) => FindCore(window, inputName, buttonNames, true);
+
+    private UiaTreeFind FindCore(IntPtr window, string inputName, IReadOnlyList<string> buttonNames, bool allowScope)
     {
         if (window == IntPtr.Zero) throw new ArgumentException("A window handle is required.", nameof(window));
         if (string.IsNullOrEmpty(inputName)) throw new ArgumentException("An input name is required.", nameof(inputName));
@@ -75,21 +90,83 @@ internal sealed class UiaRealTree : IUiaTree
             any = new OrCondition(all.ToArray());
         }
 
-        AutomationElementCollection found;
-        try { found = root.FindAll(TreeScope.Descendants, any); }
-        catch (ElementNotAvailableException) { throw new UiaElementStaleException(); }
+        AutomationElementCollection? found = null;
+        bool scoped = false;
+        if (allowScope && panelScope != null && panelWindow == window && DateTime.UtcNow - panelFullReadAt < ScopeLifetime)
+        {
+            try
+            {
+                found = panelScope.FindAll(TreeScope.Descendants, any);
+                scoped = HasEdit(found);
+            }
+            catch (Exception ex) when (ex is ElementNotAvailableException || ex is InvalidOperationException) { found = null; scoped = false; }
+            if (!scoped) { panelScope = null; found = null; }
+        }
+        if (found == null)
+        {
+            try { found = root.FindAll(TreeScope.Descendants, any); }
+            catch (ElementNotAvailableException) { throw new UiaElementStaleException(); }
+        }
 
         var inputs = new List<IUiaElement>();
+        var inputElements = new List<AutomationElement>();
         var buttons = new List<IUiaElement>();
         foreach (AutomationElement element in found)
         {
             ControlType type;
             try { type = element.Current.ControlType; }
             catch (ElementNotAvailableException) { continue; }
-            if (type == ControlType.Edit) inputs.Add(new UiaRealElement(element));
+            if (type == ControlType.Edit) { inputs.Add(new UiaRealElement(element)); inputElements.Add(element); }
             else if (type == ControlType.Button) buttons.Add(new UiaRealElement(element));
         }
+        // Busy/Send buttons elsewhere in the Visual Studio window (for example the Reader's own Stop button, or any other
+        // Stop/Cancel) are not the chat's. With exactly one prompt box, only buttons in its chat panel are reported.
+        if (scoped) return new UiaTreeFind(inputs, buttons);
+        if (inputElements.Count == 1 && buttonNames.Count > 0)
+        {
+            List<IUiaElement>? panelButtons = ButtonsInChatPanel(inputElements[0], buttonConditions, buttonNames[0], out AutomationElement? panel);
+            if (panelButtons != null) buttons = panelButtons;
+            panelScope = panel; panelWindow = window; panelFullReadAt = DateTime.UtcNow;
+        }
+        else panelScope = null;
         return new UiaTreeFind(inputs, buttons);
+    }
+
+    private static bool HasEdit(AutomationElementCollection found)
+    {
+        foreach (AutomationElement element in found)
+        {
+            try { if (element.Current.ControlType == ControlType.Edit) return true; }
+            catch (ElementNotAvailableException) { /* a vanished element is not an input */ }
+        }
+        return false;
+    }
+
+    // The chat panel is the smallest ancestor of the prompt box that contains the Send button, widened by one level so a
+    // busy (Stop/Cancel) button that sits beside it is still seen. Null (keep the window-wide result) when none is found.
+    private static List<IUiaElement>? ButtonsInChatPanel(AutomationElement input, List<Condition> buttonConditions, string sendName, out AutomationElement? panel)
+    {
+        panel = null;
+        try
+        {
+            Condition send = new AndCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.NameProperty, sendName));
+            Condition anyButton = buttonConditions.Count == 1 ? buttonConditions[0] : new OrCondition(buttonConditions.ToArray());
+            TreeWalker walker = TreeWalker.ControlViewWalker;
+            AutomationElement? ancestor = walker.GetParent(input);
+            for (int depth = 0; ancestor != null && depth < 20; depth++, ancestor = walker.GetParent(ancestor))
+            {
+                if (ancestor.FindFirst(TreeScope.Descendants, send) == null) continue;
+                AutomationElement scope = walker.GetParent(ancestor) ?? ancestor;
+                var scoped = new List<IUiaElement>();
+                foreach (AutomationElement button in scope.FindAll(TreeScope.Descendants, anyButton)) scoped.Add(new UiaRealElement(button));
+                panel = scope;
+                return scoped;
+            }
+        }
+        catch (Exception ex) when (ex is ElementNotAvailableException || ex is InvalidOperationException) { }
+        return null;
     }
 }
 

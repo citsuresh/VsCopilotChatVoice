@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Threading;
 using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Pill;
+using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.VoiceRunner
 {
@@ -75,6 +76,15 @@ namespace VsCopilotChatVoice.VoiceRunner
 
         internal bool Committing() => Step("committing");
 
+        // The recording ended at the user's maximum length (sent after Transcribing; the pill shows it while transcribing).
+        internal bool LimitReached() => Step("limit");
+
+        // The text is ready but the chat window is not in front, so insertion is waiting for the user to return.
+        internal bool WaitingForWindow() => Step("waiting");
+
+        // The text is in the chat box and the send is being pressed ("Send after inserting").
+        internal bool Sending() => Step("sending");
+
         internal bool Level(double level)
         {
             if (active == Guid.Empty) return false;
@@ -84,9 +94,19 @@ namespace VsCopilotChatVoice.VoiceRunner
             return true;
         }
 
+        // The opt-in interim transcript for the active request (normalized and bounded by the protocol). False when nothing was sent.
+        internal bool Preview(string? text)
+        {
+            if (active == Guid.Empty || !PillPreviewText.TryBuildLine(active, text, out string line)) return false;
+            Write(line);
+            return true;
+        }
+
         internal bool Cancel() => End("cancel");
 
         internal bool Complete() => End("complete");
+
+        internal bool Inserted() => End("inserted");
 
         internal bool Clipboard() => End("clipboard");
 

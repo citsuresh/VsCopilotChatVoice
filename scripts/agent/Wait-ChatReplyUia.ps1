@@ -81,6 +81,7 @@ $candidate = $null
 $stable = 0
 $sawActivity = $false
 $last = $null
+$firstComplete = Get-Date
 do {
     $polls++
     $args2 = @{ Hwnd = $Hwnd }
@@ -97,8 +98,8 @@ do {
     if ($last.ChatBusy -or ($r -and $r.LaterTurns -gt 0)) { $sawActivity = $true }
     $isNew = $r -and $r.Complete -and ((-not $AfterSha256) -or $sawActivity -or ($r.Sha256 -ne $AfterSha256.ToLowerInvariant()))
     if ($isNew) {
-        if ($candidate -eq $r.Sha256) { $stable++ } else { $candidate = $r.Sha256; $stable = 1 }
-        if ($stable -ge $SettlePolls) { return Write-Out 'Completed' 'New reply is complete and settled.' $polls $last }
+        if ($candidate -eq $r.Sha256) { $stable++ } else { $candidate = $r.Sha256; $stable = 1; $firstComplete = Get-Date }
+        if ($stable -ge $SettlePolls) { $last | Add-Member -NotePropertyName FirstCompleteSeconds -NotePropertyValue ([int]((Get-Date) - $firstComplete).TotalSeconds) -Force; return Write-Out 'Completed' 'New reply is complete and settled.' $polls $last }
     }
     else { $candidate = $null; $stable = 0 }
     $remaining = ($deadline - (Get-Date)).TotalSeconds

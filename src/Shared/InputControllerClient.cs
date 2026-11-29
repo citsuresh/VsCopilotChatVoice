@@ -153,13 +153,34 @@ internal sealed class InputControllerClient : IDisposable
 
     internal Task SendAsync(InputMessageKind kind, long generation) => SendAsync(kind, generation, null);
 
-    internal async Task SendAsync(InputMessageKind kind, long generation, long? windowHandle)
+    internal Task SendAsync(InputMessageKind kind, long generation, long? windowHandle) => SendAsync(kind, generation, windowHandle, false);
+
+    // autoSend (Start only, and only with the origin window) carries the user's "send after inserting" choice to the controller.
+    internal Task SendAsync(InputMessageKind kind, long generation, long? windowHandle, bool autoSend) => SendAsync(kind, generation, windowHandle, autoSend, false);
+
+    // livePreview (Start only, with the origin window) asks the controller to show an interim transcript on the pill.
+    internal Task SendAsync(InputMessageKind kind, long generation, long? windowHandle, bool autoSend, bool livePreview) => SendAsync(kind, generation, windowHandle, autoSend, livePreview, 0);
+
+    // recordSeconds (Start only, with the origin window; 0 = none) is the user's longest allowed recording.
+    internal Task SendAsync(InputMessageKind kind, long generation, long? windowHandle, bool autoSend, bool livePreview, int recordSeconds) =>
+        SendAsync(kind, generation, windowHandle, autoSend, livePreview, recordSeconds, false);
+
+    // computerAudio (Start only, with the origin window) asks the controller to record the computer's own audio instead of the microphone.
+    internal async Task SendAsync(InputMessageKind kind, long generation, long? windowHandle, bool autoSend, bool livePreview, int recordSeconds, bool computerAudio)
     {
+        if (computerAudio && (kind != InputMessageKind.Start || !windowHandle.HasValue))
+            throw new ArgumentException("A recording source requires a Start frame with a window handle.", nameof(computerAudio));
+        if (recordSeconds != 0 && (kind != InputMessageKind.Start || !windowHandle.HasValue))
+            throw new ArgumentException("A recording limit requires a Start frame with a window handle.", nameof(recordSeconds));
         if (kind != InputMessageKind.Start && kind != InputMessageKind.Stop && kind != InputMessageKind.Cancel)
             throw new ArgumentException("Only lifecycle commands may be sent.", nameof(kind));
         if (windowHandle.HasValue && (kind != InputMessageKind.Start || windowHandle.Value <= 0))
             throw new ArgumentException("Window metadata requires a positive Start handle.", nameof(windowHandle));
-        var message = new InputMessage(kind, Session, generation, owner, windowMetadata ? windowHandle : null);
+        if (autoSend && (kind != InputMessageKind.Start || !windowHandle.HasValue))
+            throw new ArgumentException("Send metadata requires a Start frame with a window handle.", nameof(autoSend));
+        if (livePreview && (kind != InputMessageKind.Start || !windowHandle.HasValue))
+            throw new ArgumentException("Preview metadata requires a Start frame with a window handle.", nameof(livePreview));
+        var message = new InputMessage(kind, Session, generation, owner, windowMetadata ? windowHandle : null, null, windowMetadata && autoSend, windowMetadata && livePreview, windowMetadata ? recordSeconds : 0, windowMetadata && computerAudio);
         if (Interlocked.Increment(ref pendingWrites) > 16)
         {
             Interlocked.Decrement(ref pendingWrites);
@@ -177,7 +198,11 @@ internal sealed class InputControllerClient : IDisposable
                     if (kind == InputMessageKind.Stop || kind == InputMessageKind.Cancel) levelGeneration = 0;
                     if (awaiting.Count >= 16 && !awaiting.ContainsKey((kind, generation)))
                         throw new InvalidOperationException("Input controller acknowledgement queue is full.");
-                    if (!awaiting.ContainsKey((kind, generation))) awaiting.Add((kind, generation), Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency);
+                    // Start is answered only after the controller has prepared the chat (a UI Automation read that can legitimately take
+                    // many seconds, bounded by the controller's own 20 s limit), so it gets a longer deadline than the other commands.
+                    // Waiting only 5 s abandoned the start while the controller was still working (seen live: the pill flashed and closed).
+                    if (!awaiting.ContainsKey((kind, generation)))
+                        awaiting.Add((kind, generation), Stopwatch.GetTimestamp() + (kind == InputMessageKind.Start ? StartAnswerSeconds : 5) * Stopwatch.Frequency);
                     SetResponseDeadline();
                 }
                 await InputControllerProtocol.WriteAsync(current, message, lifetime.Token).ConfigureAwait(false);
@@ -186,6 +211,8 @@ internal sealed class InputControllerClient : IDisposable
         }
         finally { Interlocked.Decrement(ref pendingWrites); }
     }
+
+    internal const int StartAnswerSeconds = 25;
 
     private void SetResponseDeadline()
     {

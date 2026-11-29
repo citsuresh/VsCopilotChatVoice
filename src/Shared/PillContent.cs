@@ -26,11 +26,13 @@ internal static class PillMessages
         if (presentation == null) throw new ArgumentNullException(nameof(presentation));
         switch (presentation.State)
         {
-            case PillState.Starting: return new PillText("Starting microphone...", null);
+            case PillState.Starting: return new PillText("Starting recording...", null);
             case PillState.Listening: return new PillText("Listening", Hint(presentation.Hint));
-            case PillState.Transcribing: return new PillText("Transcribing...", null);
+            case PillState.Transcribing:
+                if (presentation.WaitingForWindow) return new PillText("Waiting for Visual Studio", "Click back into Visual Studio to insert");
+                return presentation.LimitReached ? new PillText("Recording limit reached", "Transcribing what was recorded...") : new PillText("Transcribing...", null);
             case PillState.TranscriptionComplete: return new PillText("Transcription complete", "Nothing was inserted.");
-            case PillState.Committing: return new PillText("Inserting...", null);
+            case PillState.Committing: return presentation.Sending ? new PillText("Sending...", "Your text is in the chat box") : new PillText("Inserting...", null);
             case PillState.Cancelled: return new PillText("Cancelled", null);
             case PillState.ClipboardFallback:
                 return new PillText("Transcript copied to the clipboard", "It could not be inserted into the chat.");
@@ -65,6 +67,9 @@ internal static class PillMessages
             case PillFailure.ChatResponding: return new PillText("Copilot is responding", "Try again when it finishes.");
             case PillFailure.OutputTooLarge: return new PillText("The transcript was too long", "Nothing was inserted.");
             case PillFailure.TooShort: return new PillText("Recording too short", "Hold a little longer and try again.");
+            case PillFailure.RecoveryPending: return new PillText("A transcript is waiting", "Copy or dismiss it in the recovery window.");
+            case PillFailure.NotConfigured: return new PillText("Dictation is not set up", "Choose an engine and model in Settings.");
+            case PillFailure.StartFailed: return new PillText("Recording could not start", "The chat was not ready in time. Try again.");
             case PillFailure.ClipboardFailed:
                 return new PillText("The transcript could not be copied", "It is kept for recovery in Visual Studio.");
             default: return new PillText("Something went wrong", "Nothing was inserted.");
@@ -90,6 +95,17 @@ internal sealed class PillWaveform
     {
         Array.Clear(levels, 0, levels.Length);
         next = 0;
+    }
+
+    // The "starting recording" animation: a few equal dots that rise and fall one after another like a wave travelling along the row
+    // (the phase advances each frame). It is not audio; it only says the microphone is being opened. Offsets are vertical, in dips.
+    internal static double[] StartingDotOffsets(double phase, int count, double amplitudeDip)
+    {
+        if (double.IsNaN(phase) || double.IsInfinity(phase) || count < 1 || count > 16 || double.IsNaN(amplitudeDip) || amplitudeDip < 0)
+            throw new ArgumentOutOfRangeException(nameof(count));
+        double[] offsets = new double[count];
+        for (int i = 0; i < count; i++) offsets[i] = -amplitudeDip * Math.Sin(phase - i * 0.9);
+        return offsets;
     }
 
     internal double[] Heights(double minimumDip, double maximumDip)

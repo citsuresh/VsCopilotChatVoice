@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text;
 using System.Threading;
 using VsCopilotChatVoice.Gestures;
+using VsCopilotChatVoice.InputController;
 
 // Offline probe for the opt-in ClipboardPaste (focus, then Ctrl+V) mechanism of the UIA provider, for the real chat input that
 // exposes TextPattern only. The clipboard and the key sender are fakes behind IUiaPasteClipboard / IUiaKeySender and the UIA
@@ -24,6 +26,116 @@ internal static class InputUiaPasteRegressionTests
     {
         assertions++;
         if (!value) throw new InvalidOperationException(message);
+    }
+
+    private sealed class ImagePort : IRecoveryClipboardPort
+    {
+        internal ClipboardSnapshot Data = new ClipboardSnapshot(new Dictionary<uint, byte[]>
+        {
+            { 49152, new byte[] { 137, 80, 78, 71 } },
+            { 49153, new byte[] { 0, 0, 0, 0 } },
+            { 49154, new byte[] { 1, 0, 0, 0 } }
+        }, new ClipboardBitmap(2, 2, 8, 32, new byte[16]));
+        internal uint Sequence = 5;
+        internal IntPtr Owner = new IntPtr(17);
+        internal int Creates, Opens, Closes, Disposes, Publishes;
+        internal bool LeaseActive, ClipboardOpen;
+        internal Action AfterPublish;
+        public IntPtr OwnerWindow => new IntPtr(99);
+        public ClipboardStamp Stamp => new ClipboardStamp(Sequence, Owner);
+        internal IRecoveryClipboardPort CreateLease()
+        {
+            Check(!LeaseActive && !ClipboardOpen, "Image clipboard created an overlapping native port.");
+            Creates++; LeaseActive = true;
+            return this;
+        }
+        public bool Open()
+        {
+            Check(LeaseActive && !ClipboardOpen, "Image clipboard opened an invalid or already-open lease.");
+            Opens++; ClipboardOpen = true;
+            return true;
+        }
+        public bool Close()
+        {
+            Check(LeaseActive && ClipboardOpen, "Image clipboard closed an unopened lease.");
+            Closes++; ClipboardOpen = false;
+            return true;
+        }
+        public ClipboardSnapshot Read() => Data;
+        public void Publish(ClipboardSnapshot snapshot)
+        {
+            Data = snapshot; Sequence++; Owner = OwnerWindow; Publishes++;
+            AfterPublish?.Invoke();
+        }
+        public void Dispose()
+        {
+            Check(LeaseActive && !ClipboardOpen, "Image clipboard disposed an open or already-disposed lease.");
+            Disposes++; LeaseActive = false;
+            if (Owner == OwnerWindow) Owner = IntPtr.Zero;
+        }
+    }
+    private sealed class ImageKeys : IUiaKeySender
+    {
+        internal ImagePort Port;
+        internal InputUiaProviderRegressionTests.FEl Input;
+        internal int Calls;
+        internal bool Ignore, Compete;
+        public UiaKeySendResult Send(UiaKeyChord chord, IntPtr foreground)
+        {
+            Calls++;
+            Check(chord == UiaKeyChord.Paste && foreground == Win, "Image paste emitted an unrelated key chord.");
+            Check(Port.Publishes == 1 && Port.Data.Bitmap == null && Port.Data.Copy().Count == 1,
+                "Image was restored before paste consumption or remained in the transient paste clipboard.");
+            if (!Ignore) Input.Text = Encoding.Unicode.GetString(Port.Data.Copy()[13]).TrimEnd('\0');
+            if (Compete)
+            {
+                Port.Data = ClipboardSnapshot.TextOnly("SYNTHETIC-COMPETITOR");
+                Port.Sequence++; Port.Owner = new IntPtr(555);
+            }
+            return UiaKeySendResult.Sent;
+        }
+    }
+
+    private static void ImagePasteFlows()
+    {
+        foreach (string mode in new[] { "verified", "ignored", "competitor", "cancelled", "focus-lost" })
+        {
+            using var rig = new InputUiaProviderRegressionTests.Rig(attach: false);
+            rig.Input.Value = false; rig.Input.ReadOnly = null;
+            var port = new ImagePort();
+            ClipboardSnapshot image = port.Data;
+            // Constructed on the host STA, first used on the provider's different owning STA.
+            var clipboard = new RecoveryPasteClipboard(() => port.CreateLease(), () => { });
+            var keys = new ImageKeys { Port = port, Input = rig.Input, Ignore = mode == "ignored", Compete = mode == "competitor" };
+            var services = new UiaPasteServices(clipboard, keys, false, 2, TimeSpan.Zero, _ => { });
+            UiaChatProvider provider = UiaChatProvider.Attach(rig.Desktop, rig.Tree, Win, Pid, rig.Origin,
+                new UiaProviderOptions(TimeSpan.FromSeconds(2)), null, services);
+            rig.Provider = provider;
+            if (mode == "cancelled") provider.MutationAdmission = () => false;
+            if (mode == "focus-lost") port.AfterPublish = () => { if (port.Publishes == 1) rig.Input.Focus = false; };
+            UiaMutationGuard guard = rig.Guard(rig.Observe(), UiaMechanism.TextPatternClipboard);
+            UiaWriteReceipt result = provider.Writers.Single(writer => writer.Mechanism == UiaMechanism.TextPatternClipboard).Write(guard, "", Payload);
+            if (mode == "cancelled")
+                Check(result.Status == UiaWriteStatus.Rejected && port.Publishes == 0 && keys.Calls == 0 && port.Data.MatchesExact(image),
+                    "Cancelled image paste mutated clipboard or sent keys.");
+            else if (mode == "focus-lost")
+                Check(result.Status == UiaWriteStatus.Rejected && result.ClipboardRestored == true && keys.Calls == 0 &&
+                    port.Publishes == 2 && port.Data.MatchesExact(image), "Pre-key focus loss lost image data or sent keys.");
+            else
+            {
+                bool verified = mode == "verified";
+                Check(result.Status == UiaWriteStatus.Attempted && result.ClipboardRestored == verified && keys.Calls == 1,
+                    "Image paste was repeated or its restore outcome was misreported: " + mode);
+                Check(port.Publishes == (verified ? 2 : 1), "Unverified/competitor image clipboard was restored: " + mode);
+                if (verified) Check(port.Data.MatchesExact(image) && rig.Input.Text == Payload, "Verified paste lost bitmap/PNG/metadata.");
+                else Check(provider.LastPaste.LeftForRecovery && !port.Data.MatchesExact(image), "Unrestored clipboard failure was hidden.");
+            }
+            Check(port.Opens == port.Closes && port.Disposes == port.Creates && !port.LeaseActive && !port.ClipboardOpen,
+                "Image paste retained a created native port or successfully opened clipboard lock: " + mode);
+            if (mode == "competitor")
+                Check(port.Creates == 3 && port.Opens == 2, "Competitor restore did not dispose its stamp-only refusal port without opening the clipboard.");
+            Check(rig.Send.Sets.Count == 0 && rig.Input.Sets.Count == 0, "Image clipboard integration invoked Send or ValuePattern.");
+        }
     }
 
     private static bool Throws<T>(Action action) where T : Exception
@@ -122,8 +234,39 @@ internal static class InputUiaPasteRegressionTests
         }
     }
 
+    // Types into the fake composer. Mode: "normal" (all text appears at once), "ignore" (nothing appears), "progress" (a prefix appears,
+    // the rest on the next sleep), "diverge" (some other text appears), "notsent", "uncertain" (nothing typed), "throw".
+    private sealed class FTyper : IUiaTextTyper
+    {
+        internal InputUiaProviderRegressionTests.FEl Input;
+        internal string Mode = "normal", Baseline = "";
+        internal int Calls;
+        internal readonly List<string> Typed = new List<string>();
+        internal readonly List<IntPtr> Foregrounds = new List<IntPtr>();
+        private string rest;
+        public UiaKeySendResult Type(string text, IntPtr expectedForeground)
+        {
+            Calls++; Typed.Add(text); Foregrounds.Add(expectedForeground);
+            switch (Mode)
+            {
+                case "notsent": return UiaKeySendResult.NotSent;
+                case "uncertain": return UiaKeySendResult.Uncertain;
+                case "throw": throw new IOException("Synthetic typing fault.");
+                case "ignore": return UiaKeySendResult.Sent;
+                case "diverge": Input.Text = "SYNTHETIC-SOMETHING-ELSE"; return UiaKeySendResult.Sent;
+                case "progress":
+                    Input.Text = Baseline + text.Substring(0, text.Length / 2);
+                    rest = Baseline + text;
+                    return UiaKeySendResult.Sent;
+                default: Input.Text = Baseline + text; return UiaKeySendResult.Sent;
+            }
+        }
+        internal void Advance() { if (rest != null) { Input.Text = rest; rest = null; } }
+    }
+
     private sealed class World : IDisposable
     {
+        internal FTyper Typer;
         internal readonly InputUiaProviderRegressionTests.Rig Rig;
         internal readonly FClipboard Clip = new FClipboard();
         internal readonly FKeys Keys = new FKeys();
@@ -132,7 +275,7 @@ internal static class InputUiaPasteRegressionTests
         internal int Sleeps;
         internal int DeferAtSleep;
 
-        internal World(bool persistent = false, int timeoutMs = 2000, bool textOnly = true, int verifyAttempts = 3, string clipboard = Original)
+        internal World(bool persistent = false, int timeoutMs = 2000, bool textOnly = true, int verifyAttempts = 3, string clipboard = Original, bool typer = false)
         {
             Rig = new InputUiaProviderRegressionTests.Rig(attach: false);
             if (textOnly)
@@ -143,11 +286,13 @@ internal static class InputUiaPasteRegressionTests
             Clip.Content = clipboard;
             Keys.Input = Rig.Input;
             Keys.Clip = Clip;
+            if (typer) Typer = new FTyper { Input = Rig.Input };
             Services = new UiaPasteServices(Clip, Keys, persistent, verifyAttempts, TimeSpan.Zero, d =>
             {
                 Sleeps++;
                 if (DeferAtSleep > 0 && Sleeps == DeferAtSleep) Keys.ApplyPending();
-            });
+                Typer?.Advance();
+            }, Typer);
             Provider = UiaChatProvider.Attach(Rig.Desktop, Rig.Tree, Win, Pid, Rig.Origin, new UiaProviderOptions(TimeSpan.FromMilliseconds(timeoutMs)), null, Services);
             Rig.Provider = Provider;
         }
@@ -214,8 +359,9 @@ internal static class InputUiaPasteRegressionTests
         Check(new UiaClipboardSave(UiaClipboardSaveStatus.UnsupportedFormats, null).Snapshot == null, "Unsupported save has a snapshot.");
         Check(new UiaClipboardSnapshot(null).Text == null && new UiaClipboardSnapshot("x").Text == "x", "Snapshot text wrong.");
 
-        // There is no Enter chord, so Send cannot be pressed through this layer.
-        Check(Enum.GetNames(typeof(UiaKeyChord)).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "Delete", "Paste", "SelectAll" }), "The chord set changed.");
+        // There is no Enter chord, so Send cannot be pressed through this layer. CaretToEnd (Ctrl+End) only moves the caret to the end of
+        // the draft (and clears a selection) so dictation can append; it changes no text.
+        Check(Enum.GetNames(typeof(UiaKeyChord)).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "CaretToEnd", "Delete", "Paste", "SelectAll" }), "The chord set changed.");
         Check(Enum.GetNames(typeof(UiaKeySendResult)).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "NotSent", "Sent", "Uncertain" }), "The key result set changed.");
         Check(typeof(IUiaKeySender).GetMethods().Select(m => m.Name).SequenceEqual(new[] { "Send" }), "The key sender exposes more than Send.");
         Check(typeof(IUiaPasteClipboard).GetMethods().Select(m => m.Name).OrderBy(n => n, StringComparer.Ordinal).SequenceEqual(new[] { "Restore", "Save" }), "The paste clipboard shape changed.");
@@ -508,6 +654,102 @@ internal static class InputUiaPasteRegressionTests
             UiaComposerObservation obs = w.Rig.Observe();
             var guard = new UiaMutationGuard(UiaMechanism.TextPatternClipboard, w.Rig.Origin, Guid.NewGuid(), obs.ProcessId, obs.ProcessStartTicks, obs.Window, obs.PromptId, obs.Revision);
             Check(w.PasteWriter.Write(guard, "", Payload).Status == UiaWriteStatus.Rejected && w.Provider.LastRefusal == UiaProviderRefusal.IdentityMismatch && w.Untouched, "A foreign instance guard pasted.");
+        }
+    }
+
+    // ---- Typing fallback ----------------------------------------------------------------------------------------
+
+    private static void TypingFallback()
+    {
+        // A clipboard that cannot be saved (or is busy) is never touched: the text is typed, and only into the verified composer.
+        foreach (UiaClipboardSaveStatus status in new[] { UiaClipboardSaveStatus.UnsupportedFormats, UiaClipboardSaveStatus.Busy })
+            using (var w = new World(typer: true))
+            {
+                w.Clip.SaveStatus = status;
+                UiaWriteReceipt receipt = w.Write();
+                Check(receipt.Status == UiaWriteStatus.Attempted && receipt.ClipboardRestored == true && w.Provider.LastRefusal == UiaProviderRefusal.None, status + " was not typed: " + w.Provider.LastRefusal);
+                Check(w.Typer.Calls == 1 && w.Typer.Typed[0] == Payload && w.Typer.Foregrounds[0] == Win && w.Rig.Input.Text == Payload, status + " typed the wrong text or into the wrong window.");
+                Check(w.Clip.Saves == 1 && w.Clip.Sets == 0 && w.Clip.Restores == 0 && w.Clip.Content == Original && w.Keys.Sent.Count == 0 && w.Rig.Send.Sets.Count == 0 && w.Rig.Input.Sets.Count == 0,
+                    status + " touched the clipboard, pressed a chord or used Send/ValuePattern.");
+                UiaPasteReport p = w.Provider.LastPaste;
+                Check(p.TypedFallback && p.Stage == "Done" && p.DraftVerified == true && p.KeysSent && !p.ClipboardChanged && !p.LeftForRecovery, status + " typing report wrong.");
+            }
+        // Save failures stay refusals: only the two unusable-clipboard cases fall back to typing.
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.Failed;
+            Check(w.Write().Status == UiaWriteStatus.Rejected && w.Provider.LastRefusal == UiaProviderRefusal.ClipboardFailed && w.Typer.Calls == 0 && !w.Provider.LastPaste.TypedFallback, "A failed save fell back to typing.");
+        }
+        // A supported clipboard keeps using the paste, never typing.
+        using (var w = new World(typer: true))
+        {
+            Check(w.Write().Status == UiaWriteStatus.Attempted && w.Typer.Calls == 0 && w.Keys.Sent.Contains(UiaKeyChord.Paste) && w.Rig.Input.Text == Payload, "A supported clipboard was typed instead of pasted.");
+        }
+        // Without a typer the old behaviour is unchanged (covered by ClipboardAndKeys); text that cannot be typed safely is refused with
+        // the clipboard reason and nothing is typed.
+        foreach (string bad in new[] { "line one" + Environment.NewLine + "line two", "tab\there", "bell\u0007", "nul\0", "lone \uD83D surrogate", new string('x', 1001) })
+            using (var w = new World(typer: true))
+            {
+                w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats;
+                Check(w.Write(bad).Status == UiaWriteStatus.Rejected && w.Provider.LastRefusal == (bad.Contains("\0") ? UiaProviderRefusal.PayloadInvalid : UiaProviderRefusal.ClipboardUnsupportedFormats) &&
+                    w.Typer.Calls == 0 && w.Rig.Input.Text == "" && w.Keys.Sent.Count == 0 && w.Clip.Sets == 0, "Untypeable text was typed or the wrong refusal was given.");
+            }
+        Check(UiaTextTyping.IsTypeable("caf\u00E9 \u6F22\u5B57 \uD83D\uDE00 ok") && !UiaTextTyping.IsTypeable("") && !UiaTextTyping.IsTypeable(null) &&
+            UiaTextTyping.IsTypeable(new string('x', 1000)) && !UiaTextTyping.IsTypeable(new string('x', 1001)) && !UiaTextTyping.IsTypeable("a\u0085b") && !UiaTextTyping.IsTypeable("a\u007Fb"),
+            "The typeable-text rule changed.");
+
+        // Nothing is typed when the window state changed, the draft changed, or the owner cancelled.
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats;
+            w.Provider.MutationAdmission = () => false;
+            Check(w.Write().Status == UiaWriteStatus.Rejected && w.Provider.LastRefusal == UiaProviderRefusal.Cancelled && w.Typer.Calls == 0 && w.Rig.Input.Text == "", "A cancelled owner still typed.");
+        }
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats;
+            Check(w.Write(afterObserve: () => w.Rig.Input.Focus = false).Status == UiaWriteStatus.Rejected && w.Typer.Calls == 0, "Typing happened without composer focus.");
+        }
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats;
+            Check(w.Write(afterObserve: () => w.Rig.Desktop.Foreground = new IntPtr(0x3000)).Status == UiaWriteStatus.Rejected && w.Typer.Calls == 0, "Typing happened with another foreground window.");
+        }
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats;
+            Check(w.Write(afterObserve: () => w.Rig.Input.Text = UserText).Status == UiaWriteStatus.Rejected && w.Typer.Calls == 0 && w.Rig.Input.Text == UserText, "Typing happened over a draft that changed.");
+        }
+
+        // Typer outcomes.
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats; w.Typer.Mode = "notsent";
+            Check(w.Write().Status == UiaWriteStatus.Rejected && w.Provider.LastRefusal == UiaProviderRefusal.KeySendFailed && w.Rig.Input.Text == "" && !w.Provider.LastPaste.LeftForRecovery, "A typing that sent nothing was not a clean refusal.");
+        }
+        foreach (string mode in new[] { "uncertain", "throw" })
+            using (var w = new World(typer: true))
+            {
+                w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats; w.Typer.Mode = mode;
+                Check(w.Write().Status == UiaWriteStatus.Uncertain && w.Provider.LastPaste.LeftForRecovery && w.Provider.LastPaste.DraftVerified != true, "Uncertain typing was not reported uncertain: " + mode);
+            }
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats; w.Typer.Mode = "ignore";
+            Check(w.Write().Status == UiaWriteStatus.Attempted && w.Typer.Calls == 1 && w.Provider.LastPaste.LeftForRecovery && w.Provider.LastPaste.DraftVerified != true && w.Rig.Input.Text == "", "Typing that never arrived was reported as inserted, or typed again.");
+        }
+        using (var w = new World(typer: true))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats; w.Typer.Mode = "diverge";
+            Check(w.Write().Status == UiaWriteStatus.Attempted && w.Typer.Calls == 1 && w.Provider.LastPaste.LeftForRecovery && w.Provider.LastPaste.DraftVerified != true, "Diverging text was accepted or retried.");
+        }
+        // Text that arrives gradually (a growing prefix) is waited for, then verified exactly.
+        using (var w = new World(typer: true, verifyAttempts: 3))
+        {
+            w.Clip.SaveStatus = UiaClipboardSaveStatus.UnsupportedFormats; w.Typer.Mode = "progress";
+            UiaWriteReceipt receipt = w.Write();
+            Check(receipt.Status == UiaWriteStatus.Attempted && w.Provider.LastPaste.DraftVerified == true && !w.Provider.LastPaste.LeftForRecovery && w.Rig.Input.Text == Payload && w.Typer.Calls == 1 && w.Sleeps >= 1,
+                "Gradually arriving text was not verified: " + w.Provider.LastPaste.Stage);
         }
     }
 
@@ -992,7 +1234,8 @@ internal static class InputUiaPasteRegressionTests
         {
             if (type.IsInterface) continue;
             if (typeof(IUiaPasteClipboard).IsAssignableFrom(type) || typeof(IUiaKeySender).IsAssignableFrom(type))
-                Check(type.DeclaringType == typeof(InputUiaPasteRegressionTests) || type.DeclaringType == typeof(InputInsertionCoordinatorRegressionTests),
+                Check(type.DeclaringType == typeof(InputUiaPasteRegressionTests) || type.DeclaringType == typeof(InputInsertionCoordinatorRegressionTests) ||
+                    type == typeof(RecoveryPasteClipboard),
                     "A non-fake implements the paste clipboard or key sender: " + type.FullName);
         }
 
@@ -1006,23 +1249,37 @@ internal static class InputUiaPasteRegressionTests
             "File.", "Console.", "Environment.GetEnvironmentVariable", "Registry", "NAudio", "Capture", "Pill", "Process.", "System.Net", "Enter"
         })
             Check(input.IndexOf(forbidden, StringComparison.Ordinal) < 0, "UiaRealInput.cs reaches a forbidden API: " + forbidden);
-        Check(Count(input, "static extern uint SendInput(") == 1 && Count(input, "SendInput(") == 3, "UiaRealInput.cs sends input in an unexpected number of places.");
+        // The declaration, the chord send, the Ctrl release after a partial chord and the Unicode typing fallback.
+        Check(Count(input, "static extern uint SendInput(") == 1 && Count(input, "SendInput(") == 4, "UiaRealInput.cs sends input in an unexpected number of places.");
+        // The typing fallback sends Unicode characters only (key code 0 plus the Unicode flag), never a virtual key, and refuses control characters first.
+        Check(input.Contains("KeyUnicode = 0x0004") && input.Contains("Key = 0, Scan = unit, Flags = KeyUnicode") && Count(input, "UnicodeKey(") == 3 && input.Contains("UiaTextTyping.IsTypeable(text)") &&
+            input.Contains("GetForegroundWindow() != expectedForeground") && Count(input, "GetAsyncKeyState(modifier)") == 2, "The typing fallback is not limited to checked Unicode text.");
         string[] imports = input.Split(new[] { "[DllImport" }, StringSplitOptions.None).Skip(1).Select(s => s.Substring(0, s.IndexOf(';'))).ToArray();
-        Check(imports.Length == 4 && imports.All(s => s.Contains("GetClipboardSequenceNumber") || s.Contains("GetForegroundWindow") || s.Contains("GetAsyncKeyState") || s.Contains("SendInput")), "UiaRealInput.cs imports an unexpected Win32 function.");
-        Check(Count(input, "const ushort Vk") == 4 && input.Contains("VkControl = 0x11") && input.Contains("VkV = 0x56") && input.Contains("VkA = 0x41") && input.Contains("VkDelete = 0x2E"), "UiaRealInput.cs key codes changed.");
+        Check(imports.Length == 3 && imports.All(s => s.Contains("GetForegroundWindow") || s.Contains("GetAsyncKeyState") || s.Contains("SendInput")), "UiaRealInput.cs imports an unexpected Win32 function.");
+        // Five virtual keys: Control, V, A, Delete and End (Ctrl+End only moves the caret to the end of the draft and changes no text).
+        Check(Count(input, "const ushort Vk") == 5 && input.Contains("VkControl = 0x11") && input.Contains("VkV = 0x56") && input.Contains("VkA = 0x41") &&
+            input.Contains("VkDelete = 0x2E") && input.Contains("VkEnd = 0x23"), "UiaRealInput.cs key codes changed.");
+        Check(Count(input, "case UiaKeyChord.") == 4 && input.Contains("case UiaKeyChord.CaretToEnd: sequence = new[] { Key(VkControl, false), Key(VkEnd, false, true), Key(VkEnd, true, true), Key(VkControl, true) }"),
+            "The real key sender maps an unexpected number of chords or the Ctrl+End chord changed.");
         Check(input.Contains("expectedForeground == IntPtr.Zero || GetForegroundWindow() != expectedForeground"), "The real key sender does not re-check the foreground window.");
-        Check(input.Contains("DataFormats.UnicodeText, DataFormats.Text, DataFormats.OemText, DataFormats.Locale") && input.Contains("UnsupportedFormats"), "The real clipboard lost its strict format whitelist.");
-        Check(input.Contains("GetClipboardSequenceNumber() != writtenSequence"), "The real clipboard restore no longer checks for foreign changes.");
+        Check(input.Contains("new RecoveryPasteClipboard(port ??= new NativeRecoveryClipboard())") && input.Contains("port?.Dispose()") &&
+            !input.Contains("Clipboard.Clear") &&
+            !input.Contains("Clipboard.SetDataObject"), "The real clipboard bypasses bounded native preservation.");
+        string backend = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "RecoveryPasteClipboard.cs"));
+        Check(backend.Contains("RequireStamp(port, originalStamp)") && backend.Contains("RequireStamp(port, expected)") &&
+            backend.Contains("MatchesExact(port.Read())"), "Native clipboard lost save/write/restore protection.");
 
         string provider = File.ReadAllText(Path.Combine(dir, "UiaChatProvider.cs"));
-        Check(Count(provider, "Keys.Send(") == 3 && provider.Contains("Keys.Send(UiaKeyChord.Paste") && provider.Contains("Keys.Send(UiaKeyChord.SelectAll") && provider.Contains("Keys.Send(UiaKeyChord.Delete"), "The provider sends something other than the three fixed chords.");
+        Check(Count(provider, "Keys.Send(") == 4 && provider.Contains("Keys.Send(UiaKeyChord.Paste") && provider.Contains("Keys.Send(UiaKeyChord.SelectAll") && provider.Contains("Keys.Send(UiaKeyChord.Delete") &&
+            provider.Contains("Keys.Send(UiaKeyChord.CaretToEnd"), "The provider sends something other than the four fixed chords.");
         Check(provider.IndexOf("Enter", StringComparison.Ordinal) < 0 && provider.IndexOf("IUiaSendInvoker", StringComparison.Ordinal) < 0, "The provider has a send path.");
         Check(provider.IndexOf("EnforcesMutationBoundaryGuard => true", StringComparison.Ordinal) < 0 && provider.Contains("EnforcesMutationBoundaryGuard => false"), "A provider writer claims an enforced guard.");
         string runner = File.ReadAllText(Path.Combine(dir, "UiaSmokeRunner.cs"));
         Check(runner.Contains("sendAuthorized: false") && !runner.Contains("sendAuthorized: true") && !runner.Contains(".Send(") && !runner.Contains("Keys."), "The smoke runner has a send or key path.");
 
         string program = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InsertSmoke", "Program.cs"));
-        Check(program.Contains("new UiaPasteServices(new UiaRealClipboard(), new UiaRealKeySender())") && !program.Contains("persistentClipboardRecovery"), "The smoke entry point wiring changed.");
+        Check(program.Contains("new UiaPasteServices(new UiaRealClipboard(message => Console.Error.WriteLine(message)), new UiaRealKeySender())") &&
+            !program.Contains("persistentClipboardRecovery"), "The smoke entry point lost restoring clipboard/key bindings or content-free diagnostics.");
         string smokeProject = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InsertSmoke", "VsCopilotChatVoice.InsertSmoke.csproj"));
         Check(smokeProject.Contains("Insertion\\UiaRealInput.cs") && smokeProject.Contains("System.Windows.Forms") && smokeProject.IndexOf("ProjectReference", StringComparison.Ordinal) < 0, "The smoke project wiring changed.");
         string tests = File.ReadAllText(Path.Combine(root, "tests", "VsCopilotChatVoice.Reader.Tests", "VsCopilotChatVoice.Reader.Tests.csproj"));
@@ -1045,7 +1302,7 @@ internal static class InputUiaPasteRegressionTests
     {
         try
         {
-            Contracts(); Capability(); AdapterSelection(); Success(); Refusals(); ClipboardAndKeys(); TimeoutAndCancellation(); ClearMarker(); SmokeFlows(); Isolation();
+            Contracts(); Capability(); AdapterSelection(); Success(); Refusals(); ClipboardAndKeys(); TypingFallback(); ImagePasteFlows(); TimeoutAndCancellation(); ClearMarker(); SmokeFlows(); Isolation();
         }
         catch (Exception ex)
         {

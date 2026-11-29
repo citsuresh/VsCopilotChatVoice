@@ -236,10 +236,18 @@ internal static class ReplyPolicyRegressionTests
         f.Model.Pause();
         f.Settle(start);
         Check(f.Model.Phase == ReplyPlaybackPhase.Paused && !f.Reader.Playing, "Pause during startup was lost.");
-        f.Add("B"); f.Add("C");
-        Check(f.Model.Current?.ReplyId == "A", "Paused arrival moved current playback.");
+        // A newer reply ends the pause: the paused reading is stopped and the new reply is read (it used to wait behind the paused one).
+        ReplyPlaybackDecision superseding = f.Add("B");
+        Check(superseding.Action == ReplyPlaybackAction.Stop && superseding.Reason == "NewerReplyAfterPause", "A new reply did not end the user pause.");
+        f.Settle(superseding);
+        Check(f.Model.Current?.ReplyId == "B" && f.Model.Phase == ReplyPlaybackPhase.Playing && f.Reader.Playing, "The new reply was not read after the pause was ended.");
+        long playingGeneration = f.Reader.Generation;
+        f.Add("C");
+        Check(f.Model.Current?.ReplyId == "B", "A later reply moved current playback while one was playing.");
+        f.Settle(f.Model.Pause());
+        Check(f.Model.Phase == ReplyPlaybackPhase.Paused, "A second pause was lost.");
         ReplyPlaybackDecision resume = f.Model.Resume();
-        Check(resume.Action == ReplyPlaybackAction.Resume && resume.Generation == start.Generation, "Resume restarted or changed reply generation.");
+        Check(resume.Action == ReplyPlaybackAction.Resume && resume.Generation == playingGeneration, "Resume restarted or changed reply generation.");
         f.Settle(resume);
         ReplyPlaybackDecision pause = f.Model.Pause();
         f.Model.Resume(); f.Settle(pause);
@@ -247,9 +255,9 @@ internal static class ReplyPolicyRegressionTests
         Check(f.Model.Acknowledge(pause.CommandId).Reason == "LateAcknowledgement", "Duplicate pause acknowledgement was consumed.");
         ReplyPlaybackDecision off = f.Model.SetSpeaker(false);
         Check(off.Action == ReplyPlaybackAction.Stop && f.Model.PendingReplyIds.Count == 0, "Speaker Off did not cancel pending playback.");
-        Check(f.Model.Complete(start.Generation).Action == ReplyPlaybackAction.None, "Cancelled completion scheduled another reply.");
+        Check(f.Model.Complete(playingGeneration).Action == ReplyPlaybackAction.None, "Cancelled completion scheduled another reply.");
         f.Model.SetSpeaker(true); f.Settle(off);
-        Check(f.Model.Phase == ReplyPlaybackPhase.Stopped && f.Reader.Starts.Count == 1, "Speaker On resurrected cleared work.");
+        Check(f.Model.Phase == ReplyPlaybackPhase.Stopped && f.Reader.Starts.Count == 2, "Speaker On resurrected cleared work.");
         f.Settle(f.Add("D")); f.Add("E");
         f.Settle(f.Model.Stop());
         Check(f.Model.SpeakerEnabled && f.Model.History.Replies.Count == 6 && f.Model.PendingReplyIds.Count == 0, "Stop changed preference or discarded history.");
@@ -259,9 +267,7 @@ internal static class ReplyPolicyRegressionTests
         using var switched = new Fixture(ReplyQueuePolicy.SwitchImmediately);
         switched.Settle(switched.Add("A")); switched.Settle(switched.Model.Pause());
         switched.Settle(switched.Add("B"));
-        Check(switched.Model.Current == null && switched.Model.PendingReplyIds.SequenceEqual(new[] { "B" }), "Immediate policy resumed a user-paused queue.");
-        switched.Settle(switched.Model.Resume());
-        Check(switched.Model.Current?.ReplyId == "B", "Explicit resume did not choose the newest paused reply.");
+        Check(switched.Model.Current?.ReplyId == "B" && switched.Model.PendingReplyIds.Count == 0, "A new reply did not end the user pause under the immediate policy.");
     }
 
     private static void DictationAndDeadlines()
@@ -404,15 +410,18 @@ internal static class ReplyPolicyRegressionTests
             using var f = new Fixture(ReplyQueuePolicy.ReadAll);
             ReplyPlaybackDecision outstanding = f.Add("A");
             f.Reader.Apply(outstanding);
+            // A reply that arrives while the user has paused now ends the pause, so for the paused phases the next reply is queued first.
+            bool queuedEarly = phase == ReplyPlaybackPhase.Pausing || phase == ReplyPlaybackPhase.Paused;
             if (phase != ReplyPlaybackPhase.Starting)
             {
                 f.Model.Acknowledge(outstanding.CommandId);
+                if (queuedEarly) f.Add("B");
                 outstanding = f.Model.Pause();
                 if (phase == ReplyPlaybackPhase.Paused || phase == ReplyPlaybackPhase.Resuming)
                     f.Settle(outstanding);
                 if (phase == ReplyPlaybackPhase.Resuming) outstanding = f.Model.Resume();
             }
-            f.Add("B");
+            if (!queuedEarly) f.Add("B");
             Check(f.Model.Phase == phase, "Completion race fixture entered the wrong phase.");
             ReplyPlaybackDecision completion = f.Finish();
             Check(f.Model.Current?.ReplyId != "A" && !f.Model.IsCurrentCommand(outstanding), "Terminal completion left an obsolete current command.");
@@ -463,11 +472,11 @@ internal static class ReplyPolicyRegressionTests
         var preferences = new Preferences();
         var model = new SpeakerStateModel(path, solution, preferences);
         Check(!model.State.Value && model.State.Origin == SettingOrigin.BuiltIn, "Default Speaker was not Off.");
-        preferences.Seed(path, SettingOrigin.Global, null, new VoiceOverrides(concise: true, voiceName: "Synthetic", volume: 37));
+        preferences.Seed(path, SettingOrigin.Global, null, new VoiceOverrides(voiceName: "Synthetic", volume: 37));
         model.Refresh();
         Check(model.Set(SettingOrigin.Global, true).Origin == SettingOrigin.Global, "Global Speaker did not resolve.");
         VoiceOverrides saved = preferences.Read(model.PreferencePath, SettingOrigin.Global, null);
-        Check(saved.SpeakerEnabled == true && saved.Concise == true && saved.Volume == 37 && saved.VoiceName == "Synthetic", "Speaker write rewrote other settings.");
+        Check(saved.SpeakerEnabled == true && saved.Volume == 37 && saved.VoiceName == "Synthetic", "Speaker write rewrote other settings.");
         var peer = new SpeakerStateModel(path, solution, preferences);
         Check(peer.State.Value, "Recreated model did not remember the stored Global state.");
         Check(!model.Set(SettingOrigin.Solution, false).Value && model.State.Origin == SettingOrigin.Solution, "Solution did not override Global.");

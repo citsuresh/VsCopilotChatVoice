@@ -5,6 +5,7 @@ using System.Speech.Synthesis;
 using System.Speech.AudioFormat;
 using System.Threading;
 using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Transcription;
 
 // Gated live transcription acceptance with a user-provided whisper.cpp engine and model (VSCOPILOTCHATVOICE_LIVE_ENGINE=1,
 // VSCOPILOTCHATVOICE_ENGINE and VSCOPILOTCHATVOICE_MODEL naming existing files; nothing is searched for or downloaded).

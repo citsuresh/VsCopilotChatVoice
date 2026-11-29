@@ -10,6 +10,7 @@ using System.Windows.Input;
 using System.Windows.Threading;
 using VsCopilotChatVoice.Gestures;
 using VsCopilotChatVoice.Input;
+using VsCopilotChatVoice.Settings;
 
 namespace VsCopilotChatVoice.VisualStudio;
 
@@ -22,7 +23,7 @@ internal sealed class ChatInputWiring : IDisposable
     private readonly InputGestureCoordinator coordinator;
     private readonly DispatcherTimer timer;
     private readonly bool captureBackend;
-    private readonly string holdGuidance;
+    private readonly GestureKey control;
     private InputControllerClient? client;
     private Task? connection;
     private Button? mic;
@@ -63,13 +64,16 @@ internal sealed class ChatInputWiring : IDisposable
         this.report = report ?? throw new ArgumentNullException(nameof(report));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
         this.captureBackend = captureBackend;
-        holdGuidance = HoldGuidance(control, captureBackend);
+        this.control = control;
         this.stopReadAloud = stopReadAloud ?? throw new ArgumentNullException(nameof(stopReadAloud));
         toolbar.Dispatcher.VerifyAccess();
-        coordinator = new InputGestureCoordinator(GestureMode.Hold, control, autoSend: false);
+        coordinator = new InputGestureCoordinator(GestureMode.Hold, control, autoSend: false,
+            recordingMode: VoiceRuntimeSettings.MicMode == MicRecordingMode.Toggle ? GestureMode.Toggle : GestureMode.Hold);
         observer = new ChatGesturePoc(() => toolbar.ChatPicker, report, reportError, GestureMode.Hold, control);
-        observer.ConnectInput(coordinator, () => client?.Connected == true, Apply);
+        // Dictation also needs a usable Whisper engine and model chosen in Settings; without them the Mic and the recording key do not start.
+        observer.ConnectInput(coordinator, () => client?.Connected == true && (!captureBackend || VoiceRuntimeSettings.Transcription.Ready), Apply);
         timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(2) };
+        VoiceRuntimeSettings.Changed += SettingsChanged;
         timer.Tick += Tick;
         timer.Start();
         Tick(null, EventArgs.Empty);
@@ -108,33 +112,76 @@ internal sealed class ChatInputWiring : IDisposable
     private void UpdateMic()
     {
         if (mic == null) return;
-        bool available = client?.Connected == true && observer.InputAttached;
+        bool connected = client?.Connected == true && observer.InputAttached;
+        // Capture dictation needs the engine and model chosen in Settings; the offline lifecycle controller needs neither.
+        bool setUp = !captureBackend || VoiceRuntimeSettings.Transcription.Ready;
+        bool available = connected && setUp;
         bool recording = captureBackend && available && lastError == null && coordinator.State == GestureState.Listening;
+        bool active = available && lastError == null &&
+            (coordinator.State == GestureState.Starting || coordinator.State == GestureState.Listening);
         if (!recording) microphoneLevel = 0;
-        toolbar.UpdateMicrophoneFeedback(recording, microphoneLevel);
+        toolbar.UpdateMicrophoneFeedback(active, microphoneLevel);
         string status = available ? "Offline input lifecycle: " + coordinator.State + ". No microphone or delivery." :
             "Offline input unavailable: start the external offline controller and open one supported chat.";
-        string name = available ? "Offline hold-to-talk lifecycle (no microphone)" : "Offline input unavailable";
+        string name = available ? "Offline input lifecycle (no microphone)" : "Offline input unavailable";
         if (captureBackend)
         {
             status = operationFailure ?? (pendingReadAloud != null ? "Stopping read-aloud before capture; awaiting owned speech-worker exit." : available ? "Capture backend lifecycle: " + coordinator.State + ". Status only; no delivery." :
                 "Capture input unavailable: start the separately approved external capture controller and open one supported chat.");
             name = operationFailure != null ? "Capture input failed; retry when ready" : available ?
-                "Capture backend hold-to-talk (status only; no delivery)" : "Capture input unavailable";
+                "Capture backend input (status only; no delivery)" : "Capture input unavailable";
+        }
+        if (captureBackend && connected && !setUp)
+        {
+            // Not set up: say so and why, instead of the lifecycle text. The Mic stays disabled until Settings has a valid engine and model.
+            status = VoiceRuntimeSettings.Transcription.Message;
+            name = "Dictation is off";
         }
         mic.IsEnabled = available;
-        mic.SetResourceReference(Control.ForegroundProperty, available ? SystemColors.ControlTextBrushKey : SystemColors.GrayTextBrushKey);
-        status += " " + holdGuidance;
+        // Same VS theme text colour the toolbar applies to the enabled Speaker/Settings buttons. The Windows system
+        // ControlText colour is black on the dark VS theme and made the enabled Mic nearly invisible.
+        mic.SetResourceReference(Control.ForegroundProperty, available ? Microsoft.VisualStudio.PlatformUI.EnvironmentColors.ToolWindowTextBrushKey : SystemColors.GrayTextBrushKey);
+        status += " " + MicGuidance(coordinator.EffectiveMode,
+            active && coordinator.Source == InputGestureSource.Mouse) + " " + RecordingKeyGuidance(control, captureBackend, coordinator.EffectiveMode);
+        if (coordinator.EffectiveMode != coordinator.RecordingMode)
+            status += " Next recording: " + MicModeLabel(coordinator.RecordingMode) + ". The current gesture keeps its mode.";
+        if (active && coordinator.Source == InputGestureSource.Keyboard)
+            status += " Keyboard owns this recording; " + (coordinator.EffectiveMode == GestureMode.Toggle ?
+                "tap the recording key again to stop." : "release the recording key to stop.");
+        name += "; Mic mode: " + MicModeLabel(coordinator.EffectiveMode) + (active ? "; recording active" : "");
         mic.ToolTip = status;
         AutomationProperties.SetName(mic, name);
         AutomationProperties.SetHelpText(mic, status);
     }
 
+    private void SettingsChanged(object? sender, EventArgs args)
+    {
+        if (timer.Dispatcher.CheckAccess()) RefreshRecordingMode();
+        else Post(RefreshRecordingMode);
+    }
+
+    private void RefreshRecordingMode()
+    {
+        if (disposed) return;
+        coordinator.SetRecordingMode(VoiceRuntimeSettings.MicMode == MicRecordingMode.Toggle ? GestureMode.Toggle : GestureMode.Hold);
+        UpdateMic();
+    }
+
+    private static string MicModeLabel(GestureMode mode) => mode == GestureMode.Toggle ? "Click-to-toggle (default)" : "Hold-to-talk";
+
+    internal static string MicGuidance(GestureMode mode, bool active) => "Mic mode: " + MicModeLabel(mode) + ". " +
+        (mode == GestureMode.Toggle ? active ? "Click Mic again to stop." : "When available, click Mic once to start; click again to stop." :
+            active ? "Release the mouse to stop." : "When available, hold Mic to talk; release the mouse to stop.") +
+        " Esc cancels. Send remains manual; recording never invokes Send.";
+
     // Guidance only: the mic button has no keyboard activation, so the text names the real gesture and says Enter/Space do not record.
-    internal static string HoldGuidance(GestureKey control, bool captureBackend) =>
-        "When available, hold the " + (control == GestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") +
+    internal static string RecordingKeyGuidance(GestureKey control, bool captureBackend, GestureMode mode) =>
+        "When available, " + (mode == GestureMode.Toggle ? "tap the " : "hold the ") +
+        (control == GestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") +
         " key while keyboard focus is in the attached Copilot Chat input " +
-        (captureBackend ? "to record." : "to exercise the offline input lifecycle without using a microphone.") +
+        (captureBackend ? mode == GestureMode.Toggle ? "to start recording; tap it again to stop." : "to record; release it to stop." :
+            "to exercise the offline input lifecycle without using a microphone; " +
+            (mode == GestureMode.Toggle ? "tap it again to stop." : "release it to stop.")) +
         " Pressing Enter or Space on this button does not record.";
 
     private void Availability(bool available)
@@ -237,7 +284,12 @@ internal sealed class ChatInputWiring : IDisposable
                 report("Capture input: read-aloud stop acknowledged; generation=" + generation + ".");
                 UpdateMic();
                 if (!disposed && client == destination && destination.Connected && coordinator.Generation == generation &&
-                    coordinator.State == GestureState.Starting) start = SendAsync(destination, InputMessageKind.Start, generation, windowHandle);
+                    coordinator.State == GestureState.Starting)
+                    // The effective send-after-inserting choice is read once, when recording starts, and applies to this recording only.
+                    start = SendAsync(destination, InputMessageKind.Start, generation, windowHandle,
+                        VoiceRuntimeSettings.AutoSend && windowHandle.HasValue, VoiceRuntimeSettings.LivePreview && windowHandle.HasValue,
+                        windowHandle.HasValue ? VoiceRuntimeSettings.RecordLimit : 0,
+                        VoiceRuntimeSettings.RecordingSource == RecordingSource.ComputerAudio && windowHandle.HasValue);
                 else ReleaseReadAloudPause();
             }).Task.ConfigureAwait(false);
 #pragma warning restore VSTHRD001
@@ -298,9 +350,9 @@ internal sealed class ChatInputWiring : IDisposable
         readAloudPause = null;
     }
 
-    private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation, long? windowHandle = null)
+    private async Task SendAsync(InputControllerClient destination, InputMessageKind kind, long generation, long? windowHandle = null, bool autoSend = false, bool livePreview = false, int recordSeconds = 0, bool computerAudio = false)
     {
-        try { await destination.SendAsync(kind, generation, windowHandle); }
+        try { await destination.SendAsync(kind, generation, windowHandle, autoSend, livePreview, recordSeconds, computerAudio); }
         catch (OperationCanceledException) { CommandFailed(destination, new IOException(captureBackend ? "Capture input command cancelled." : "Offline input command cancelled.")); }
         catch (IOException error) { CommandFailed(destination, error); }
         catch (InvalidOperationException error) { CommandFailed(destination, error); }
@@ -381,6 +433,8 @@ internal sealed class ChatInputWiring : IDisposable
     private void MouseDown(object sender, MouseButtonEventArgs args)
     {
         if (mic == null || !mic.IsEnabled) return;
+        // This gesture owns the mouse event; ButtonBase must not move keyboard focus out of the composer.
+        args.Handled = true;
         if (!mic.CaptureMouse()) { Failure(new InvalidOperationException(captureBackend ? "Capture mic mouse capture failed." : "Offline mic mouse capture failed.")); return; }
         observer.InputMouseDown();
     }
@@ -388,6 +442,7 @@ internal sealed class ChatInputWiring : IDisposable
     private void MouseUp(object sender, MouseButtonEventArgs args)
     {
         if (mic == null || !mic.IsMouseCaptured) return;
+        args.Handled = true;
         Point point = args.GetPosition(mic);
         observer.InputMouseUp(new Rect(0, 0, mic.ActualWidth, mic.ActualHeight).Contains(point));
         ReleaseMouse();
@@ -450,6 +505,7 @@ internal sealed class ChatInputWiring : IDisposable
         DetachMic();
         observer.Dispose();
         disposed = true;
+        VoiceRuntimeSettings.Changed -= SettingsChanged;
         CancelReadAloudWait();
         timer.Stop();
         timer.Tick -= Tick;

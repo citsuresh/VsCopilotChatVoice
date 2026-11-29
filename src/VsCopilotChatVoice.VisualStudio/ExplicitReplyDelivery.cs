@@ -91,6 +91,13 @@ internal sealed class ExplicitReplyDelivery : IDisposable
         }
     }
 
+    // Hands a reply observed inside this process to the same admission path a delivered reply takes (same target checks, same inbox).
+    internal Task<string> SubmitAsync(ExplicitReplyRequest request, CancellationToken cancellation) => ReceiveAsync(request, cancellation);
+
+    internal Task<BridgeTarget[]> TargetsAsync(CancellationToken cancellation) => metadata.CaptureAsync(cancellation, report);
+
+    internal bool? IsResponding(System.Windows.FrameworkElement chat) => metadata.TryGetResponding(chat);
+
     internal async Task<ExplicitReplySelection?> LatestAsync(CancellationToken cancellation)
     {
         BridgeTarget[] targets = await metadata.CaptureAsync(cancellation, report);

@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -20,6 +21,10 @@ internal sealed class PillWindow : Window, IPillSurface
     internal const double CompactWidthDip = 180;
     internal const double MessageWidthDip = 300;
     internal const double PillHeightDip = 32;
+    // With the opt-in live transcript: the waveform row on top and up to three wrapped lines of the newest words below it.
+    internal const double PreviewLineDip = 15;
+    internal const int PreviewLines = 3;
+    internal const double PreviewHeightDip = PillHeightDip + PreviewLineDip * PreviewLines + 8;
     private const double BarWidthDip = 3;
     private const double BarGapDip = 2;
     private const double BarMinimumDip = 3;
@@ -32,9 +37,22 @@ internal sealed class PillWindow : Window, IPillSurface
     private readonly TextBlock primary = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly TextBlock secondary = new TextBlock { FontSize = 9.5, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly StackPanel textColumn = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+    // Bottom-aligned inside a clipping box of fixed height, so a longer text pushes its oldest lines out of view at the top.
+    private readonly TextBlock preview = new TextBlock { FontSize = 11.5, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Bottom,
+        LineHeight = PreviewLineDip, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+    private readonly Grid previewBox = new Grid { ClipToBounds = true, Height = PreviewLineDip * PreviewLines, Visibility = Visibility.Collapsed };
     private readonly PillWaveform waveform = new PillWaveform();
     private IntPtr handle;
     private Guid waveformRequest;
+    // Phase of the "starting microphone" dot wave; advances by one step per animation frame.
+    private double startPhase;
+    private const double StartPhaseStep = 0.45;
+    private const int StartDotCount = 5;
+    private const double StartDotSize = 6;
+    private const double StartDotGap = 5;
+    private const double StartDotAmplitude = 4;
+    private readonly StackPanel startDots = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0), Visibility = Visibility.Collapsed };
+    private readonly Ellipse[] dotShapes = new Ellipse[StartDotCount];
 
     internal PillWindow()
     {
@@ -59,12 +77,27 @@ internal sealed class PillWindow : Window, IPillSurface
             barShapes[i] = new Rectangle { Width = BarWidthDip, Height = BarMinimumDip, RadiusX = 1, RadiusY = 1, Margin = new Thickness(0, 0, BarGapDip, 0), VerticalAlignment = VerticalAlignment.Center };
             bars.Children.Add(barShapes[i]);
         }
+        for (int i = 0; i < dotShapes.Length; i++)
+        {
+            dotShapes[i] = new Ellipse { Width = StartDotSize, Height = StartDotSize, Margin = new Thickness(0, 0, i == dotShapes.Length - 1 ? 0 : StartDotGap, 0), RenderTransform = new TranslateTransform() };
+            startDots.Children.Add(dotShapes[i]);
+        }
         textColumn.Children.Add(primary);
         textColumn.Children.Add(secondary);
         var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(RowMarginDip, 0, RowMarginDip, 0) };
         row.Children.Add(bars);
+        row.Children.Add(startDots);
         row.Children.Add(textColumn);
-        pill.Child = row;
+        previewBox.Children.Add(preview);
+        previewBox.Margin = new Thickness(RowMarginDip, 0, RowMarginDip, 8);
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(PillHeightDip) });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(row, 0);
+        Grid.SetRow(previewBox, 1);
+        layout.Children.Add(row);
+        layout.Children.Add(previewBox);
+        pill.Child = layout;
         Content = pill;
     }
 
@@ -84,7 +117,8 @@ internal sealed class PillWindow : Window, IPillSurface
         }
     }
 
-    // The width a caller must use for placement while this state is shown: compact (bars only) while listening, wider with a message otherwise.
+    // The width a caller must use for placement while this state is shown: compact (bars only) while listening, wider with a message otherwise
+    // (including Starting, which shows moving dots next to "Starting recording..."). A message pill may shrink to a narrow chat panel.
     internal static double WidthDipFor(PillState state) => state == PillState.Listening ? CompactWidthDip : MessageWidthDip;
 
     internal bool TextVisible => textColumn.Visibility == Visibility.Visible;
@@ -92,6 +126,16 @@ internal sealed class PillWindow : Window, IPillSurface
     internal double TextMaxWidth => textColumn.MaxWidth;
     internal string? SecondaryText => secondary.Visibility == Visibility.Visible ? secondary.Text : null;
     internal bool BarsVisible => bars.Visibility == Visibility.Visible;
+    internal bool StartDotsVisible => startDots.Visibility == Visibility.Visible;
+    internal int VisibleBarCount => barShapes.Count(bar => bar.Visibility == Visibility.Visible);
+    internal double[] DotOffsets()
+    {
+        double[] offsets = new double[dotShapes.Length];
+        for (int i = 0; i < offsets.Length; i++) offsets[i] = ((TranslateTransform)dotShapes[i].RenderTransform).Y;
+        return offsets;
+    }
+    internal bool PreviewVisible => previewBox.Visibility == Visibility.Visible;
+    internal string PreviewText => preview.Text;
     internal double[] BarHeights()
     {
         double[] heights = new double[barShapes.Length];
@@ -117,7 +161,11 @@ internal sealed class PillWindow : Window, IPillSurface
         {
             IntPtr hwnd = Handle;
             ApplyAppearance(appearance);
-            ApplyContent(presentation, advanceWaveform);
+            double dpi = 1;
+            try { dpi = VisualTreeHelper.GetDpi(this).DpiScaleX; } catch (Exception) { }
+            if (!(dpi > 0.25 && dpi < 16)) dpi = 1;
+            // The text limit follows the width the placement actually gave (a message pill can be narrower than its nominal width).
+            ApplyContent(presentation, advanceWaveform, placement.Bounds.Width / dpi);
             PillWindowStyles.Place(hwnd, placement.Bounds, false);
             if (!PillWindowStyles.IsVisible(hwnd)) Show();
         }
@@ -160,10 +208,12 @@ internal sealed class PillWindow : Window, IPillSurface
         }
         primary.Foreground = foreground;
         secondary.Foreground = foreground;
+        preview.Foreground = foreground;
         foreach (Rectangle bar in barShapes) bar.Fill = foreground;
+        foreach (Ellipse dot in dotShapes) dot.Fill = foreground;
     }
 
-    internal void ApplyContent(PillPresentation presentation, bool advanceWaveform = true)
+    internal void ApplyContent(PillPresentation presentation, bool advanceWaveform = true, double? availableWidthDip = null)
     {
         PillText text = PillMessages.For(presentation);
         primary.Text = text.Primary;
@@ -172,15 +222,36 @@ internal sealed class PillWindow : Window, IPillSurface
         SetAccessibleName(text);
 
         bool listening = presentation.State == PillState.Listening;
-        // Listening shows only the bars (the text stays in the accessible name); other states show only their message.
+        bool starting = presentation.State == PillState.Starting;
+        // Listening shows only the bars (the text stays in the accessible name); Starting shows moving dots beside its message; every other
+        // state shows only its message.
         bars.Visibility = listening ? Visibility.Visible : Visibility.Collapsed;
+        // In a narrow chat panel fewer bars are shown (the newest, at the right) so the waveform fits the pill it was given.
+        int fitting = availableWidthDip.HasValue ? (int)Math.Floor((availableWidthDip.Value - RowMarginDip * 2) / (BarWidthDip + BarGapDip)) : barShapes.Length;
+        int shown = Math.Max(8, Math.Min(barShapes.Length, fitting));
+        for (int i = 0; i < barShapes.Length; i++) barShapes[i].Visibility = i >= barShapes.Length - shown ? Visibility.Visible : Visibility.Collapsed;
+        startDots.Visibility = starting ? Visibility.Visible : Visibility.Collapsed;
         textColumn.Visibility = listening ? Visibility.Collapsed : Visibility.Visible;
-        // A horizontal StackPanel gives its children unbounded width, so ellipsis trimming needs an explicit limit.
-        textColumn.MaxWidth = MessageWidthDip - RowMarginDip * 2;
+        // A horizontal StackPanel gives its children unbounded width, so ellipsis trimming needs an explicit limit: the room the pill
+        // really has (it may be narrower than its nominal width in a narrow chat panel), less the margins and, while starting, the dots.
+        double room = (availableWidthDip ?? MessageWidthDip) - RowMarginDip * 2 - (starting ? StartDotCount * StartDotSize + (StartDotCount - 1) * StartDotGap + 9 : 0);
+        textColumn.MaxWidth = Math.Max(40, Math.Min(MessageWidthDip - RowMarginDip * 2, room));
+        // The interim transcript is drawn only when the placement made room for it (the controller sizes the pill from HasPreview).
+        bool showPreview = presentation.HasPreview;
+        preview.Text = showPreview ? presentation.Preview : string.Empty;
+        previewBox.Visibility = showPreview ? Visibility.Visible : Visibility.Collapsed;
+        pill.CornerRadius = new CornerRadius(showPreview ? 12 : PillHeightDip / 2);
         if (waveformRequest != presentation.RequestId)
         {
             waveform.Reset();
             waveformRequest = presentation.RequestId;
+            startPhase = 0;
+        }
+        if (starting)
+        {
+            if (advanceWaveform) startPhase += StartPhaseStep;
+            double[] offsets = PillWaveform.StartingDotOffsets(startPhase, StartDotCount, StartDotAmplitude);
+            for (int i = 0; i < offsets.Length; i++) ((TranslateTransform)dotShapes[i].RenderTransform).Y = offsets[i];
         }
         if (listening)
         {

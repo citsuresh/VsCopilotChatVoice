@@ -58,6 +58,49 @@ public sealed class ReaderToolWindow : ToolWindowPane
             throw new InvalidOperationException("Automatic reader presentation changed focus.");
     }
 
+    // Replaces a displayed reply with the empty "waiting for the next reply" view, so the window can be shown before any reply has arrived
+    // (or after the chat changed) without showing another chat's old text. Does nothing when no reply is displayed.
+    internal void ResetToWaiting()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (disposed || nativeHost == null || displayedReply == null || Frame is not IVsWindowFrame) return;
+        string folder = Path.GetDirectoryName(typeof(ReaderToolWindow).Assembly.Location) ?? "";
+        bool silent = Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1";
+        var previous = nativeHost.Content as NativeReaderView;
+        var view = NativeReaderPreview.Create(Path.Combine(folder, "Reader", "VsCopilotChatVoice.Reader.exe"), silent, () =>
+        {
+            ThreadHelper.ThrowIfNotOnUIThread();
+            ErrorHandler.ThrowOnFailure(((IVsWindowFrame)Frame).Hide());
+        }, OpenSettings);
+        var replacement = new ReaderFrameLifecycle(view);
+        try
+        {
+            replacement.Attach(Frame);
+            lifecycle?.Dispose();
+            previous?.Dispose();
+            nativeHost.Content = view;
+            lifecycle = replacement;
+            displayedReply = null;
+            presentation++;
+        }
+        catch
+        {
+            try { replacement.Dispose(); }
+            finally { view.Dispose(); }
+            throw;
+        }
+    }
+
+    // Hides the window without stopping playback: used when "Show the Reader window while reading" is turned off while the Reader is open,
+    // so the reply keeps being read in the background.
+    internal void HideFrameKeepReading()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (disposed || Frame is not IVsWindowFrame frame) return;
+        ReaderWindowState.ExpectClose();
+        ErrorHandler.ThrowOnFailure(frame.Hide());
+    }
+
     // VS captures pane Content when creating its frame; retain that root and replace its child.
     private static ContentControl CreateNativeHost(NativeReaderView view) => new ContentControl
     {

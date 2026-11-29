@@ -15,13 +15,17 @@ internal sealed class RecoveryView
 {
     internal static readonly RecoveryView Empty = new RecoveryView(false, Guid.Empty, "", false);
 
-    internal RecoveryView(bool available, Guid requestId, string message, bool textMayBeInDraft)
+    internal RecoveryView(bool available, Guid requestId, string message, bool textMayBeInDraft, string? transcript = null)
     {
         Available = available;
         RequestId = requestId;
         Message = message;
         TextMayBeInDraft = textMayBeInDraft;
+        Transcript = available ? transcript : null;
     }
+
+    // The retained text itself, shown only inside the recovery window's read-only box. Null when nothing is retained.
+    internal string? Transcript { get; }
 
     // True while the policy retains text: the Copy action and the dismiss/cancel action are both offered.
     internal bool Available { get; }
@@ -88,6 +92,7 @@ internal static class CommitMessages
             case "SendRejected": return "The transcript was inserted, but the chat did not accept sending it.";
             case "SendUncertain": return "The transcript was inserted. Sending could not be confirmed and was not retried.";
             case "StateChangedBeforeSend": return "The transcript was inserted. The chat changed before sending, so it was not sent.";
+            case "BusyNotSent": return "The transcript was inserted. Copilot is working, so it was not sent. Send it when ready.";
             case "Shutdown": return "The chat session is closing. Nothing more was done.";
             case "DraftChanged": return "The chat draft changed, so nothing was inserted. Copy the transcript to keep it.";
             case "TargetBusy": return "The chat is busy, so nothing was inserted. Copy the transcript to keep it.";
@@ -214,7 +219,7 @@ internal sealed class ChatCommitSession
     }
 
     private RecoveryView BuildView() => policy.HasRecovery
-        ? new RecoveryView(true, policy.RecoveryRequestId, CommitMessages.Describe(recoveryReason), recoveryMayBeInDraft)
+        ? new RecoveryView(true, policy.RecoveryRequestId, CommitMessages.Describe(recoveryReason), recoveryMayBeInDraft, policy.RecoveryText)
         : RecoveryView.Empty;
 
     private CommitNotice Notice(Guid requestId, CommitOutcome outcome, string reason, int seconds, bool mayBeInDraft, bool duplicate,

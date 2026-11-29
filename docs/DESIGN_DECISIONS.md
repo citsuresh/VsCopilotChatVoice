@@ -2233,3 +2233,200 @@ On a fresh Exp instance with a new chat session, the chat input clicked and a pl
 - **Verification:** No-deploy solution build and focused native1,164/standalone320 assertions
   pass with isolated preferences and fake clipboard/backend. Actual menu, clipboard and external
   speech acceptance awaits a separately approved Exp-only replacement; no main installation.
+
+## 2026-11-25 - Keep Reader TextPattern current without replacing its UI element
+
+- **Evidence:** Earlier native version switching rendered the new document but UIA TextPattern
+  returned the previous version. The public WPF RichTextBoxAutomationPeer implementation retains
+  a TextAdaptor created for the owner's TextContainer; changing Document does not replace that
+  adaptor. This is source evidence, not a new runtime reproduction.
+- **Decision:** A private RichTextBox peer exposes one stable ITextProvider facade. Every method
+  delegates to the current document's native provider, including calls through a cached pattern.
+  Retain providers per fixed variant document and route events through the stable peer; invalidate
+  children and notify existing text listeners on a document change. Native range behavior stays
+  native; an already-held old document range is not rewritten into the new document.
+- **Alternatives:** Replacing the Reader control/peer risks focus and automation identity;
+  moving/rebuilding document blocks risks existing word anchors. Private WPF reflection and a
+  manually reconstructed text provider are unnecessary. This changes neither speech ownership
+  nor version preference/paused-switching policy.
+- **Verification:** Candidate31 no-deploy Visual Studio solution build passes. Cached-pattern,
+  version round-trip, identity, saved-choice and no-launch checks are authored/compiled but not
+  executed. The user deferred regression/runtime testing to one final phase; no31 installation.
+
+## 2026-11-25 - Heuristic UIA reply watcher for automatic reading, and an explicit mic launcher
+
+- **Decision:** At the user's request, add an external watcher (`Watch-ChatRepliesAuto.ps1`) that observes finished Copilot replies through the existing read-only UIA observer and delivers each new one, Detailed-only with code blocks omitted, through the existing explicit-reply pipe to the native inbox. Add `Start-ExpVoiceSession.ps1` to launch Exp with the opt-in gates and, only with `-EnableMic`, the external capture controller.
+- **Rationale:** The public active-session getter returned null, so no native completed-reply source exists. The user accepted a UIA-observed fallback. It is labelled HEURISTIC: completion (footer present, chat idle, settled hash) can misjudge, and it is not native completion proof. The watcher baselines the current reply so nothing already shown is read at startup, never retries a delivery, and logs only hashes and counts.
+- **Alternatives:** Keep copied-text only (rejected by the user); poll the transcript inside the VSIX (rejected: UIA stays outside devenv); auto-start the mic at launch (rejected: recording only while the Mic is used, behind an explicit `-EnableMic`).
+- **Verification:** Offline block-conversion self-test (12 checks) only. Live auto-reading, speech and mic acceptance are pending.
+
+## 2026-11-25 - Regenerate text providers on every Reader document change
+
+- **Decision:** `ReaderTextPeer` starts a new provider generation on each document change and never reuses a base adaptor after the first change.
+- **Rationale:** WPF recreates a document's TextSelection on attach and the native adaptor subscribes only at construction, so a cached provider kept for a revisited document would miss selection-change events (reviewer finding). Source-level fix; not live-reproduced.
+- **Alternatives:** Keep per-document caches (rejected: stale selection subscription); replace the control/peer (rejected: breaks focus and playback ownership).
+- **Verification:** Native 1,170 / accessibility 83 / playback 232 assertions pass; live selection events unverified.
+
+## 2026-11-26 - Meeting-aware Reader audio: per-utterance mute or duck from a microphone-use heuristic
+
+- **Decision:** Add MeetingAudio (Mute default, Duck, Ignore) and MeetingDuckPercent (default 25) as scoped settings. Before each Reader utterance, `MeetingAudioPolicy` checks whether another application holds the microphone (Windows privacy ConsentStore, LastUsedTimeStop == 0, excluding devenv, VoiceType, VsCopilotChatVoice, whisper) and, during a meeting, lowers the speech volume to 0 (mute) or to the percentage (duck). Reading and highlighting continue.
+- **Rationale:** Speaking into a live call disturbs others. Volume 0 keeps the read-along working and avoids a new silent code path; the registry read is cheap (cached 2 s) and fail-open. Only application names are read.
+- **Alternatives:** Pause playback during meetings (rejected: loses place and needs resume rules); detect meetings by window title (rejected: reads personal content); change system or other apps' volume (rejected: would also lower the meeting itself).
+- **Limits:** Heuristic. Browser calls and any other microphone-holding app count; a meeting with no microphone user is missed; applies at paragraph start, not mid-paragraph.
+- **Verification:** Offline settings probe 730 assertions; live and audible acceptance pending.
+
+## 2026-11-27 - Preserve composer focus and image clipboard during dictation
+
+- **Decision:** Handle owned Mic preview mouse events before ButtonBase's default focus handling,
+  without disabling keyboard accessibility. Reuse a shared bounded native clipboard snapshot/port
+  for transient UIA paste and explicit recovery Copy. Preserve reconstructable 24/32-bit bitmap
+  data, PNG and safe HGLOBAL metadata; refuse unsupported/private/rich-text formats before mutation.
+- **Rationale:** Live39 transcription succeeded but Mic took composer focus; Ctrl attempts instead
+  refused the image clipboard. These are separate insertion failures. Saved clipboard data must
+  survive our transient paste, and a newer writer must always win. Generic insertion recovery
+  displays Copy/Dismiss guidance rather than claiming the clipboard copy itself failed.
+- **Bounds:** 64 formats/16 MiB of snapshot data, not a peak-memory guarantee. Native allocation
+  and verification require additional bounded copies. Indexed/paletted, other-depth, compressed,
+  masked or non-round-tripping bitmaps remain refused.
+- **Verification boundary:** Exact original format/data verification occurs under the clipboard
+  lock; after releasing the native owner window, sequence/owner checks guard retirement. Do not
+  claim an unconditional post-close format guarantee or desktop clipboard acceptance from fake
+  tests. Uncertainty must refuse mutation, retain the original and never trigger an automatic retry.
+- **Alternatives:** Disable Mic focusability, refocus an invalidated origin, clear the clipboard,
+  drop image formats or remove insertion/clipboard guards; rejected because they hide failure,
+  damage accessibility or risk the user's draft/clipboard. Speech/capture stay external; Send stays off.
+
+## 2026-11-27 - Separate explicit transcript Copy from temporary paste preservation
+
+- **Decision:** An explicit Copy transcript replaces all previous clipboard formats with verified
+  Unicode text. It does not snapshot the original clipboard. Keep sequence/owner fencing, bounded
+  lock retries and retained transcript on failed/uncertain publication. No automatic retry or
+  rollback follows an uncertain explicit Copy; the clipboard may have changed and failure is visible.
+- **Rationale:** Live40 insertion rejected image data; recovery Copy also required a supported
+  original snapshot. Copying a word from Chat carried RTF/Xaml and still failed. The user recovered
+  only through Notepad, then explicitly rejected that workaround. Preserving old image/formatted
+  payloads in a successful text Copy can also make a destination paste the image instead of text.
+- **Separate contract:** Temporary automatic paste and restoring smoke still snapshot/restore
+  originals. Public HTML/RTF/Xaml are bounded opaque HGLOBAL bytes, not parsed or regenerated.
+  Canonical uncompressed RGB BITFIELDS bitmaps require the existing exact reconstruction test;
+  other masks/compression/private handles remain refused.
+- **Reversal:** This supersedes explicit Copy's historical non-text-format retention/conditional
+  rollback requirement, not automatic-paste preservation or stale-origin refusal. A plain-text-only
+  clipboard-preparation workaround and silently dropping formats during temporary paste were rejected.
+- **Verification:** Isolated build and focused fake/generated-GDI checks pass. Exp replacement and
+  controlled real insertion are approved but not yet performed; a UI safety guard blocked the first
+  live attempt before input. Native microphone, clipboard restoration and insertion remain unproved.
+
+## 2026-11-27 - Settle native clipboard formats before acknowledging publication
+
+- **Decision:** Keep the paste owner alive for its UIA-worker lifetime. After publication, close the
+  clipboard so Windows finishes format synthesis, capture the still-owned stamp and reacquire with
+  bounded strict sequence/owner checks before verification. Dispose the port on that worker before
+  teardown; repeated provider disposal is harmless.
+- **Evidence:** The real transient adapter failed even with a persistent owner. A controlled probe
+  measured15094 ->15097 across CloseClipboard with the same owner. Requesting text aliases before
+  close returned no handles, so synthesis could not be forced under the original lock.
+- **Alternatives:** Ignore sequence changes or overwrite after uncertain ownership (rejected);
+  manually regenerate ANSI/OEM/locale formats (rejected: duplicates Windows conversion semantics).
+  Releasing/reacquiring the lock is intentional; a new writer wins and causes refusal, never rollback.
+- **Verification:** Four focused routes pass3,176 assertions. Real transient Save/write/restore,
+  exact post-owner-disposal original comparison and restoring recovery smoke pass. The failed test's
+  retained original was explicitly restored under exact owned-marker checks. This is clipboard proof,
+  not microphone/production-coordinator or real composer acceptance; desktop input remains blocked.
+- **Follow-up live evidence:** after the safety state cleared, real composer insertion/read-back,
+  marker-only cleanup and clipboard restoration passed. Actual CaptureInsertionHost Prepare/Complete
+  with a synthetic transcript and real metadata/focus guards also passed. A generated native
+  bitmap/PNG/RTF/Xaml round-trip preserved both the fixture and original user clipboard exactly.
+  The first synthetic admission used an extra stamp guard and cancelled before writing; the corrected
+  uncancelled fixture leaves production guards intact. Microphone/transcription and live edit/switch/
+  cancel remain separate acceptance. No Send, main installation, commit or push. The later capture-health
+  correction below supersedes the initial no-recording assertion.
+
+## 2026-11-27 - Separate synthetic insertion keys from live capture acceptance
+
+- **Evidence:** Four real capture requests were cancelled during synthetic insertion-test windows.
+  WPF key handlers pass Ctrl chords to the existing Hold-key observer without an injected-key filter;
+  the logs do not individually distinguish injected and physical input. Audio capture cannot be excluded.
+  Two connection errors were followed by an explicit reconnect and later acknowledged cancellations/Idle.
+- **Decision:** Require caller-disabled capture/hotkey handling and explicit -CaptureHotkeyDisabled
+  confirmation before the reusable synthetic probe can touch process/UI state. Keep actual microphone
+  acceptance user-initiated and separate. No production gesture semantics or cancellation guards change.
+- **Alternative:** Treat a synthetic transcript/no explicit Mic click as proof of no microphone activity;
+  rejected because the fixture still generates native Ctrl+V/Ctrl+A events.
+- **Verification:** PowerShell syntax/embedded C# compilation and omission refusal before process/UI
+  access pass. The disabled-capture live rerun and unresolved-original retention branch remain unexecuted.
+
+## 2026-11-27 - Distinguish verified insertion from transcription-only pill completion
+
+- **Evidence:** The user confirmed one real Mic insertion on installed41 ("yes it works"), but reported
+  delayed pill dismissal after text appeared. Source routes capture-lifecycle `complete` to a3-second
+  transcription-only notice, even after guarded insertion; verification and clipboard restoration also
+  precede the terminal event. No runtime latency measurement or profiler attach was performed.
+- **Decision:** Source42 adds `inserted <guid>` through PillRunnerBridge/PillHostProtocol/HostController.
+  Publish only after CompleteAsync returns true and final cancellation sealing confirms success. The
+  matching Transcribing request passes through existing Committing/Complete model guards to Hidden;
+  an already Committing matching request uses the same Complete behavior. No unconditional hide/abandon.
+- **Preserved:** Transcription-only3-second completion,3-second cancellation/too-short and10-second
+  error/recovery/clipboard dwell; stale/duplicate/state/shutdown fences; all verification and clipboard
+  restoration reads, external capture/speech and never Send. No presentation architecture migration.
+- **Validation:** IDE no-deploy build passes. Added synthetic protocol/state/dwell and fake actual-controller
+  routing checks compile but remain unexecuted because the terminal could not initialize. Installed41
+  remains unchanged; no UI/audio/settings mutation. One user-confirmed insertion does not complete
+  changed-draft/chat-switch/cancel/recovery or full acceptance.
+
+## 2026-11-27 - Saved Toggle-default Mic mode without changing Ctrl Hold
+
+- **Decision:** Add scoped MicRecordingMode Toggle/Hold; Toggle is the user-approved default.
+  Save immediately through existing narrow patches, inheritance and Reset. Missing XML attributes
+  use the new default without rewriting personal settings; invalid values fail explicitly.
+- **Lifetime:** One detector/generation stream selects mouse mode at Start and retains it until
+  retirement. Settings changes update the next mouse gesture; configured Ctrl keeps Hold semantics.
+  Starting/Listening retain visibly active feedback and mode-specific guidance. Send remains manual.
+- **Alternative:** Switch the detector mode in flight or change Ctrl to Toggle along with Mic;
+  rejected to preserve current operation ownership and established keyboard behavior.
+- **Validation:** Combined focused checks pass3,484 assertions across ten routes after fixing test
+  insertion scopes and SDK fixture resolution. Final no-deploy build passes. Source42 is not installed;
+  native click-to-toggle, persisted UI choice and post-insertion pill dismissal remain Exp acceptance.
+
+## 2026-11-28 - TTS presentation and accessibility independent of capture proof
+
+- **Decision:** Source43/44 retains the existing ToggleButton/policy and replaces the speaker glyph
+  with a theme-bound T plus speech waves. Explicit checked appearance reuses the Mic active styling.
+  Checked/Unchecked persist user and native automation toggles, unlike Click alone; fenced refresh
+  and rollback never save, and detach removes both handlers. Legacy automation identity is retained.
+- **Reason:** Local transparent/zero-border values hid the checked state; native Toggle need not
+  raise Click. The user explicitly requested UI work in the combined batch, not parked behind capture.
+- **Boundary:** No default-on, feed, external synthesis/capture or paused-version behavior change.
+  Automatic native completion remains unproved; supplied flags/UIA polling do not provide that proof.
+- **Verification:**44 toolbar93/persistence77/automatic211/state89 pass against actual DLL/fakes.
+  Theme/visible toggle and persistence acceptance in running44 Exp remain pending.
+
+## 2026-11-28 - Recording key follows the selected recording mode
+
+- **Decision:** At the user's request, supersede27's independent Ctrl Hold behavior. Mic and the
+  configured Ctrl use one selected Toggle/Hold mode, snapshotted at Start through retirement.
+  Dynamic settings affect only the next recording; input ownership, generations, shortcut/chord
+  invalidation, autorepeat/cancel guards and manual Send remain unchanged.
+- **Presentation/compatibility:** Label the selector Recording key, with mode-aware help and save/
+  failure status. Keep holdKey XML/enum/inheritance unchanged; key identity still requires restart,
+  while recording mode updates immediately. Reject changing an operation's mode/owner mid-flight.
+- **Verification:**44 no-deploy build and ten focused routes pass2,939 assertions, including both
+  Ctrl keys, keyboard Toggle/early stop, live mode switches in both directions, shortcuts and
+  actual settings accessibility/error persistence.739,186-byte package guard passes. No real
+  microphone, draft change, deployment or authoritative reply capture acceptance is claimed.
+
+## 2026-11-28 - Voice toolbar tab order follows its native insertion slot
+
+- **Decision:** Keep the owned Border nonfocusable with Local tab navigation and Mic/TTS/Settings
+  indices0/1/2. Bind only its outer TabIndex one-way to the first native tab entry in the adjacent
+  branch. Continue containers are flattened even when focusable; native non-Continue groups are
+  atomic, None subtrees are skipped, and no-entry branches retain their own index. Stable refresh
+  re-resolves the source, rebinding only when it changes; index changes propagate without refresh.
+- **Reason:** Default maximum indices put injected buttons after explicit-index native controls.
+  Global0/1/2 would wrongly precede unrelated controls, and wrapper defaults can hide native indices.
+  Do not rewrite native indices, add an owned container stop or intercept Tab/Shift+Tab.
+- **Verification:** The regression reproduces the old late placement. Corrected no-deploy builds and
+ 147 actual-WPF toolbar assertions pass with cancelled public focus previews, disabled skips, native
+  indices/groups, live binding and recreation. Native focusable containers remain legitimate native
+  stops; the nonfocusable-wrapper group fixture respects that distinction. Installed44 is unchanged;
+  live tab-order acceptance awaits later approved installation. Theme/frame polish remains separate.

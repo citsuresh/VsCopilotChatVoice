@@ -1,18 +1,20 @@
 #nullable enable
 using System;
+using System.Text;
 
 namespace VsCopilotChatVoice.Pill;
 
 internal enum PillHostCommandKind
 {
-    Start, Ready, Transcribing, Committing, Complete, Cancel, Fail, Clipboard, Reject, Abandon, Refresh, Level, Style, Quit,
+    Start, Ready, Transcribing, Committing, Complete, Inserted, Cancel, Fail, Clipboard, Reject, Abandon, Refresh, Level, Style, Quit, Preview, Limit, Waiting, Sending,
 }
 
 internal readonly struct PillHostCommand
 {
     internal PillHostCommand(PillHostCommandKind kind, Guid requestId, PillHint hint, PillFailure failure, double level = 0,
-        string? colorText = null, double opacity = PillAppearance.DefaultOpacity)
+        string? colorText = null, double opacity = PillAppearance.DefaultOpacity, string? text = null)
     {
+        Text = text;
         Kind = kind;
         RequestId = requestId;
         Hint = hint;
@@ -26,6 +28,8 @@ internal readonly struct PillHostCommand
     // Style only: a validated "#RRGGBB"/"#AARRGGBB" colour, or null for the default colour, and an opacity of 0.2-1.
     internal string? ColorText { get; }
     internal double Opacity { get; }
+    // Preview only: the normalized interim transcript (PillPreviewText), never anything else.
+    internal string? Text { get; }
     internal PillHostCommandKind Kind { get; }
     internal Guid RequestId { get; }
     internal PillHint Hint { get; }
@@ -34,18 +38,30 @@ internal readonly struct PillHostCommand
 
 // The line protocol the pill host reads from standard input (one command per line, ASCII, case-sensitive, single spaces):
 //   start <guid> [None|ReleaseToStop|PressToStop]   ready <guid>   transcribing <guid>   committing <guid>   complete <guid>
+//   inserted <guid>   (verified insertion success; hides the matching active request without a transcription-only notice)
 //   cancel <guid>   fail <guid> <PillFailure>   clipboard <guid>   reject <PillFailure>   abandon   refresh   level <0..1>   quit
 //   style <#RRGGBB|#AARRGGBB|default> <0.2..1|default>   (the pill look; values are validated here, never shown as text)
-// Anything else is refused as a whole: no numeric enumeration values, no extra tokens, no long lines. Content never travels
-// over it (only ids and enumeration names), so a malformed or hostile line cannot put text on the pill.
+//   sending <guid>   (the text is in the chat box and the send is being pressed: shown while committing)
+//   waiting <guid>   (the text is ready but Visual Studio is not in front: shown until insertion starts)
+//   limit <guid>   (the recording stopped at the user's maximum length: shown while transcribing)
+//   preview <guid> <base64 UTF-8>   (opt-in live transcript: the interim text for the active request, see below)
+// Anything else is refused as a whole: no numeric enumeration values, no extra tokens, no long lines. Apart from preview, content
+// never travels over it (only ids and enumeration names). The preview line is the one exception the user opts into ("Show live
+// transcript while recording"): strict base64 of at most PillPreviewText.MaximumUtf8Bytes of UTF-8 that must decode to text
+// that is already normalized (no control characters, at most PillPreviewText.MaximumCharacters), shown only under the
+// waveform of the matching Listening request. Every other command keeps the 128-character limit.
 internal static class PillHostProtocol
 {
     internal const int MaximumLineLength = 128;
+    private const int MaximumPreviewBase64 = PillPreviewText.MaximumBase64;
+    // The longest line any command may have (the preview line); the host reads at most this much per line.
+    internal const int MaximumInputLineLength = PillPreviewText.MaximumLineLength;
 
     internal static bool TryParse(string? line, out PillHostCommand command)
     {
         command = default;
-        if (line == null || line.Length == 0 || line.Length > MaximumLineLength) return false;
+        if (line == null || line.Length == 0 || line.Length > MaximumInputLineLength) return false;
+        if (line.Length > MaximumLineLength && !line.StartsWith("preview ", StringComparison.Ordinal)) return false;
         for (int i = 0; i < line.Length; i++)
         {
             char c = line[i];
@@ -65,7 +81,11 @@ internal static class PillHostProtocol
             case "ready": return Simple(parts, PillHostCommandKind.Ready, out command);
             case "transcribing": return Simple(parts, PillHostCommandKind.Transcribing, out command);
             case "committing": return Simple(parts, PillHostCommandKind.Committing, out command);
+            case "limit": return Simple(parts, PillHostCommandKind.Limit, out command);
+            case "waiting": return Simple(parts, PillHostCommandKind.Waiting, out command);
+            case "sending": return Simple(parts, PillHostCommandKind.Sending, out command);
             case "complete": return Simple(parts, PillHostCommandKind.Complete, out command);
+            case "inserted": return Simple(parts, PillHostCommandKind.Inserted, out command);
             case "cancel": return Simple(parts, PillHostCommandKind.Cancel, out command);
             case "clipboard": return Simple(parts, PillHostCommandKind.Clipboard, out command);
             case "fail":
@@ -83,6 +103,10 @@ internal static class PillHostProtocol
             case "style":
                 if (parts.Length != 3 || !TryStyle(parts[1], parts[2], out string? colorText, out double opacity)) return false;
                 command = new PillHostCommand(PillHostCommandKind.Style, Guid.Empty, PillHint.None, PillFailure.None, 0, colorText, opacity);
+                return true;
+            case "preview":
+                if (parts.Length != 3 || !TryGuid(parts[1], out Guid previewId) || !TryPreviewText(parts[2], out string previewText)) return false;
+                command = new PillHostCommand(PillHostCommandKind.Preview, previewId, PillHint.None, PillFailure.None, text: previewText);
                 return true;
             case "abandon": return NoArgument(parts, PillHostCommandKind.Abandon, out command);
             case "refresh": return NoArgument(parts, PillHostCommandKind.Refresh, out command);
@@ -108,6 +132,7 @@ internal static class PillHostProtocol
                 if (captureLifecycle) controller.TranscriptionComplete(command.RequestId, now);
                 else controller.Complete(command.RequestId);
                 break;
+            case PillHostCommandKind.Inserted: controller.Inserted(command.RequestId); break;
             case PillHostCommandKind.Cancel: controller.Cancel(command.RequestId, now); break;
             case PillHostCommandKind.Fail: controller.Fail(command.RequestId, command.Failure, now); break;
             case PillHostCommandKind.Clipboard: controller.ClipboardCopied(command.RequestId, now); break;
@@ -115,6 +140,10 @@ internal static class PillHostProtocol
             case PillHostCommandKind.Abandon: controller.Abandon(); break;
             case PillHostCommandKind.Refresh: controller.Refresh(); break;
             case PillHostCommandKind.Level: setLevel?.Invoke(command.Level); break;
+            case PillHostCommandKind.Limit: controller.LimitReached(command.RequestId); break;
+            case PillHostCommandKind.Waiting: controller.WaitingForWindow(command.RequestId); break;
+            case PillHostCommandKind.Sending: controller.Sending(command.RequestId); break;
+            case PillHostCommandKind.Preview: controller.Preview(command.RequestId, command.Text); break;
             case PillHostCommandKind.Style: controller.SetStyle(command.ColorText, command.Opacity, highContrast?.Invoke() ?? false); break;
             case PillHostCommandKind.Quit:
                 controller.Shutdown();
@@ -168,6 +197,24 @@ internal static class PillHostProtocol
         string opacity = opacityPercent == 100 ? "1" : "0." + opacityPercent.ToString("00", System.Globalization.CultureInfo.InvariantCulture);
         line = "style " + (colorText ?? "default") + " " + opacity;
         return true;
+    }
+
+    // Strict base64 (no whitespace; the protocol already refuses it) of strict UTF-8 that is already normalized preview text.
+    private static bool TryPreviewText(string encoded, out string text)
+    {
+        text = "";
+        if (encoded.Length == 0 || encoded.Length > MaximumPreviewBase64 || encoded.Length % 4 != 0) return false;
+        foreach (char c in encoded)
+            if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=')) return false;
+        byte[] bytes;
+        try { bytes = Convert.FromBase64String(encoded); }
+        catch (FormatException) { return false; }
+        if (bytes.Length == 0 || bytes.Length > PillPreviewText.MaximumUtf8Bytes) return false;
+        // Re-encoding must give the same text, so padding tricks and trailing bits cannot smuggle a second form.
+        if (!string.Equals(Convert.ToBase64String(bytes), encoded, StringComparison.Ordinal)) return false;
+        try { text = new UTF8Encoding(false, true).GetString(bytes); }
+        catch (ArgumentException) { return false; }
+        return PillPreviewText.IsAcceptable(text);
     }
 
     // Colour is "default" or a strict #RRGGBB/#AARRGGBB; opacity is "default" or a plain decimal in 0.2..1 (no signs or exponents).

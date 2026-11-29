@@ -6,6 +6,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
@@ -32,6 +33,7 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private bool disposed;
     private Rectangle? microphoneFill;
     private Border? microphoneRecording;
+    private bool refreshingSpeaker;
 
     internal FrameworkElement? ChatPicker => picker;
     internal Button? MicrophoneButton { get; private set; }
@@ -70,7 +72,9 @@ internal sealed class ChatToolbarIntegration : IDisposable
     {
         try
         {
+#pragma warning disable VSTHRD010 // The timer and Refresh share the owning WPF dispatcher, including synthetic hosts.
             Refresh(Application.Current.Windows.Cast<Window>());
+#pragma warning restore VSTHRD010
         }
         catch (InvalidOperationException error) { ReportFailure(error); }
         catch (ArgumentException error) { ReportFailure(error); }
@@ -138,6 +142,7 @@ internal sealed class ChatToolbarIntegration : IDisposable
             picker.IsLoaded && toolbar.IsLoaded && parent.Children.Contains(anchor) && parent.Children.Contains(toolbar) &&
             parent.Children.IndexOf(toolbar) + 1 == parent.Children.IndexOf(anchor))
         {
+            ConfigureTabNavigation(toolbar, anchor);
             RefreshSpeakerState();
             return;
         }
@@ -156,6 +161,7 @@ internal sealed class ChatToolbarIntegration : IDisposable
         }
 
         Border view = CreateToolbar();
+        ConfigureTabNavigation(view, branch);
         host.Children.Insert(host.Children.IndexOf(branch), view);
         parent = host;
         picker = candidate;
@@ -187,6 +193,49 @@ internal sealed class ChatToolbarIntegration : IDisposable
         return false;
     }
 
+    private static void ConfigureTabNavigation(Border group, UIElement branch)
+    {
+        DependencyObject tabAnchor = FindTabAnchor(branch);
+        if (!ReferenceEquals(BindingOperations.GetBinding(group, KeyboardNavigation.TabIndexProperty)?.Source, tabAnchor))
+            group.SetBinding(KeyboardNavigation.TabIndexProperty, new Binding
+            {
+                Source = tabAnchor, Path = new PropertyPath(KeyboardNavigation.TabIndexProperty), Mode = BindingMode.OneWay
+            });
+    }
+
+    private static DependencyObject FindTabAnchor(UIElement branch)
+    {
+        DependencyObject result = branch;
+        bool found = false;
+        int lowestIndex = int.MaxValue;
+        int visited = 0;
+        var pending = new Stack<DependencyObject>();
+        pending.Push(branch);
+        while (pending.Count != 0)
+        {
+            if (++visited > DiscoveryLimit)
+                throw new InvalidOperationException("Toolbar tab-order discovery limit reached.");
+            DependencyObject current = pending.Pop();
+            KeyboardNavigationMode mode = KeyboardNavigation.GetTabNavigation(current);
+            if (mode == KeyboardNavigationMode.None) continue;
+            if (mode != KeyboardNavigationMode.Continue ||
+                current is UIElement element && element.Focusable && KeyboardNavigation.GetIsTabStop(element))
+            {
+                int index = KeyboardNavigation.GetTabIndex(current);
+                if (!found || index < lowestIndex)
+                {
+                    result = current;
+                    lowestIndex = index;
+                    found = true;
+                }
+            }
+            if (mode != KeyboardNavigationMode.Continue) continue;
+            for (int child = VisualTreeHelper.GetChildrenCount(current) - 1; child >= 0; child--)
+                pending.Push(VisualTreeHelper.GetChild(current, child));
+        }
+        return result;
+    }
+
     private Border CreateToolbar()
     {
         var view = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -196,6 +245,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
             Padding = new Thickness(2, 0, 2, 0), Margin = new Thickness(0, 0, 4, 0), Background = Brushes.Transparent,
             VerticalAlignment = VerticalAlignment.Center, SnapsToDevicePixels = true, UseLayoutRounding = true
         };
+        KeyboardNavigation.SetTabNavigation(group, KeyboardNavigationMode.Local);
+        KeyboardNavigation.SetIsTabStop(group, false);
         AutomationProperties.SetAutomationId(group, ToolbarId);
         AutomationProperties.SetName(group, setSpeakerEnabled == null ? "Copilot Chat Voice preview" : "Copilot Chat Voice");
         configureTheme(group);
@@ -204,9 +255,14 @@ internal sealed class ChatToolbarIntegration : IDisposable
             "Voice dictation is not connected in this preview. VoiceType integration is planned.");
         MicrophoneButton.Content = CreateMicrophoneVisual(MicrophoneButton);
         SpeakerButton = new ToggleButton { IsChecked = false };
-        AddButton(view, SpeakerButton, "VsCopilotChatVoiceSpeaker", "Automatic read-aloud unavailable", "\uE767",
+        AddButton(view, SpeakerButton, "VsCopilotChatVoiceSpeaker", "Automatic read-aloud unavailable", string.Empty,
             "The reader bridge and saved Speaker state are not connected in this preview.");
-        if (setSpeakerEnabled != null) SpeakerButton.Click += SpeakerClicked;
+        SpeakerButton.Content = CreateTextToSpeechVisual(SpeakerButton);
+        if (setSpeakerEnabled != null)
+        {
+            SpeakerButton.Checked += SpeakerToggled;
+            SpeakerButton.Unchecked += SpeakerToggled;
+        }
 #pragma warning disable VSTHRD010 // RefreshSpeakerState verifies the owning timer dispatcher, including synthetic WPF hosts.
         RefreshSpeakerState();
 #pragma warning restore VSTHRD010
@@ -218,13 +274,15 @@ internal sealed class ChatToolbarIntegration : IDisposable
     {
         timer.Dispatcher.VerifyAccess();
         ToggleButton? button = SpeakerButton;
-        if (disposed || button == null || setSpeakerEnabled == null) return;
+        if (disposed || refreshingSpeaker || button == null || setSpeakerEnabled == null) return;
+        refreshingSpeaker = true;
         try
         {
             button.IsChecked = speakerEnabledProvider!();
             bool wasEnabled = button.IsEnabled;
             button.IsEnabled = true;
             if (!wasEnabled) configureTheme(button);
+            SetActiveAppearance(button, button.IsChecked == true);
             string explanation = button.IsChecked == true ?
                 "Automatic read-aloud is on. Turn off to stop playback and hide the reader." :
                 "Automatic read-aloud is off. Turn on to restore the reader and read captured replies.";
@@ -238,16 +296,19 @@ internal sealed class ChatToolbarIntegration : IDisposable
             bool wasEnabled = button.IsEnabled;
             button.IsEnabled = false;
             if (wasEnabled) configureTheme(button);
+            SetActiveAppearance(button, false);
             button.ToolTip = "Automatic read-aloud state could not be loaded. See the voice settings status.";
             AutomationProperties.SetName(button, "Automatic read-aloud unavailable");
             AutomationProperties.SetHelpText(button, (string)button.ToolTip);
             reportError(error);
         }
+        finally { refreshingSpeaker = false; }
     }
 
-    private void SpeakerClicked(object sender, RoutedEventArgs args)
+    private void SpeakerToggled(object sender, RoutedEventArgs args)
     {
-        if (disposed || !ReferenceEquals(sender, SpeakerButton) || SpeakerButton?.IsEnabled != true || setSpeakerEnabled == null) return;
+        if (disposed || refreshingSpeaker || !ReferenceEquals(sender, SpeakerButton) ||
+            SpeakerButton?.IsEnabled != true || setSpeakerEnabled == null) return;
         try { setSpeakerEnabled(SpeakerButton.IsChecked == true); }
         catch (Exception error) { reportError(error); }
 #pragma warning disable VSTHRD010 // The event and refresh use the same owning WPF dispatcher, not global VS test state.
@@ -255,9 +316,25 @@ internal sealed class ChatToolbarIntegration : IDisposable
 #pragma warning restore VSTHRD010
     }
 
+    private static FrameworkElement CreateTextToSpeechVisual(ToggleButton button)
+    {
+        var icon = new Grid { Width = 14, Height = 14, IsHitTestVisible = false, SnapsToDevicePixels = true, UseLayoutRounding = true };
+        AutomationProperties.SetName(icon, "Text-to-speech icon");
+        var textAndWaves = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse("M 1,3 L 7,3 M 4,3 L 4,11 M 8,5 C 10,6 10,8 8,9 M 10,3 C 13,5 13,9 10,11"),
+            StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+        };
+        textAndWaves.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground)) { Source = button });
+        icon.Children.Add(textAndWaves);
+        return icon;
+    }
+
     private FrameworkElement CreateMicrophoneVisual(Button button)
     {
-        var icon = new Grid { Width = 14, Height = 14, IsHitTestVisible = false };
+        // Same 14 DIP footprint as the TTS and Settings icons (pinned by the toolbar regression); a heavier
+        // stroke and pixel snapping keep the drawn outline from looking thin and blurry at fractional DPI.
+        var icon = new Grid { Width = 14, Height = 14, IsHitTestVisible = false, SnapsToDevicePixels = true, UseLayoutRounding = true };
         microphoneRecording = new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), Visibility = Visibility.Collapsed };
         microphoneRecording.SetResourceReference(Border.BorderBrushProperty, SystemColors.HighlightBrushKey);
         icon.Children.Add(microphoneRecording);
@@ -271,7 +348,7 @@ internal sealed class ChatToolbarIntegration : IDisposable
         var outline = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse("M 7,0.5 C 3.7,0.5 3.7,8.5 7,8.5 C 10.3,8.5 10.3,0.5 7,0.5 M 2.5,6.5 C 2.5,12 11.5,12 11.5,6.5 M 7,10.5 L 7,13 M 4.5,13 L 9.5,13"),
-            StrokeThickness = 1, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+            StrokeThickness = 1.25, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
         };
         outline.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground)) { Source = button });
         canvas.Children.Add(outline);
@@ -290,6 +367,18 @@ internal sealed class ChatToolbarIntegration : IDisposable
         if (height > 0) microphoneFill.BeginAnimation(FrameworkElement.HeightProperty,
             new DoubleAnimation(previous, height, TimeSpan.FromMilliseconds(80)) { FillBehavior = FillBehavior.Stop });
         microphoneRecording.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        if (MicrophoneButton != null) SetActiveAppearance(MicrophoneButton, recording);
+    }
+
+    private static void SetActiveAppearance(Control button, bool active)
+    {
+        button.BorderThickness = new Thickness(active ? 1 : 0);
+        if (active)
+        {
+            button.SetResourceReference(Control.BackgroundProperty, SystemColors.ControlDarkBrushKey);
+            button.SetResourceReference(Control.BorderBrushProperty, SystemColors.HighlightBrushKey);
+        }
+        else button.Background = Brushes.Transparent;
     }
 
     private void AddSettingsButton(Panel view)
@@ -303,6 +392,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
         button.BorderThickness = new Thickness(0);
         button.Padding = new Thickness(3);
         button.Margin = new Thickness(1, 0, 1, 0);
+        KeyboardNavigation.SetTabIndex(button, view.Children.Count);
+        KeyboardNavigation.SetIsTabStop(button, true);
         button.Content = new TextBlock
         {
             Text = "\uE713", FontFamily = new FontFamily("Segoe MDL2 Assets"), FontSize = 14,
@@ -327,6 +418,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
         button.BorderThickness = new Thickness(0);
         button.Padding = new Thickness(3);
         button.Margin = new Thickness(1, 0, 1, 0);
+        KeyboardNavigation.SetTabIndex(button, view.Children.Count);
+        KeyboardNavigation.SetIsTabStop(button, true);
         button.IsEnabled = false;
         button.ToolTip = explanation;
         button.Content = new TextBlock
@@ -352,7 +445,11 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private void Detach()
     {
         UpdateMicrophoneFeedback(false, 0);
-        if (SpeakerButton != null) SpeakerButton.Click -= SpeakerClicked;
+        if (SpeakerButton != null)
+        {
+            SpeakerButton.Checked -= SpeakerToggled;
+            SpeakerButton.Unchecked -= SpeakerToggled;
+        }
         if (parent != null && toolbar != null) parent.Children.Remove(toolbar);
         parent = null;
         picker = null;

@@ -36,18 +36,29 @@ internal sealed class InputGestureCoordinator
     private bool mouseHeld;
     private bool blockedMouse;
     private bool blockedKey;
+    private GestureMode recordingMode;
 
     internal InputGestureCoordinator(GestureMode mode = GestureMode.Hold,
-        GestureKey control = GestureKey.RightCtrl, bool autoSend = true)
+        GestureKey control = GestureKey.RightCtrl, bool autoSend = true, GestureMode? recordingMode = null)
     {
         detector = new CtrlGestureDetector(mode, control);
         this.control = control;
         this.autoSend = autoSend;
+        SetRecordingMode(recordingMode ?? mode);
         reviewOnly = !autoSend;
     }
 
     internal GestureState State => detector.State;
     internal long Generation => detector.Generation;
+    internal InputGestureSource Source => source;
+    internal GestureMode RecordingMode => recordingMode;
+    internal GestureMode EffectiveMode => detector.State != GestureState.Idle ? detector.ActiveMode : recordingMode;
+
+    internal void SetRecordingMode(GestureMode value)
+    {
+        if (value != GestureMode.Hold && value != GestureMode.Toggle) throw new ArgumentOutOfRangeException(nameof(value));
+        recordingMode = value;
+    }
 
     private InputGestureDecision Snapshot(GestureDecision decision)
     {
@@ -71,7 +82,17 @@ internal sealed class InputGestureCoordinator
         if (mouseHeld) return NoAction("MouseRepeatIgnored");
         mouseHeld = true;
         if (blockedMouse) return NoAction("BlockedMousePressIgnored");
-        if (source == InputGestureSource.Keyboard) return Snapshot(detector.MouseDown());
+        if (source == InputGestureSource.Keyboard)
+        {
+            // Clicking the Mic while a Toggle recording started from the keyboard stops it, like tapping the recording key again. The click
+            // takes over the gesture so its release finalizes the capture. In Hold mode (the key must stay held) a click is still ignored.
+            if (detector.ActiveMode == GestureMode.Toggle && (detector.State == GestureState.Starting || detector.State == GestureState.Listening))
+            {
+                GestureDecision stop = detector.KeyDown(control, startMode: recordingMode);
+                if (stop.Reason == "TentativeStopTap") { source = InputGestureSource.Mouse; return Snapshot(stop); }
+            }
+            return Snapshot(detector.MouseDown());
+        }
         if (detector.State == GestureState.Stopping || detector.State == GestureState.Transcribing ||
             detector.State == GestureState.Cancelling) return NoAction("BusyMousePressIgnored");
         if (detector.State == GestureState.Idle)
@@ -79,7 +100,7 @@ internal sealed class InputGestureCoordinator
             string? refusal = Unavailable(backendAvailable, readAloudStopped);
             if (refusal != null) { blockedMouse = true; return NoAction(refusal); }
         }
-        GestureDecision decision = detector.KeyDown(control);
+        GestureDecision decision = detector.KeyDown(control, startMode: recordingMode);
         if (decision.Action == GestureAction.RequestCapture)
         {
             source = InputGestureSource.Mouse;
@@ -102,14 +123,25 @@ internal sealed class InputGestureCoordinator
         bool repeat = false, bool otherInputsHeld = false)
     {
         if (key == GestureKey.Escape) return Cancel("Escape");
-        if (source == InputGestureSource.Mouse) return NoAction("MouseOwnsGesture");
+        if (source == InputGestureSource.Mouse)
+        {
+            // A Toggle recording started with the Mic is stopped by a tap of the recording key, like clicking the Mic again: the press takes over
+            // the gesture and its clean release finalizes the capture. While the mouse button is still held, or in Hold mode, the mouse keeps it.
+            if (key == control && !repeat && !otherInputsHeld && !mouseHeld && detector.ActiveMode == GestureMode.Toggle &&
+                (detector.State == GestureState.Starting || detector.State == GestureState.Listening))
+            {
+                GestureDecision stop = detector.KeyDown(control, repeat, otherInputsHeld, startMode: recordingMode, tapOnRelease: true);
+                if (stop.Reason == "TentativeStopTap") { source = InputGestureSource.Keyboard; return Snapshot(stop); }
+            }
+            return NoAction("MouseOwnsGesture");
+        }
         if (key == control && blockedKey) return NoAction("BlockedKeyPressIgnored");
         if (key == control && detector.State == GestureState.Idle && !repeat && !otherInputsHeld)
         {
             string? refusal = Unavailable(backendAvailable, readAloudStopped);
             if (refusal != null) { blockedKey = true; return NoAction(refusal); }
         }
-        GestureDecision decision = detector.KeyDown(key, repeat, otherInputsHeld);
+        GestureDecision decision = detector.KeyDown(key, repeat, otherInputsHeld, startMode: recordingMode, tapOnRelease: true);
         if (decision.Action == GestureAction.RequestCapture)
         {
             source = InputGestureSource.Keyboard;
@@ -123,7 +155,14 @@ internal sealed class InputGestureCoordinator
         if (key == GestureKey.Escape) return Cancel("EscapeRelease");
         if (key == control && blockedKey) { blockedKey = false; return NoAction("BlockedKeyReleaseIgnored"); }
         if (source == InputGestureSource.Mouse) return NoAction("MouseOwnsGesture");
-        return Snapshot(detector.KeyUp(key, otherInputsHeld));
+        GestureDecision released = detector.KeyUp(key, otherInputsHeld);
+        // In Toggle mode the keyboard recording starts here, on the clean release of the Ctrl key.
+        if (released.Action == GestureAction.RequestCapture)
+        {
+            source = InputGestureSource.Keyboard;
+            reviewOnly = !autoSend;
+        }
+        return Snapshot(released);
     }
 
     internal InputGestureDecision FocusLost()

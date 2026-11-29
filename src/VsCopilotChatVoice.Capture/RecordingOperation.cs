@@ -28,11 +28,17 @@ internal sealed class RecordingOperation
     private readonly string? ownershipName;
     private int stop, executed;
     internal string WavePath { get; }
+    internal string Directory => directory;
+    // Optional, opt-in live transcript: receives a copy of the captured audio while recording. Set before Run.
+    internal LiveAudioBuffer? Live { get; set; }
+
+    internal int MaximumBytes => seconds * CaptureSession.BytesPerSecond;
 
     internal RecordingOperation(Func<IAudioSource> sourceFactory, int seconds, string directory, string? ownershipName = null)
     {
         this.sourceFactory = sourceFactory ?? throw new ArgumentNullException(nameof(sourceFactory));
-        if (seconds < 1 || seconds > 30) throw new ArgumentOutOfRangeException(nameof(seconds));
+        // Up to the capture session's own five-minute ceiling; the user's "maximum recording length" setting chooses the value.
+        if (seconds < 1 || seconds > 300) throw new ArgumentOutOfRangeException(nameof(seconds));
         if (!Path.IsPathRooted(directory)) throw new ArgumentException("An absolute recording directory is required.", nameof(directory));
         this.seconds = seconds;
         this.directory = Path.GetFullPath(directory);
@@ -59,7 +65,7 @@ internal sealed class RecordingOperation
             CaptureResult captured;
             using (IAudioSource source = sourceFactory())
             {
-                var session = new CaptureSession(source, WavePath, TimeSpan.FromSeconds(seconds), seconds * CaptureSession.BytesPerSecond);
+                var session = new CaptureSession(source, WavePath, TimeSpan.FromSeconds(seconds), seconds * CaptureSession.BytesPerSecond) { Live = Live };
                 int ready = 0;
                 EventHandler readyHandler = (sender, args) => Interlocked.Exchange(ref ready, 1);
                 source.Ready += readyHandler;

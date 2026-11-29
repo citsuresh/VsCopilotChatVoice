@@ -8,6 +8,7 @@ using System.Threading;
 using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Pill;
 using VsCopilotChatVoice.VoiceRunner;
+using VsCopilotChatVoice.Transcription;
 
 // Exercises the voice controller's pure logic: command-line parsing, the mapping from engine and transcription outcomes
 // to pill failures, and the pill host lines the bridge writes (each one must be accepted by the host's own parser and

@@ -41,6 +41,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private ChatInputWiring? inputWiring;
     private ChatMetadataBridge? metadataBridge;
     private ExplicitReplyDelivery? explicitReplies;
+    private ReplyMonitor? replyMonitor;
+    private bool wasShowReader = true, wasShowReaderKnown;
     private NativeReplyPlayback? nativePlayback;
     private ExplicitReplySelection? playbackOrigin;
     private CapturedReply? copiedReply;
@@ -103,6 +105,10 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
             ReportSolutionSettingsFailure("initial refresh", error);
             throw;
         }
+        // The Reader window offers voice, speed and volume; it reaches the settings through this seam.
+        ReaderVoiceBridge.WorkerPath = Path.Combine(Path.GetDirectoryName(typeof(VoicePackage).Assembly.Location) ?? "", "Reader", "VsCopilotChatVoice.Reader.exe");
+        ReaderVoiceBridge.Apply = ApplyReaderVoice;
+        ReaderWindowState.ClosedByUser += OnReaderClosedByUser;
         toolbar = new ChatToolbarIntegration(ConfigureTheme,
             message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
             error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
@@ -167,6 +173,15 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 explicitReplies = new ExplicitReplyDelivery(metadataBridge, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     "Explicit reply delivery failed: " + error.GetType().FullName + " (" + error.HResult + ")."));
                 explicitReplies.Added += OnExplicitReplyAdded;
+                // While read aloud is on, finished chat replies are picked up from inside Visual Studio and read (no helper script).
+                metadataBridge!.RootCacheLifetime = TimeSpan.FromSeconds(3);
+                ReaderSpeechBackend.PoolEnabled = true;
+                ReaderSpeechBackend.Log = LogReader;
+                ReaderSpeechBackend.WarmUpOptions = () => VoiceRuntimeSettings.Speech;
+                replyMonitor = new ReplyMonitor(explicitReplies, LogReader, error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
+                    "Reply monitor failed: " + error.GetType().FullName + " (" + error.HResult + ")."), DisposalToken);
+                // The first settings refresh ran before the monitor existed, so start it now if read aloud is already on.
+                replyMonitor.Sync(VoiceRuntimeSettings.SpeakerEnabled);
                 playbackTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background,
                     OnPlaybackTick, Dispatcher.CurrentDispatcher);
                 ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Explicit completed-reply inbox and native Speaker/queue wiring enabled separately; native automatic completion capture remains unconnected.");
@@ -252,6 +267,15 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
             EffectiveVoiceSettings effective = VoiceRuntimeSettings.Refresh(EnsureSettingsStore(), solution, windowSettings);
             runtimeSettingsCurrent = true;
             nativePlayback?.SetPreferences(effective.SpeakerEnabled.Value, QueuePolicy(effective.QueuePolicy.Value));
+            replyMonitor?.Sync(effective.SpeakerEnabled.Value);
+            // Keep one speech worker ready while read aloud is on, so a reply starts speaking without the worker's start-up wait.
+            if (effective.SpeakerEnabled.Value) EnsureSpareSpeechWorker();
+            else ReaderSpeechBackend.DiscardSpare();
+            if (effective.ShowReader.Value && !wasShowReader && wasShowReaderKnown && effective.SpeakerEnabled.Value && explicitReplies != null)
+                ObservePlayback(ShowReaderAgainAsync);
+            if (!effective.ShowReader.Value && wasShowReader && wasShowReaderKnown && explicitReplies != null)
+                ObservePlayback(HideReaderKeepReadingAsync);
+            wasShowReader = effective.ShowReader.Value; wasShowReaderKnown = true;
             toolbar?.RefreshSpeakerState();
             if (!effective.SpeakerEnabled.Value && (explicitReplies != null || copiedReader != null) &&
                 (copiedReply == null || wasSpeakerEnabled))
@@ -318,6 +342,63 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         _ => throw new ArgumentOutOfRangeException(nameof(value))
     };
 
+    // Saves a Reader voice, speed or volume change where that setting currently comes from (window, solution or global, exactly like the
+    // toolbar speaker toggle), so the Reader never overrides a more specific setting with a less specific one, then refreshes the runtime
+    // settings so the next sentence uses it. voice: null = unchanged, "" = the default voice.
+    private bool ApplyReaderVoice(string? voice, int? rate, int? volume)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        ScopedSettingsStore store = EnsureSettingsStore();
+        string? solution = GetSolutionPath();
+        EffectiveVoiceSettings effective = store.Load(solution, windowSettings);
+        void Write(VoiceSetting field, VoiceOverrides values, SettingOrigin origin)
+        {
+            var patch = new VoiceSettingsPatch(values, new[] { field });
+            switch (origin)
+            {
+                case SettingOrigin.Window: windowSettings = patch.Apply(windowSettings); break;
+                case SettingOrigin.Solution:
+                    store.UpdateSolution(solution ?? throw new InvalidOperationException("The solution settings scope is unavailable."), patch);
+                    break;
+                default: store.UpdateGlobal(patch); break;
+            }
+        }
+        if (voice != null) Write(VoiceSetting.VoiceName, new VoiceOverrides(voiceName: voice.Length == 0 ? null : voice), effective.VoiceName.Origin);
+        if (rate.HasValue) Write(VoiceSetting.Rate, new VoiceOverrides(rate: Math.Max(-10, Math.Min(10, rate.Value))), effective.Rate.Origin);
+        if (volume.HasValue) Write(VoiceSetting.Volume, new VoiceOverrides(volume: Math.Max(0, Math.Min(100, volume.Value))), effective.Volume.Origin);
+        UpdateRuntimeSettings();
+        return true;
+    }
+
+    // Writes "Show the Reader window while reading" where that setting currently comes from, then refreshes the runtime settings.
+    private void SetShowReader(bool show)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        ScopedSettingsStore store = EnsureSettingsStore();
+        string? solution = GetSolutionPath();
+        EffectiveVoiceSettings effective = store.Load(solution, windowSettings);
+        var patch = new VoiceSettingsPatch(new VoiceOverrides(showReader: show), new[] { VoiceSetting.ShowReader });
+        switch (effective.ShowReader.Origin)
+        {
+            case SettingOrigin.Window: windowSettings = patch.Apply(windowSettings); break;
+            case SettingOrigin.Solution:
+                store.UpdateSolution(solution ?? throw new InvalidOperationException("The Reader solution scope is unavailable."), patch);
+                break;
+            default: store.UpdateGlobal(patch); break;
+        }
+        UpdateRuntimeSettings();
+    }
+
+    // Closing the Reader window means "hide it": the setting is turned off (and its Settings box unchecks). Reading continues in the
+    // background. The menu command or the Settings box brings the window back.
+    private void OnReaderClosedByUser()
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        if (disposingPlayback || !VoiceRuntimeSettings.ShowReader) return;
+        try { SetShowReader(false); LogReader("reader closed by the user; Show the Reader window while reading is now off"); }
+        catch (Exception error) { ReportPlaybackFailure(error); }
+    }
+
     private void SetSpeakerEnabled(bool enabled)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
@@ -343,9 +424,13 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private void ObservePlayback(Func<Task> operation) => JoinableTaskFactory.RunAsync(async () =>
     {
         try { await operation(); }
-        catch (OperationCanceledException) { /* Origin, settings or owner retirement superseded this intent. */ }
+        catch (OperationCanceledException cancelled) { LogReader("playback intent superseded: " + cancelled.Message); /* Origin, settings or owner retirement superseded this intent. */ }
         catch (Exception error) { ReportPlaybackFailure(error); }
     }).Task.Forget();
+
+    // Content-free diagnostics for automatic read-aloud (names and flags only, never reply text). A reply that is dropped for a quiet reason
+    // (speaker off, a recording still holding read-aloud, an older reply, a copied reply showing) used to leave no trace at all.
+    private static void LogReader(string message) => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Reader: " + message);
 
     private static void ReportPlaybackFailure(Exception error) => ActivityLog.LogError(nameof(VsCopilotChatVoice),
         "Native reply playback failed: " + error.GetType().FullName + " (" + error.HResult + ").");
@@ -356,13 +441,15 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         try
         {
             await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
-            if (copiedReply != null) return;
+            if (copiedReply != null) { LogReader("reply ignored: a copied reply is showing"); return; }
             ExplicitReplyDelivery source = explicitReplies ?? throw new OperationCanceledException("The explicit reply source retired.");
-            if (!await source.IsRetainedAsync(selection, DisposalToken)) return;
+            if (!await source.IsRetainedAsync(selection, DisposalToken)) { LogReader("reply ignored: it is no longer the retained reply"); return; }
             await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
             NativeReplyPlayback runtime = await EnsureNativePlaybackAsync(selection, source);
             await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
             UpdateRuntimeSettings();
+            LogReader("reply received: blocks=" + selection.Reply.Detailed.Count + " concise=" + (selection.Reply.Concise != null ? selection.Reply.Concise.Count.ToString() : "none") +
+                " speaker=" + VoiceRuntimeSettings.SpeakerEnabled + " captureHeld=" + ReadAloudCaptureStop.IsCaptureHeld + " settingsCurrent=" + runtimeSettingsCurrent);
             runtime.Receive(selection.Reply);
         }
         finally { playbackTransition.Release(); }
@@ -384,6 +471,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 (reply, cancellation) => PresentNativeReplyAsync(source, selection.WithReply(reply), cancellation),
                 ReportPlaybackFailure, DisposalToken);
             nativePlayback.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy));
+            nativePlayback.Changed += signal => LogReader("playback " + signal.Kind + (signal.Action != ReplyPlaybackAction.None ? " " + signal.Action : ""));
         }
         return nativePlayback;
     }
@@ -394,19 +482,22 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
         UpdateRuntimeSettings();
         if (disposingPlayback || !runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld)
-            throw new OperationCanceledException("Automatic native presentation is disabled.");
+            throw new OperationCanceledException("Automatic native presentation is disabled (disposing=" + disposingPlayback + ", settingsCurrent=" + runtimeSettingsCurrent +
+                ", speaker=" + VoiceRuntimeSettings.SpeakerEnabled + ", captureHeld=" + ReadAloudCaptureStop.IsCaptureHeld + ").");
         ToolWindowPane pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, true, cancellation);
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
         UpdateRuntimeSettings();
         if (!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld || disposingPlayback)
-            throw new OperationCanceledException("Automatic native presentation was superseded.");
+            throw new OperationCanceledException("Automatic native presentation was superseded before the Reader opened (speaker=" + VoiceRuntimeSettings.SpeakerEnabled +
+                ", captureHeld=" + ReadAloudCaptureStop.IsCaptureHeld + ").");
         var window = (ReaderToolWindow)pane;
         await window.PresentAsync(selection.Reply, token => source.IsRetainedAsync(selection, token), cancellation);
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
         UpdateRuntimeSettings();
         if (!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld || disposingPlayback)
             throw new OperationCanceledException("Automatic native presentation was superseded.");
-        window.ShowWithoutActivation();
+        if (VoiceRuntimeSettings.ShowReader) { window.ShowWithoutActivation(); LogReader("reader shown without activation"); }
+        else LogReader("reader window hidden by the Show the Reader window setting; reading continues in the background");
         return window.NativeView ?? throw new InvalidOperationException("The delivered native reader is unavailable.");
     }
 
@@ -414,13 +505,45 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     {
         ExplicitReplyDelivery? source = explicitReplies;
         if (source == null) return;
-        ExplicitReplySelection? latest = await source.LatestAsync(DisposalToken);
-        if (latest == null) return;
+        // Turning read aloud on does not read the reply that is already on screen again (that re-read its last word); it only shows the
+        // Reader with that reply, ready to play. New replies are read as they finish.
         copiedReply = null;
-        await ReceiveNativeReplyAsync(latest);
         await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
         UpdateRuntimeSettings();
-        nativePlayback?.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy), true);
+        nativePlayback?.SetPreferences(VoiceRuntimeSettings.SpeakerEnabled, QueuePolicy(VoiceRuntimeSettings.QueuePolicy));
+        if (VoiceRuntimeSettings.ShowReader) await ShowReaderAgainAsync();
+    }
+
+    // The Settings box was checked (or the menu command ran): show the Reader again with the latest reply, if there is one. With no reply yet
+    // the window appears with the next reply.
+    private async Task ShowReaderAgainAsync()
+    {
+        ExplicitReplyDelivery? source = explicitReplies;
+        if (source == null) return;
+        ExplicitReplySelection? latest = await source.LatestAsync(DisposalToken);
+        if (latest == null) { await ShowWaitingReaderAsync(); return; }
+        // Shown without reading it again: this is the manual show path.
+        await ShowReaderToolWindowAsync();
+    }
+
+    // "Show the Reader window while reading" was turned off: hide the window if it is open and let the reading carry on in the background.
+    // No reply is available yet (or the chat changed): show the Reader in its "waiting for the next reply" state instead of nothing.
+    private async Task ShowWaitingReaderAsync()
+    {
+        ToolWindowPane pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, true, DisposalToken);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        if (pane is not ReaderToolWindow window) return;
+        window.ResetToWaiting();
+        if (!VoiceRuntimeSettings.ShowReader) return;
+        window.ShowWithoutActivation();
+        LogReader("reader shown waiting for the next reply");
+    }
+
+    private async Task HideReaderKeepReadingAsync()
+    {
+        ToolWindowPane? pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, false, DisposalToken);
+        await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
+        if (!VoiceRuntimeSettings.ShowReader && pane is ReaderToolWindow window) window.HideFrameKeepReading();
     }
 
     private async Task HideNativeReaderAsync()
@@ -428,12 +551,25 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         ToolWindowPane? pane = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, false, DisposalToken);
         await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
         if ((!runtimeSettingsCurrent || !VoiceRuntimeSettings.SpeakerEnabled) && pane is ReaderToolWindow window && window.NativeView is NativeReaderView view)
-            await view.HideAsync(true);
+        {
+            using (ReaderWindowState.Programmatic()) await view.HideAsync(true);
+        }
+    }
+
+    // Keeps one speech worker ready while read aloud is on. Starting a recording retires every idle worker (and refuses new ones until it ends),
+    // so this runs on a slow beat as well: the first reply after a recording then starts speaking without waiting for a worker to start and
+    // warm up (about 2 seconds).
+    private int spareTicks;
+    private void EnsureSpareSpeechWorker()
+    {
+        if (!VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld) return;
+        ReaderSpeechBackend.Prewarm(ReaderVoiceBridge.WorkerPath ?? "", Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1");
     }
 
     private void OnPlaybackTick(object sender, EventArgs args)
     {
         ThreadHelper.ThrowIfNotOnUIThread();
+        if (++spareTicks >= 8) { spareTicks = 0; EnsureSpareSpeechWorker(); }
         if (nativePlayback == null || disposingPlayback || checkingPlaybackOrigin) return;
         nativePlayback.Tick();
         checkingPlaybackOrigin = true;
@@ -474,6 +610,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     {
         try
         {
+            // Choosing the menu command is a request to see the Reader, so the setting comes back on.
+            if (!VoiceRuntimeSettings.ShowReader) { await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken); SetShowReader(true); }
             if (copiedReply is CapturedReply copied)
             {
                 await PresentCopiedReplyAsync(copied, false);
@@ -505,10 +643,12 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                     {
                         ToolWindowPane? previous = await FindToolWindowAsync(typeof(ReaderToolWindow), 0, false, DisposalToken);
                         await JoinableTaskFactory.SwitchToMainThreadAsync(DisposalToken);
-                        if (previous is ReaderToolWindow window && window.NativeView is NativeReaderView view) await view.HideAsync(true);
-                        VsShellUtilities.ShowMessageBox(this,
-                            "No explicitly delivered completed reply is available for one current, trusted, idle conversation. Automatic capture is not connected.",
-                            "Copilot Voice Reader", OLEMSGICON.OLEMSGICON_INFO, OLEMSGBUTTON.OLEMSGBUTTON_OK, OLEMSGDEFBUTTON.OLEMSGDEFBUTTON_FIRST);
+                        if (previous is ReaderToolWindow window && window.NativeView is NativeReaderView view)
+                        {
+                            using (ReaderWindowState.Programmatic()) await view.HideAsync(true);
+                        }
+                        // Nothing to read yet: the Reader opens in its "waiting for the next reply" state, not a message box.
+                        await ShowWaitingReaderAsync();
                         return;
                     }
                 }
@@ -572,7 +712,9 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     {
         if (element is Border group)
         {
-            group.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
+            // ToolWindowBorder is deliberately subtle and nearly vanished in Dark. The inactive command-bar text brush is a
+            // theme-bound neutral that stays visible in Light, Dark and High Contrast without a hard-coded colour.
+            group.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
             return;
         }
         if (!(element is ButtonBase button))
@@ -592,6 +734,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
             if (disposing)
             {
                 disposingPlayback = true;
+                ReaderVoiceBridge.Apply = null;
+                ReaderVoiceBridge.WorkerPath = null;
                 IVsSolution? solution = solutionService;
                 uint cookie = solutionEventsCookie;
                 bool advised = solutionEventsAdvised;
@@ -602,7 +746,12 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                     try { ErrorHandler.ThrowOnFailure(solution.UnadviseSolutionEvents(cookie)); }
                     catch (Exception error) { ReportSolutionSettingsFailure("unsubscription", error); }
                 }
+                ReaderWindowState.ClosedByUser -= OnReaderClosedByUser;
                 playbackTimer?.Stop();
+                replyMonitor?.Dispose();
+                ReaderSpeechBackend.DiscardSpare();
+                ReaderSpeechBackend.PoolEnabled = false;
+                ReaderSpeechBackend.Log = null; ReaderSpeechBackend.WarmUpOptions = null;
                 if (explicitReplies != null) explicitReplies.Added -= OnExplicitReplyAdded;
                 if (nativePlayback != null)
                 {

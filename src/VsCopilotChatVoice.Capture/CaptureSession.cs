@@ -75,6 +75,9 @@ namespace VsCopilotChatVoice.Capture
             source.Stopped += OnStopped;
         }
 
+        // Optional, opt-in live transcript: a copy of every accepted sample, set before Start. Never written to disk by the session.
+        internal LiveAudioBuffer? Live { get; set; }
+
         internal Func<long> ClockMilliseconds { get; set; } = () => Stopwatch.GetTimestamp() * 1000 / Stopwatch.Frequency;
 
         public CaptureState State { get { lock (gate) return state; } }
@@ -159,6 +162,7 @@ namespace VsCopilotChatVoice.Capture
                 {
                     int count = Math.Min(args.Count, byteLimit - writer.Bytes);
                     writer.Append(args.Buffer, count);
+                    Live?.Append(args.Buffer, count);
                     meter.Update(args.Buffer, count);
                     lastDataMilliseconds = ClockMilliseconds();
                     if (writer.Bytes == byteLimit) RequestStop(byteLimitReason);

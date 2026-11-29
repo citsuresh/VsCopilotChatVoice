@@ -39,7 +39,8 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
             using var control = new Control();
             IntPtr handle = control.Handle;
             surfaces = new InsertionRecoverySurfaces(handle, report);
-            using var clipboard = new RecoveryClipboardBackend(new NativeRecoveryClipboard());
+            using var clipboard = new RecoveryClipboardBackend(new NativeRecoveryClipboard(),
+                report: reason => report("insertion-recovery-copy:" + reason));
             recoveryClipboard = clipboard;
             ready.TrySetResult(control);
             Application.Run();
@@ -74,7 +75,7 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
         return await result.Task.ConfigureAwait(false);
     }
 
-    public Task<bool> PrepareAsync(long generation, long? window, CancellationToken cancellation) => InvokeAsync(() =>
+    public Task<bool> PrepareAsync(long generation, long? window, bool autoSend, CancellationToken cancellation) => InvokeAsync(() =>
     {
         var retired = new List<long>();
         foreach (var pair in requests)
@@ -87,17 +88,27 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
         IntPtr hwnd = window.HasValue ? new IntPtr(window.Value) : IntPtr.Zero;
         var resolver = new MetadataInsertionResolver(report);
         InsertionCoordinator coordinator = InsertionCoordinator.Create("1", "1", Guid.NewGuid(), hwnd, owner, resolver,
-            target => new ProviderInsertionAdapter(target), new GuardedClipboardAdapter(recoveryClipboard!), surfaces!, report)!;
+            target => new ProviderInsertionAdapter(target, report, autoSend), new GuardedClipboardAdapter(recoveryClipboard!), surfaces!, report,
+            allowBusyDraft: true, autoSend: autoSend)!;
         requests.Add(generation, coordinator);
         coordinator.Prepare(cancellation);
         return true;
     }, cancellation);
 
-    public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation) => InvokeAsync(() =>
+    public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsync(() =>
     {
         if (!requests.TryGetValue(generation, out InsertionCoordinator? request)) throw new InvalidOperationException("The insertion request was not prepared.");
-        return request.Complete(transcript, cancellation, admitMutation);
+        return request.Complete(transcript, cancellation, admitMutation, phase);
     }, cancellation);
+
+    public Task<bool> RecoveryPendingAsync(long generation) => InvokeAsync(() =>
+        requests.TryGetValue(generation, out InsertionCoordinator? request) && request.Recovery.Available);
+
+    public Task SuppressSendAsync(long generation) => InvokeAsync(() =>
+    {
+        if (requests.TryGetValue(generation, out InsertionCoordinator? request)) request.SuppressSend();
+        return true;
+    });
 
     public Task CancelAsync(long generation) => InvokeAsync(() =>
     {
@@ -131,8 +142,10 @@ internal sealed class MetadataInsertionResolver : IInsertionTargetResolver
         try
         {
             BridgeResponse response = ChatMetadataClient.DiscoverAsync(BridgeProtocol.PipeName(owner), owner, null, timeout.Token).GetAwaiter().GetResult();
-            if (response.Code != "Ok" || response.Targets.Length != 1)
-            { report("insertion-origin-unavailable:MetadataAmbiguous"); return null; }
+            // Distinct content-free reasons: Test4 logged "Ambiguous" when the bridge actually reported zero targets.
+            if (response.Code != "Ok") { report("insertion-origin-unavailable:MetadataRefused:" + response.Code); return null; }
+            if (response.Targets.Length == 0) { report("insertion-origin-unavailable:MetadataNoTarget"); return null; }
+            if (response.Targets.Length != 1) { report("insertion-origin-unavailable:MetadataAmbiguous"); return null; }
             return new InsertionTargetModel(response.InstanceId, window, owner, response.Targets[0]);
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
@@ -147,20 +160,51 @@ internal sealed class ProviderInsertionAdapter : IInsertionAdapter
     private readonly UiaChatProvider provider;
     private readonly UiaDraftHelper helper;
     private readonly IUiaInputFocuser focuser;
-    internal ProviderInsertionAdapter(InsertionTargetModel target)
+    private readonly Action<string> report;
+    internal ProviderInsertionAdapter(InsertionTargetModel target, Action<string> report, bool autoSend = false)
     {
+        this.report = report;
         var desktop = new UiaRealDesktop();
         provider = UiaChatProvider.Attach(desktop, new UiaRealTree(), target.Window, target.OwnerPid, target.Origin,
-            new UiaProviderOptions(TimeSpan.FromMilliseconds(500)), paste: new UiaPasteServices(new UiaRealClipboard(), new UiaRealKeySender()));
-        helper = new UiaDraftHelper(provider.Observer, provider.Writers, null,
-            new UiaInsertionOptions(enabled: true, sendAuthorized: false, acceptBestEffortGuard: true));
+            // Each UIA read/write of the live VS chat takes seconds here (a whole-window inspect measured 7 to 57 s), so the
+            // earlier 500 ms deadline made every insertion fail with WorkerTimeout before it could act.
+            new UiaProviderOptions(TimeSpan.FromSeconds(20), allowBusyDraft: true, allowNonEmptyDraft: true), paste: CreatePasteServices(report));
+        // Send exists only when the user's "Send after inserting" choice was on for this recording; otherwise no sender is built
+        // and nothing is authorized. Even then the helper sends at most once, only into a verified-empty composer, only when idle.
+        helper = new UiaDraftHelper(provider.Observer, provider.Writers, autoSend ? new UiaProviderSendInvoker(provider) : null,
+            // A typed draft is appended to (caret at the end, exact-result verification) and never sent; only an empty draft can be sent.
+            new UiaInsertionOptions(enabled: true, allowNonEmptyDraft: true, sendAuthorized: autoSend, acceptBestEffortGuard: true, allowBusyDraft: true));
         Target = new UiaCommitTarget(helper);
         focuser = new UiaGuardedInputFocuser(desktop, new UiaRealInputClicker());
     }
     public ICommitTarget Target { get; }
+    // The real keyboard sender is also the typing fallback for a clipboard that cannot be saved (it never touches the clipboard).
+    private static UiaPasteServices CreatePasteServices(Action<string> report)
+    {
+        var keys = new UiaRealKeySender();
+        return new UiaPasteServices(new UiaRealClipboard(report), keys, typer: keys);
+    }
     public UiaInsertionReport Report => helper.LastReport;
-    public UiaProviderRefusal ProviderRefusal => provider.LastRefusal;
-    public UiaBeginResult Begin(Guid request, CommitOrigin origin, CancellationToken cancellation) => helper.Begin(request, origin, cancellation);
+    // A caret refusal also logs the content-free caret/selection state (booleans only) so it can be attributed from the log.
+    private UiaProviderRefusal lastLogged;
+    private bool loggedTyping, loggedSendState;
+    public UiaProviderRefusal ProviderRefusal
+    {
+        get
+        {
+            UiaProviderRefusal refusal = provider.LastRefusal;
+            if (refusal == UiaProviderRefusal.CaretNotAtEnd && lastLogged != refusal) report("insertion-caret-state:" + provider.LastCaretDetail);
+            // Content-free: whether the clipboard could not be saved so the text was typed instead of pasted, and how that ended.
+            if (refusal == UiaProviderRefusal.RevisionChanged && provider.LastSendDetail.Length != 0 && !loggedSendState)
+            { loggedSendState = true; report("insertion-send-state:" + provider.LastSendDetail); }
+            UiaPasteReport paste = provider.LastPaste;
+            if (paste.TypedFallback && !loggedTyping) { loggedTyping = true; report("insertion-typed-fallback:" + paste.Stage + ":verified=" + paste.DraftVerified + " chars=" + paste.TypedCharacters + " typeMs=" + paste.TypeMilliseconds + " verifyMs=" + paste.VerifyMilliseconds + " verifyReads=" + paste.VerifyReads); }
+            lastLogged = refusal;
+            return refusal;
+        }
+    }
+    // Focus is not required when recording starts; Complete re-focuses the identified composer through the guarded focuser.
+    public UiaBeginResult Begin(Guid request, CommitOrigin origin, CancellationToken cancellation) => helper.Begin(request, origin, cancellation, requireFocus: false);
     public UiaProviderRefusal Focus(ExternalDraftBinding binding, CancellationToken cancellation) => provider.FocusIdentifiedInput(focuser, binding, cancellation);
     public void SetMutationAdmission(Func<bool> admitMutation) => provider.MutationAdmission = admitMutation;
     public void Dispose() { helper.End(helper.ActiveRequestId); provider.Dispose(); }
@@ -185,6 +229,15 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
     {
         private readonly ExternalDraftBinding binding;
         private readonly Label status = new Label { AutoSize = true, MaximumSize = new System.Drawing.Size(420, 0) };
+        // The retained transcript, shown (read-only, selectable, scrollable) before the Copy/Dismiss choice. It is the ONLY place the
+        // text appears: never in the title, the status line, an accessible name or description, or any log.
+        private readonly Label transcriptLabel = new Label { AutoSize = true, Text = "Transcript" };
+        private readonly TextBox transcript = new TextBox
+        {
+            Multiline = true, ReadOnly = true, WordWrap = true, ScrollBars = ScrollBars.Vertical, Width = 420, Height = 110,
+            BorderStyle = BorderStyle.FixedSingle, TabStop = true
+        };
+        private const int MaximumShownCharacters = 20000;
         private readonly Button copy = new Button { Text = "Copy transcript", AutoSize = true };
         private readonly Button dismiss = new Button { Text = "Dismiss transcript", AutoSize = true };
         private RecoveryPresentation? presentation;
@@ -193,8 +246,12 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             this.binding = binding;
             Text = "Copilot Voice - insertion recovery"; AutoSize = true; AutoSizeMode = AutoSizeMode.GrowAndShrink;
             FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = true;
+            // Shown without activation by a background process, an ordinary window opened behind the foreground Visual Studio
+            // and was reachable only from the taskbar. Topmost keeps the unsaved transcript's actions visible without taking focus.
+            TopMost = true;
             var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, Padding = new Padding(16) };
-            layout.Controls.Add(status); layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
+            layout.Controls.Add(status); layout.Controls.Add(transcriptLabel); layout.Controls.Add(transcript);
+            layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
             ApplyAccessibility(layout);
             copy.Click += (sender, args) => presentation?.Copy?.Invoke();
             dismiss.Click += (sender, args) => presentation?.Dismiss?.Invoke();
@@ -217,16 +274,27 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             status.AccessibleRole = AccessibleRole.StaticText;
             status.TabStop = false;
             status.TabIndex = 0;
+            transcriptLabel.Name = "VsCopilotChatVoiceRecoveryTranscriptLabel";
+            transcriptLabel.AccessibleRole = AccessibleRole.StaticText;
+            transcriptLabel.TabStop = false;
+            transcriptLabel.TabIndex = 1;
+            // Static metadata only: the box announces what it is; its content is the transcript the user chose to keep.
+            transcript.Name = "VsCopilotChatVoiceRecoveryTranscript";
+            transcript.AccessibleName = "Kept transcript";
+            transcript.AccessibleDescription = "The text that was not inserted into the chat. Read it, then copy or dismiss it.";
+            transcript.AccessibleRole = AccessibleRole.Text;
+            transcript.TabStop = true;
+            transcript.TabIndex = 2;
             copy.Name = "VsCopilotChatVoiceRecoveryCopy";
             copy.AccessibleName = copy.Text;
             copy.AccessibleDescription = "Copies the transcript to the clipboard so it can be pasted into the chat.";
             copy.TabStop = true;
-            copy.TabIndex = 1;
+            copy.TabIndex = 3;
             dismiss.Name = "VsCopilotChatVoiceRecoveryDismiss";
             dismiss.AccessibleName = dismiss.Text;
             dismiss.AccessibleDescription = "Discards the transcript without copying it.";
             dismiss.TabStop = true;
-            dismiss.TabIndex = 2;
+            dismiss.TabIndex = 4;
             CancelButton = dismiss;
         }
         protected override bool ShowWithoutActivation => true;
@@ -238,7 +306,17 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             presentation = value;
             status.Text = value.Notice?.Message ?? value.View.Message;
             copy.Enabled = value.Copy != null; dismiss.Enabled = value.Dismiss != null;
+            // Show the kept text before the Copy/Dismiss offer; clear it as soon as nothing is retained so it does not linger in memory.
+            SetTranscript(value.View.Available ? value.View.Transcript : null);
             if (value.View.Available) Show(); else Hide();
+        }
+
+        // Separate so it can be exercised without ever showing the window.
+        internal void SetTranscript(string? kept)
+        {
+            transcript.Text = kept == null ? "" : kept.Length <= MaximumShownCharacters ? kept :
+                kept.Substring(0, MaximumShownCharacters) + "\r\n[Shown shortened; Copy transcript copies all of it.]";
+            transcriptLabel.Visible = transcript.Visible = !string.IsNullOrEmpty(kept);
         }
     }
 }

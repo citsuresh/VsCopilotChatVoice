@@ -534,6 +534,12 @@ internal static class ReadAlongNavigationTests
         if (args.Length == 1 && args[0] == "--pill-host-probe") return PillHostRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--voice-runner-probe") return VoiceRunnerRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-host-protocol-probe") return PillHostProtocolRegressionTests.Run();
+        if (args.Length == 1 && args[0] == "--live-preview-probe") return LivePreviewRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--record-limit-probe") return RecordLimitRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--computer-audio-probe") return ComputerAudioRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--chat-monitor-probe") return ChatMonitorRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--reply-blocks-probe") return ReplyBlockConverterRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--transcription-setup-probe") return TranscriptionSetupRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-anchor-probe") return PillAnchorRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-measure-probe") return PillMeasureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-style-probe") return PillStyleWatcherRegressionTests.Run();

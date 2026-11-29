@@ -61,6 +61,10 @@ internal sealed class InsertionCoordinator : IDisposable
     private readonly IInsertionRecoverySurfaceFactory surfaces;
     private readonly ExplicitCopy clipboard;
     private readonly Action<string> report;
+    // Draft insertion only: a responding chat still has an editable composer. Never relaxes Send (insertion never sends).
+    private readonly bool allowBusyDraft;
+    // The user's "send after inserting" choice for this recording. Off means insertion never sends (the target throws on Send).
+    private bool autoSend;
     private InsertionTargetModel? frozen;
     private IInsertionAdapter? adapter;
     private ExternalDraftBinding? binding;
@@ -71,13 +75,15 @@ internal sealed class InsertionCoordinator : IDisposable
     internal static bool IsEnabled(string? insertionGate, string? captureGate) => insertionGate == "1" && captureGate == "1";
     internal static InsertionCoordinator? Create(string? insertionGate, string? captureGate, Guid request, IntPtr window, int owner,
         IInsertionTargetResolver resolver, Func<InsertionTargetModel, IInsertionAdapter> factory,
-        ICommitClipboard clipboard, IInsertionRecoverySurfaceFactory surfaces, Action<string> report) =>
-        IsEnabled(insertionGate, captureGate) ? new InsertionCoordinator(request, window, owner, resolver, factory, clipboard, surfaces, report) : null;
+        ICommitClipboard clipboard, IInsertionRecoverySurfaceFactory surfaces, Action<string> report, bool allowBusyDraft = false, bool autoSend = false) =>
+        IsEnabled(insertionGate, captureGate) ? new InsertionCoordinator(request, window, owner, resolver, factory, clipboard, surfaces, report, allowBusyDraft, autoSend) : null;
 
     private InsertionCoordinator(Guid request, IntPtr window, int owner, IInsertionTargetResolver resolver,
         Func<InsertionTargetModel, IInsertionAdapter> factory, ICommitClipboard clipboard,
-        IInsertionRecoverySurfaceFactory surfaces, Action<string> report)
+        IInsertionRecoverySurfaceFactory surfaces, Action<string> report, bool allowBusyDraft, bool autoSend)
     {
+        this.allowBusyDraft = allowBusyDraft;
+        this.autoSend = autoSend;
         if (request == Guid.Empty || owner <= 0) throw new ArgumentException("A request and owner are required.");
         this.request = request; this.window = window; this.owner = owner;
         this.resolver = resolver ?? throw new ArgumentNullException(nameof(resolver));
@@ -85,6 +91,15 @@ internal sealed class InsertionCoordinator : IDisposable
         this.surfaces = surfaces ?? throw new ArgumentNullException(nameof(surfaces));
         this.clipboard = new ExplicitCopy(clipboard ?? throw new ArgumentNullException(nameof(clipboard)));
         this.report = report ?? throw new ArgumentNullException(nameof(report));
+    }
+
+    // The recording stopped at the maximum length: the text may end mid-sentence, so it is inserted but never sent. Call before Complete.
+    internal void SuppressSend()
+    {
+        Enter();
+        if (!autoSend || completed) return;
+        autoSend = false;
+        report("insertion-send-suppressed:RecordingLimit");
     }
 
     internal string Refusal { get; private set; } = "None";
@@ -100,8 +115,8 @@ internal sealed class InsertionCoordinator : IDisposable
         frozen = window == IntPtr.Zero ? null : resolver.Resolve(window, owner, cancellation);
         if (frozen == null) { Refuse("OriginUnavailable"); return; }
         if (frozen.Window != window || frozen.OwnerPid != owner) { frozen = null; Refuse("OriginMismatch"); return; }
-        if (!frozen.State.Reachable || !frozen.State.Trusted || frozen.State.Responding)
-        { Refuse(frozen.State.Responding ? "ChatBusy" : "OriginUnavailable"); return; }
+        if (!frozen.State.Reachable || !frozen.State.Trusted || (frozen.State.Responding && !allowBusyDraft))
+        { Refuse(frozen.State.Responding && !allowBusyDraft ? "ChatBusy" : "OriginUnavailable"); return; }
         try
         {
             adapter = factory(frozen) ?? throw new InvalidOperationException("No insertion adapter was returned.");
@@ -114,9 +129,14 @@ internal sealed class InsertionCoordinator : IDisposable
         catch (UiaProviderException error) { Refuse(error.Reason.ToString()); }
     }
 
-    internal bool Complete(string transcript, CancellationToken cancellation, Func<bool>? admitMutation = null)
+    // Called (once, on the insertion thread) when the text is in the draft and the send is about to be pressed, so the pill can say so
+    // instead of staying on "Transcribing" until the send has finished. Name only, never content.
+    private Action<string>? phase;
+
+    internal bool Complete(string transcript, CancellationToken cancellation, Func<bool>? admitMutation = null, Action<string>? phase = null)
     {
         Enter();
+        this.phase = phase;
         if (!prepared) throw new InvalidOperationException("Insertion must be prepared before completion.");
         if (completed) { report("insertion-refused:RepeatAttempt"); return false; }
         if (cancelled || cancellation.IsCancellationRequested) { Cancel(); return false; }
@@ -128,7 +148,7 @@ internal sealed class InsertionCoordinator : IDisposable
             InsertionTargetModel? current = resolver.Resolve(window, owner, cancellation);
             if (current == null || !frozen.SameOrigin(current)) Refuse("OriginChanged");
             else if (current.Revision != frozen.Revision) Refuse("DraftChanged");
-            else if (!current.State.Reachable || !current.State.Trusted || current.State.Responding) Refuse("ChatBusy");
+            else if (!current.State.Reachable || !current.State.Trusted || (current.State.Responding && !allowBusyDraft)) Refuse("ChatBusy");
             else
             {
                 UiaProviderRefusal focused = adapter.Focus(binding, cancellation);
@@ -143,19 +163,25 @@ internal sealed class InsertionCoordinator : IDisposable
             window == IntPtr.Zero ? surfaces.RecoveryWindow : window, "RecoveryOnly", 0, false, true, ExternalDraftBackend.NativeUnsupported);
         session = new ChatCommitSession(origin, new Target(this), clipboard);
         Notice = session.Commit(new CommitRequest(request, origin, binding.Revision, transcript, TranscriptStatus.Completed,
-            autoSend: false, reviewOnly: true));
+            autoSend: autoSend, reviewOnly: !autoSend, allowBusyInsert: allowBusyDraft));
         if (cancellation.IsCancellationRequested)
         { session.Shutdown(); report("insertion-cancelled-before-mutation"); return false; }
         if (adapter != null && adapter.Report.Reason != UiaRefusal.None) Refuse(adapter.Report.Reason.ToString());
         if (adapter != null && adapter.ProviderRefusal != UiaProviderRefusal.None) Refuse(adapter.ProviderRefusal.ToString());
-        if (Notice.Outcome != CommitOutcome.Inserted)
+        // The text is in the draft for Inserted, InsertedAndSent and SendUncertain. After a send attempt the transcript must never be
+        // routed to recovery (it is already in the composer, or was sent), and a send is never retried.
+        bool textInDraft = Notice.Outcome == CommitOutcome.Inserted || Notice.Outcome == CommitOutcome.InsertedAndSent ||
+            Notice.Outcome == CommitOutcome.SendUncertain;
+        if (!textInDraft)
         {
             if (session.View.Available)
                 RefreshRecovery();
             report("insertion-recovery:" + Refusal + ":" + Notice.Reason);
             return false;
         }
-        report("insertion-complete:InsertedNoSend");
+        report("insertion-complete:" + (Notice.Outcome == CommitOutcome.InsertedAndSent ? "InsertedAndSent" :
+            Notice.Outcome == CommitOutcome.SendUncertain ? "InsertedSendUncertain" : "InsertedNoSend") +
+            (Notice.Outcome == CommitOutcome.Inserted && autoSend ? ":" + Notice.Reason : ""));
         return true;
     }
 
@@ -180,7 +206,9 @@ internal sealed class InsertionCoordinator : IDisposable
         adapter?.Dispose(); adapter = null;
         report("insertion-cancelled");
     }
-    private void Refuse(string reason) { forcedFailure = true; Refusal = reason; }
+    // The call-site line is traced (content-free) so a refusal such as "ChatBusy" can be traced to its exact stage.
+    private void Refuse(string reason, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0)
+    { forcedFailure = true; Refusal = reason; report("insertion-refused:" + reason + "@InsertionCoordinator:" + line); }
     private void Enter() { thread.Enter(); if (disposed) throw new ObjectDisposedException(nameof(InsertionCoordinator)); }
     public void Dispose()
     {
@@ -199,7 +227,15 @@ internal sealed class InsertionCoordinator : IDisposable
         public DraftInsertResult AppendText(CommitOrigin origin, long revision, string text) => owner.forcedFailure || owner.adapter == null ?
             new DraftInsertResult(DraftInsertStatus.Failed) : owner.adapter.Target.AppendText(origin, revision, text);
         public bool? VerifyAppended(CommitOrigin origin, string text) => owner.adapter?.Target.VerifyAppended(origin, text);
-        public SendStatus Send(CommitOrigin origin) => throw new InvalidOperationException("Insertion never authorizes Send.");
+        // Send is reachable only when the user turned "Send after inserting" on for this recording and nothing has failed; the
+        // adapter's helper then applies its own once-only, empty-baseline, idle-chat and exact-text guards.
+        public SendStatus Send(CommitOrigin origin)
+        {
+            if (!(owner.autoSend && !owner.forcedFailure && owner.adapter != null)) throw new InvalidOperationException("Insertion never authorizes Send.");
+            try { owner.phase?.Invoke("Sending"); }
+            catch (Exception) { }
+            return owner.adapter.Target.Send(origin);
+        }
     }
     private sealed class ExplicitCopy : ICommitClipboard
     {

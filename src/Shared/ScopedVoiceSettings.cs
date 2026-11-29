@@ -13,8 +13,12 @@ using ReadAlongTrial;
 namespace VsCopilotChatVoice.Settings;
 
 internal enum SettingOrigin { BuiltIn, Global, Solution, Window }
-internal enum VoiceSetting { SpeakerEnabled, Concise, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey, QueuePolicy }
+internal enum VoiceSetting { SpeakerEnabled, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey, QueuePolicy, MeetingAudio, MeetingDuckPercent, MicMode, AutoSend, LivePreview, RecordLimit, RecordingSource, TranscriptionEngine, TranscriptionModel, ShowReader, FastTranscription }
 internal enum HoldGestureKey { LeftCtrl, RightCtrl }
+internal enum MicRecordingMode { Toggle, Hold }
+
+// What a recording listens to: the microphone, or the computer's own audio output (what you hear, through the default playback device).
+internal enum RecordingSource { Microphone, ComputerAudio }
 internal enum VoiceReplyQueuePolicy { FinishCurrentThenLatest, SwitchImmediatelyToLatest, ReadEveryReplyInOrder }
 
 internal readonly struct EffectiveSetting<T>
@@ -27,7 +31,6 @@ internal readonly struct EffectiveSetting<T>
 internal sealed class VoiceOverrides
 {
     internal bool? SpeakerEnabled { get; }
-    internal bool? Concise { get; }
     internal string? VoiceName { get; }
     internal int? Rate { get; }
     internal int? Volume { get; }
@@ -40,12 +43,41 @@ internal sealed class VoiceOverrides
     internal int? PillTransparency { get; }
     internal HoldGestureKey? HoldKey { get; }
     internal VoiceReplyQueuePolicy? QueuePolicy { get; }
+    // Reader audio while an online meeting is in progress: 0 = mute (keep reading silently), 1 = duck to MeetingDuckPercent,
+    // 2 = ignore meetings. MeetingDuckPercent is the share of the normal volume kept while ducking.
+    internal int? MeetingAudio { get; }
+    internal int? MeetingDuckPercent { get; }
+    internal MicRecordingMode? MicMode { get; }
+    // Send the dictated text after inserting it, but only into an empty composer and only when the chat is idle. Off by default.
+    internal bool? AutoSend { get; }
+    // Show an interim transcript on the pill while recording (a preview only: the final pass is what is inserted). Off by default.
+    internal bool? LivePreview { get; }
+    // Whether the Reader window is shown while read aloud speaks. Unset = shown. When off, reading still happens in the background.
+    internal bool? ShowReader { get; }
+    // The longest single recording in seconds (the recording stops by itself, with a beep and a pill message, when it is reached).
+    internal int? RecordLimit { get; }
+    internal RecordingSource? RecordingSource { get; }
+    // The user's chosen Whisper engine (whisper-cli.exe) and model (ggml-*.bin). They belong to the machine, so they are read from the Global
+    // scope only (see EffectiveVoiceSettings); dictation is off until both name existing files.
+    internal string? TranscriptionEngine { get; }
+    internal string? TranscriptionModel { get; }
+    // "Faster transcription (shorter audio window)": the final pass limits the engine's audio window to the recording's length plus a fixed
+    // margin (TranscriptionSetup.FastWindowMarginSeconds), for recordings up to about 20 seconds. Global scope only, like the engine and model.
+    // Unset = off. (Older builds also saved a "fastMargin" value; it is read and ignored, and dropped on the next save.)
+    internal bool? FastTranscription { get; }
 
-    internal VoiceOverrides(bool? speakerEnabled = null, bool? concise = null,
+    internal VoiceOverrides(bool? speakerEnabled = null,
         string? voiceName = null, int? rate = null, int? volume = null, int? audioPolicy = null,
         int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null,
-        HoldGestureKey? holdKey = null, VoiceReplyQueuePolicy? queuePolicy = null)
+        HoldGestureKey? holdKey = null, VoiceReplyQueuePolicy? queuePolicy = null,
+        int? meetingAudio = null, int? meetingDuckPercent = null, MicRecordingMode? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, RecordingSource? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null)
     {
+        if (transcriptionEngine != null && !IsTranscriptionPath(transcriptionEngine)) throw new ArgumentException("Invalid transcription engine path.", nameof(transcriptionEngine));
+        if (transcriptionModel != null && !IsTranscriptionPath(transcriptionModel)) throw new ArgumentException("Invalid transcription model path.", nameof(transcriptionModel));
+        if (recordingSource.HasValue && !Enum.IsDefined(typeof(RecordingSource), recordingSource.Value))
+            throw new ArgumentOutOfRangeException(nameof(recordingSource));
+        if (recordLimit.HasValue && (recordLimit.Value < MinimumRecordLimit || recordLimit.Value > MaximumRecordLimit))
+            throw new ArgumentOutOfRangeException(nameof(recordLimit));
         if (voiceName != null && (voiceName.Length > 256 || voiceName.Any(char.IsControl) ||
             !string.Equals(voiceName, voiceName.Trim(), StringComparison.Ordinal)))
             throw new ArgumentException("Invalid speech voice name.", nameof(voiceName));
@@ -69,8 +101,13 @@ internal sealed class VoiceOverrides
             throw new ArgumentOutOfRangeException(nameof(holdKey));
         if (queuePolicy.HasValue && !Enum.IsDefined(typeof(VoiceReplyQueuePolicy), queuePolicy.Value))
             throw new ArgumentOutOfRangeException(nameof(queuePolicy));
+        if (meetingAudio.HasValue && (meetingAudio.Value < 0 || meetingAudio.Value > 2))
+            throw new ArgumentOutOfRangeException(nameof(meetingAudio));
+        if (meetingDuckPercent.HasValue && (meetingDuckPercent.Value < 0 || meetingDuckPercent.Value > 100))
+            throw new ArgumentOutOfRangeException(nameof(meetingDuckPercent));
+        if (micMode.HasValue && !Enum.IsDefined(typeof(MicRecordingMode), micMode.Value))
+            throw new ArgumentOutOfRangeException(nameof(micMode));
         SpeakerEnabled = speakerEnabled;
-        Concise = concise;
         VoiceName = voiceName;
         Rate = rate;
         Volume = volume;
@@ -82,7 +119,28 @@ internal sealed class VoiceOverrides
         PillTransparency = pillTransparency;
         HoldKey = holdKey;
         QueuePolicy = queuePolicy;
+        MeetingAudio = meetingAudio;
+        MeetingDuckPercent = meetingDuckPercent;
+        MicMode = micMode;
+        AutoSend = autoSend;
+        LivePreview = livePreview;
+        ShowReader = showReader;
+        RecordLimit = recordLimit;
+        RecordingSource = recordingSource;
+        TranscriptionEngine = transcriptionEngine;
+        TranscriptionModel = transcriptionModel;
+        FastTranscription = fastTranscription;
     }
+
+    // A chosen file path: not empty, at most 1000 characters, no control characters, quotes or leading/trailing spaces. Whether the file exists
+    // is checked where it is used (it can disappear later); this only keeps stored text sane.
+    internal static bool IsTranscriptionPath(string text) =>
+        text.Length > 0 && text.Length <= 1000 && string.Equals(text, text.Trim(), StringComparison.Ordinal) && text.IndexOf('"') < 0 && !text.Any(char.IsControl);
+
+    internal const int MinimumRecordLimit = 10;
+    // Five minutes is the capture session's own ceiling.
+    internal const int MaximumRecordLimit = 300;
+    internal const int DefaultRecordLimit = 120;
 
     internal const int MinimumPillTransparency = 0;
     // At most 80 percent see-through, matching the pill's 0.2 opacity floor.
@@ -101,7 +159,6 @@ internal sealed class VoiceOverrides
 internal sealed class EffectiveVoiceSettings
 {
     internal EffectiveSetting<bool> SpeakerEnabled { get; }
-    internal EffectiveSetting<bool> Concise { get; }
     internal EffectiveSetting<string> VoiceName { get; }
     internal EffectiveSetting<int> Rate { get; }
     internal EffectiveSetting<int> Volume { get; }
@@ -113,6 +170,18 @@ internal sealed class EffectiveVoiceSettings
     internal EffectiveSetting<int> PillTransparency { get; }
     internal EffectiveSetting<HoldGestureKey> HoldKey { get; }
     internal EffectiveSetting<VoiceReplyQueuePolicy> QueuePolicy { get; }
+    internal EffectiveSetting<int> MeetingAudio { get; }
+    internal EffectiveSetting<int> MeetingDuckPercent { get; }
+    internal EffectiveSetting<MicRecordingMode> MicMode { get; }
+    internal EffectiveSetting<bool> AutoSend { get; }
+    internal EffectiveSetting<bool> LivePreview { get; }
+    internal EffectiveSetting<bool> ShowReader { get; }
+    internal EffectiveSetting<int> RecordLimit { get; }
+    internal EffectiveSetting<RecordingSource> RecordingSource { get; }
+    // Global scope only: a Solution or Window value is ignored, so the extension and the controller (which reads the global file) agree.
+    internal EffectiveSetting<string> TranscriptionEngine { get; }
+    internal EffectiveSetting<string> TranscriptionModel { get; }
+    internal EffectiveSetting<bool> FastTranscription { get; }
 
     internal EffectiveVoiceSettings(VoiceOverrides global, VoiceOverrides solution, VoiceOverrides window)
     {
@@ -120,7 +189,6 @@ internal sealed class EffectiveVoiceSettings
         if (solution == null) throw new ArgumentNullException(nameof(solution));
         if (window == null) throw new ArgumentNullException(nameof(window));
         SpeakerEnabled = Resolve(false, global.SpeakerEnabled, solution.SpeakerEnabled, window.SpeakerEnabled);
-        Concise = Resolve(false, global.Concise, solution.Concise, window.Concise);
         Rate = Resolve(0, global.Rate, solution.Rate, window.Rate);
         Volume = Resolve(100, global.Volume, solution.Volume, window.Volume);
         AudioPolicy = Resolve(0, global.AudioPolicy, solution.AudioPolicy, window.AudioPolicy);
@@ -129,6 +197,17 @@ internal sealed class EffectiveVoiceSettings
         FontSize = Resolve(13, global.FontSize, solution.FontSize, window.FontSize);
         HoldKey = Resolve(HoldGestureKey.LeftCtrl, global.HoldKey, solution.HoldKey, window.HoldKey);
         QueuePolicy = Resolve(VoiceReplyQueuePolicy.FinishCurrentThenLatest, global.QueuePolicy, solution.QueuePolicy, window.QueuePolicy);
+        MeetingAudio = Resolve(0, global.MeetingAudio, solution.MeetingAudio, window.MeetingAudio);
+        MeetingDuckPercent = Resolve(25, global.MeetingDuckPercent, solution.MeetingDuckPercent, window.MeetingDuckPercent);
+        MicMode = Resolve(MicRecordingMode.Toggle, global.MicMode, solution.MicMode, window.MicMode);
+        AutoSend = Resolve(false, global.AutoSend, solution.AutoSend, window.AutoSend);
+        LivePreview = Resolve(false, global.LivePreview, solution.LivePreview, window.LivePreview);
+        ShowReader = Resolve(true, global.ShowReader, solution.ShowReader, window.ShowReader);
+        RecordLimit = Resolve(VoiceOverrides.DefaultRecordLimit, global.RecordLimit, solution.RecordLimit, window.RecordLimit);
+        RecordingSource = Resolve(VsCopilotChatVoice.Settings.RecordingSource.Microphone, global.RecordingSource, solution.RecordingSource, window.RecordingSource);
+        TranscriptionEngine = global.TranscriptionEngine != null ? new EffectiveSetting<string>(global.TranscriptionEngine, SettingOrigin.Global) : new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
+        TranscriptionModel = global.TranscriptionModel != null ? new EffectiveSetting<string>(global.TranscriptionModel, SettingOrigin.Global) : new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
+        FastTranscription = global.FastTranscription.HasValue ? new EffectiveSetting<bool>(global.FastTranscription.Value, SettingOrigin.Global) : new EffectiveSetting<bool>(false, SettingOrigin.BuiltIn);
         PillTransparency = Resolve(VoiceOverrides.DefaultPillTransparency, global.PillTransparency, solution.PillTransparency, window.PillTransparency);
         PillColor = window.PillColor != null ? new EffectiveSetting<string>(window.PillColor, SettingOrigin.Window) :
             solution.PillColor != null ? new EffectiveSetting<string>(solution.PillColor, SettingOrigin.Solution) :
@@ -170,7 +249,6 @@ internal sealed class VoiceSettingsPatch
         if (current == null) throw new ArgumentNullException(nameof(current));
         return new VoiceOverrides(
             fields.Contains(VoiceSetting.SpeakerEnabled) ? values.SpeakerEnabled : current.SpeakerEnabled,
-            fields.Contains(VoiceSetting.Concise) ? values.Concise : current.Concise,
             fields.Contains(VoiceSetting.VoiceName) ? values.VoiceName : current.VoiceName,
             fields.Contains(VoiceSetting.Rate) ? values.Rate : current.Rate,
             fields.Contains(VoiceSetting.Volume) ? values.Volume : current.Volume,
@@ -181,7 +259,18 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.PillColor) ? values.PillColor : current.PillColor,
             fields.Contains(VoiceSetting.PillTransparency) ? values.PillTransparency : current.PillTransparency,
             fields.Contains(VoiceSetting.HoldKey) ? values.HoldKey : current.HoldKey,
-            fields.Contains(VoiceSetting.QueuePolicy) ? values.QueuePolicy : current.QueuePolicy);
+            fields.Contains(VoiceSetting.QueuePolicy) ? values.QueuePolicy : current.QueuePolicy,
+            fields.Contains(VoiceSetting.MeetingAudio) ? values.MeetingAudio : current.MeetingAudio,
+            fields.Contains(VoiceSetting.MeetingDuckPercent) ? values.MeetingDuckPercent : current.MeetingDuckPercent,
+            fields.Contains(VoiceSetting.MicMode) ? values.MicMode : current.MicMode,
+            fields.Contains(VoiceSetting.AutoSend) ? values.AutoSend : current.AutoSend,
+            fields.Contains(VoiceSetting.LivePreview) ? values.LivePreview : current.LivePreview,
+            fields.Contains(VoiceSetting.RecordLimit) ? values.RecordLimit : current.RecordLimit,
+            fields.Contains(VoiceSetting.RecordingSource) ? values.RecordingSource : current.RecordingSource,
+            fields.Contains(VoiceSetting.TranscriptionEngine) ? values.TranscriptionEngine : current.TranscriptionEngine,
+            fields.Contains(VoiceSetting.TranscriptionModel) ? values.TranscriptionModel : current.TranscriptionModel,
+            fields.Contains(VoiceSetting.ShowReader) ? values.ShowReader : current.ShowReader,
+            fields.Contains(VoiceSetting.FastTranscription) ? values.FastTranscription : current.FastTranscription);
     }
 
     internal bool IsSpeakerOnly => fields.Count == 1 && fields.Contains(VoiceSetting.SpeakerEnabled);
@@ -204,7 +293,7 @@ internal sealed class ScopedSettingsStore
     private readonly string root;
     private readonly string legacyPath;
     private readonly bool importLegacy;
-    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey", "queuePolicy" };
+    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey", "queuePolicy", "meetingAudio", "meetingDuckPercent", "micMode", "autoSend", "livePreview", "recordLimit", "recordingSource", "transcriptionEngine", "transcriptionModel", "showReader", "fastTranscription", "fastMargin" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
@@ -242,10 +331,7 @@ internal sealed class ScopedSettingsStore
     {
         using var held = Acquire(GlobalPath);
         VoiceScopeSnapshot current = Read(GlobalPath);
-        if (current.Revision != 0 || !importLegacy) return current;
-        var imported = new VoiceScopeSnapshot(1, new VoiceOverrides(concise: ReplyVersionPreference.Load(legacyPath)));
-        Save(GlobalPath, imported);
-        return imported;
+        return current;
     }
 
     internal VoiceScopeSnapshot ReadSolution(string solution)
@@ -268,8 +354,7 @@ internal sealed class ScopedSettingsStore
         if (patch == null) throw new ArgumentNullException(nameof(patch));
         using var held = Acquire(path);
         VoiceScopeSnapshot current = Read(path);
-        VoiceOverrides values = current.Revision == 0 && global && importLegacy ?
-            new VoiceOverrides(concise: ReplyVersionPreference.Load(legacyPath)) : current.Values;
+        VoiceOverrides values = current.Values;
         var updated = new VoiceScopeSnapshot(checked(current.Revision + 1), patch.Apply(values));
         Save(path, updated);
         return updated;
@@ -309,17 +394,28 @@ internal sealed class ScopedSettingsStore
                 if (reader.GetAttribute("version") != "1") throw new InvalidDataException("Unsupported settings schema version.");
                 long revision = XmlConvert.ToInt64(reader.GetAttribute("revision") ?? throw new InvalidDataException("Missing settings revision."));
                 if (revision < 1) throw new InvalidDataException("Invalid settings revision.");
-                string? speaker = reader.GetAttribute("speaker"), concise = reader.GetAttribute("concise");
+                string? speaker = reader.GetAttribute("speaker");
                 string? rate = reader.GetAttribute("rate"), volume = reader.GetAttribute("volume"), audioPolicy = reader.GetAttribute("audioPolicy"),
                     duckPercent = reader.GetAttribute("duckPercent"), theme = reader.GetAttribute("theme"), fontSize = reader.GetAttribute("fontSize"),
-                    pillTransparency = reader.GetAttribute("pillTransparency");
+                    pillTransparency = reader.GetAttribute("pillTransparency"), meetingAudio = reader.GetAttribute("meetingAudio"),
+                    meetingDuckPercent = reader.GetAttribute("meetingDuckPercent");
                 var values = new VoiceOverrides(speaker == null ? null : XmlConvert.ToBoolean(speaker),
-                    concise == null ? null : XmlConvert.ToBoolean(concise), reader.GetAttribute("voice"),
+                    reader.GetAttribute("voice"),
                     rate == null ? null : XmlConvert.ToInt32(rate), volume == null ? null : XmlConvert.ToInt32(volume),
                     audioPolicy == null ? null : XmlConvert.ToInt32(audioPolicy), duckPercent == null ? null : XmlConvert.ToInt32(duckPercent),
                     theme == null ? null : XmlConvert.ToInt32(theme), fontSize == null ? null : XmlConvert.ToInt32(fontSize),
                                         reader.GetAttribute("pillColor"), pillTransparency == null ? null : XmlConvert.ToInt32(pillTransparency),
-                    ParseHoldKey(reader.GetAttribute("holdKey")), ParseQueuePolicy(reader.GetAttribute("queuePolicy")));
+                    ParseHoldKey(reader.GetAttribute("holdKey")), ParseQueuePolicy(reader.GetAttribute("queuePolicy")),
+                    meetingAudio == null ? null : XmlConvert.ToInt32(meetingAudio),
+                    meetingDuckPercent == null ? null : XmlConvert.ToInt32(meetingDuckPercent),
+                    ParseMicMode(reader.GetAttribute("micMode")),
+                    reader.GetAttribute("autoSend") is string autoSend ? XmlConvert.ToBoolean(autoSend) : (bool?)null,
+                    reader.GetAttribute("livePreview") is string livePreview ? XmlConvert.ToBoolean(livePreview) : (bool?)null,
+                    reader.GetAttribute("recordLimit") is string recordLimit ? XmlConvert.ToInt32(recordLimit) : (int?)null,
+                    ParseRecordingSource(reader.GetAttribute("recordingSource")),
+                    ReadPath(reader.GetAttribute("transcriptionEngine")), ReadPath(reader.GetAttribute("transcriptionModel")),
+                    reader.GetAttribute("showReader") is string showReader ? XmlConvert.ToBoolean(showReader) : (bool?)null,
+                    reader.GetAttribute("fastTranscription") is string fastTranscription ? XmlConvert.ToBoolean(fastTranscription) : (bool?)null);
                 bool empty = reader.IsEmptyElement;
                 reader.ReadStartElement();
                 if (!empty) reader.ReadEndElement();
@@ -350,6 +446,24 @@ internal sealed class ScopedSettingsStore
         _ => throw new InvalidDataException("Invalid stored reply queue policy.")
     };
 
+    private static string? ReadPath(string? value) => value == null ? null : VoiceOverrides.IsTranscriptionPath(value) ? value : throw new InvalidDataException("Invalid stored transcription path.");
+
+    private static RecordingSource? ParseRecordingSource(string? value) => value switch
+    {
+        null => null,
+        "Microphone" => VsCopilotChatVoice.Settings.RecordingSource.Microphone,
+        "ComputerAudio" => VsCopilotChatVoice.Settings.RecordingSource.ComputerAudio,
+        _ => throw new InvalidDataException("Invalid stored recording source.")
+    };
+
+    private static MicRecordingMode? ParseMicMode(string? value) => value switch
+    {
+        null => null,
+        "Toggle" => MicRecordingMode.Toggle,
+        "Hold" => MicRecordingMode.Hold,
+        _ => throw new InvalidDataException("Invalid stored Mic recording mode.")
+    };
+
     private static void Save(string path, VoiceScopeSnapshot snapshot)
     {
         string pending = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -368,7 +482,6 @@ internal sealed class ScopedSettingsStore
                     writer.WriteAttributeString("revision", snapshot.Revision.ToString(CultureInfo.InvariantCulture));
                     VoiceOverrides values = snapshot.Values;
                     if (values.SpeakerEnabled.HasValue) writer.WriteAttributeString("speaker", XmlConvert.ToString(values.SpeakerEnabled.Value));
-                    if (values.Concise.HasValue) writer.WriteAttributeString("concise", XmlConvert.ToString(values.Concise.Value));
                     if (values.VoiceName != null) writer.WriteAttributeString("voice", values.VoiceName);
                     if (values.Rate.HasValue) writer.WriteAttributeString("rate", XmlConvert.ToString(values.Rate.Value));
                     if (values.Volume.HasValue) writer.WriteAttributeString("volume", XmlConvert.ToString(values.Volume.Value));
@@ -380,6 +493,17 @@ internal sealed class ScopedSettingsStore
                     if (values.PillTransparency.HasValue) writer.WriteAttributeString("pillTransparency", XmlConvert.ToString(values.PillTransparency.Value));
                     if (values.HoldKey.HasValue) writer.WriteAttributeString("holdKey", values.HoldKey.Value.ToString());
                     if (values.QueuePolicy.HasValue) writer.WriteAttributeString("queuePolicy", values.QueuePolicy.Value.ToString());
+                    if (values.MeetingAudio.HasValue) writer.WriteAttributeString("meetingAudio", XmlConvert.ToString(values.MeetingAudio.Value));
+                    if (values.MeetingDuckPercent.HasValue) writer.WriteAttributeString("meetingDuckPercent", XmlConvert.ToString(values.MeetingDuckPercent.Value));
+                    if (values.MicMode.HasValue) writer.WriteAttributeString("micMode", values.MicMode.Value.ToString());
+                    if (values.AutoSend.HasValue) writer.WriteAttributeString("autoSend", XmlConvert.ToString(values.AutoSend.Value));
+                    if (values.LivePreview.HasValue) writer.WriteAttributeString("livePreview", XmlConvert.ToString(values.LivePreview.Value));
+                    if (values.ShowReader.HasValue) writer.WriteAttributeString("showReader", XmlConvert.ToString(values.ShowReader.Value));
+                    if (values.RecordLimit.HasValue) writer.WriteAttributeString("recordLimit", XmlConvert.ToString(values.RecordLimit.Value));
+                    if (values.RecordingSource.HasValue) writer.WriteAttributeString("recordingSource", values.RecordingSource.Value.ToString());
+                    if (values.TranscriptionEngine != null) writer.WriteAttributeString("transcriptionEngine", values.TranscriptionEngine);
+                    if (values.TranscriptionModel != null) writer.WriteAttributeString("transcriptionModel", values.TranscriptionModel);
+                    if (values.FastTranscription.HasValue) writer.WriteAttributeString("fastTranscription", XmlConvert.ToString(values.FastTranscription.Value));
                     writer.WriteEndElement();
                     writer.Flush();
                     stream.Flush(true);

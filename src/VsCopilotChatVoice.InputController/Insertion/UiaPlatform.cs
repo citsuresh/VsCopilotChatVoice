@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using VsCopilotChatVoice.InputController;
 
 namespace VsCopilotChatVoice.Gestures;
 
@@ -11,7 +12,7 @@ namespace VsCopilotChatVoice.Gestures;
 //
 // Deliberately absent from every interface: Invoke, click, focus, activate, select and window management. The Send button can
 // be found and described but never pressed, and nothing here can take focus. The only effect interfaces besides the element's
-// ValuePattern write are the opt-in paste services at the end of this file: a clipboard that saves and restores plain text,
+// ValuePattern write are the opt-in paste services at the end of this file: a clipboard that saves and restores bounded formats,
 // and a key sender whose chords are limited to Ctrl+V, Ctrl+A and Delete (never Enter, so Send can never be pressed).
 
 internal enum UiaProviderRefusal
@@ -20,7 +21,11 @@ internal enum UiaProviderRefusal
     OwnerProcessChanged, ElementNotFound, ElementAmbiguous, ElementStale, ElementChanged, ElementHidden, HostMismatch,
     PasswordField, NotEnabled, ReadOnly, NotFocused, ForegroundChanged, NoReadablePattern, ReadFailed, TextIncomplete,
     BaselineChanged, RevisionChanged, ChatStateUnknown, ChatBusy, IdentityMismatch, WriteFailed, ReadBackFailed,
-    DraftNotEmpty, PayloadInvalid, ClipboardUnsupportedFormats, ClipboardBusy, ClipboardFailed, KeySendFailed, Cancelled
+    DraftNotEmpty, PayloadInvalid, ClipboardUnsupportedFormats, ClipboardBusy, ClipboardFailed, KeySendFailed, Cancelled,
+    // The chat does not show exactly one enabled, invokable Send button (and no Stop/Cancel button) to press.
+    SendButtonUnavailable,
+    // Appending to an existing draft needs the caret at the very end with nothing selected, or the paste would land mid-text.
+    CaretNotAtEnd
 }
 
 // Content-free by construction: the message never carries draft or transcript text.
@@ -108,6 +113,13 @@ internal interface IUiaElement
     void SetValue(string value);
 }
 
+// The only action a chat button exposes: press it once. Implemented solely by the real binding in its own source-scanned file
+// (never by IUiaElement itself) and used solely by the provider's guarded send, which is default-off and never used for Steer or Stop.
+internal interface IUiaSendButton
+{
+    void Invoke();
+}
+
 internal sealed class UiaTreeFind
 {
     internal UiaTreeFind(IReadOnlyList<IUiaElement> inputs, IReadOnlyList<IUiaElement> buttons)
@@ -128,6 +140,13 @@ internal interface IUiaTree
     UiaTreeFind Find(IntPtr window, string inputName, IReadOnlyList<string> buttonNames);
 }
 
+// A tree that can answer later reads of an already identified prompt box from just its chat panel, which is much cheaper than searching the
+// whole window. Used only after the prompt box has been bound by a full Find; it falls back to a full Find whenever it has no usable panel.
+internal interface IUiaScopedTree : IUiaTree
+{
+    UiaTreeFind FindScoped(IntPtr window, string inputName, IReadOnlyList<string> buttonNames);
+}
+
 // ---- Opt-in clipboard paste support -------------------------------------------------------------------------
 // The real implementations exist only in UiaRealInput.cs (external controller and smoke executable). The provider uses them for the
 // TextPatternClipboard mechanism only when UiaPasteServices is supplied at Attach; without it that mechanism refuses NotSupported.
@@ -138,8 +157,12 @@ internal enum UiaClipboardSaveStatus { Saved, UnsupportedFormats, Busy, Failed }
 internal sealed class UiaClipboardSnapshot
 {
     internal UiaClipboardSnapshot(string? text) => Text = text;
+    private UiaClipboardSnapshot(ClipboardSnapshot native, bool nativePayload) => Native = native;
+    internal static UiaClipboardSnapshot FromNative(ClipboardSnapshot native) =>
+        new UiaClipboardSnapshot(native ?? throw new ArgumentNullException(nameof(native)), true);
+    internal ClipboardSnapshot? Native { get; }
 
-    // null = the clipboard was empty.
+    // String-only seam retained for fakes; native snapshots carry typed formats, not reconstructed text.
     internal string? Text { get; }
 }
 
@@ -166,7 +189,8 @@ internal interface IUiaPasteClipboard : ICommitClipboard
 }
 
 // The only key chords this layer can ever send. There is deliberately no Enter, so Send cannot be pressed.
-internal enum UiaKeyChord { Paste = 1, SelectAll = 2, Delete = 3 }
+// CaretToEnd (Ctrl+End) only moves the caret to the end of the draft and clears a selection; it changes no text.
+internal enum UiaKeyChord { Paste = 1, SelectAll = 2, Delete = 3, CaretToEnd = 4 }
 
 // NotSent: nothing reached the keyboard queue. Uncertain: some or all of it may have been delivered.
 internal enum UiaKeySendResult { NotSent, Sent, Uncertain }
@@ -177,11 +201,41 @@ internal interface IUiaKeySender
     UiaKeySendResult Send(UiaKeyChord chord, IntPtr expectedForeground);
 }
 
+// Fallback for when the clipboard cannot be saved and restored faithfully (for example it holds an image or another private
+// format): the text is typed as Unicode characters instead of pasted, so the clipboard is never touched. It can type text only:
+// control characters (Enter, Tab, line breaks) are refused, so it cannot press Send or move focus. Like the chord sender it
+// re-checks that expectedForeground is still the foreground window, and that no modifier is held, before every chunk.
+// NotSent: nothing reached the keyboard queue. Uncertain: part or all of it may have been delivered.
+internal interface IUiaTextTyper
+{
+    UiaKeySendResult Type(string text, IntPtr expectedForeground);
+}
+
+internal static class UiaTextTyping
+{
+    internal const int MaximumCharacters = 1000;
+
+    // True when every character is ordinary text: no controls (including line breaks), no unpaired surrogates, at most 1000 chars.
+    internal static bool IsTypeable(string? text)
+    {
+        if (string.IsNullOrEmpty(text) || text!.Length > MaximumCharacters) return false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (c < 0x20 || (c >= 0x7F && c <= 0x9F)) return false;
+            if (char.IsHighSurrogate(c)) { if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1])) return false; i++; }
+            else if (char.IsLowSurrogate(c)) return false;
+        }
+        return true;
+    }
+}
+
 internal sealed class UiaPasteServices
 {
     internal UiaPasteServices(IUiaPasteClipboard clipboard, IUiaKeySender keys, bool persistentClipboardRecovery = false,
-        int verifyAttempts = 10, TimeSpan? verifyInterval = null, Action<TimeSpan>? sleep = null)
+        int verifyAttempts = 10, TimeSpan? verifyInterval = null, Action<TimeSpan>? sleep = null, IUiaTextTyper? typer = null)
     {
+        Typer = typer;
         if (verifyAttempts < 1 || verifyAttempts > 40) throw new ArgumentOutOfRangeException(nameof(verifyAttempts));
         TimeSpan interval = verifyInterval ?? TimeSpan.FromMilliseconds(50);
         if (interval < TimeSpan.Zero || interval > TimeSpan.FromMilliseconds(250)) throw new ArgumentOutOfRangeException(nameof(verifyInterval));
@@ -195,6 +249,8 @@ internal sealed class UiaPasteServices
 
     internal IUiaPasteClipboard PasteClipboard { get; }
     internal IUiaKeySender Keys { get; }
+    // Optional typing fallback for a clipboard that cannot be saved; null keeps the old behaviour (refuse, text goes to recovery).
+    internal IUiaTextTyper? Typer { get; }
     // true = leave the pasted text on the clipboard as the recovery copy instead of restoring the previous contents.
     internal bool PersistentClipboardRecovery { get; }
     // Bounded polling of the draft after the paste chord, inside the same worker job.

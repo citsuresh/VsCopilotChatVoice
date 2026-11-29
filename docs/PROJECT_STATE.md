@@ -1,11 +1,602 @@
 # Project state
 
-Updated: 2026-11-25. Checkpoint: approved0.5.30 manual copied-reply milestone, following the
-previous reviewed local commit4df52f8. This checkpoint includes the approved manual preview
-and bounded29 public connection diagnostic, which failed to expose an active session.
+Updated: 2026-11-29. The work of 2026-11-28/29 (candidates 0.5.45 through 0.5.82) is uncommitted in the working tree on `main` (HEAD `dac0351`).
+Candidate 0.5.82 is installed in the Exp instance of Visual Studio (instance 063a2394, `/RootSuffix Exp`); nothing is installed in the main instance and
+nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.82") for the behavior, settings keys, measured timings and known gaps.
+
+## Session 2026-11-29 (0.5.45 -> 0.5.82), summary
+
+- Reading replies aloud now runs inside Visual Studio (`ReplyMonitor`, `ChatTranscriptReader`, shared `ChatTranscriptAnalyzer`, `ReplyCompletionTracker`,
+  `ReplyBlockConverter`): no watcher script. Replies are read only if the monitor saw the chat respond after its baseline; chat switches retake the baseline.
+- Reader: Concise removed; voice/speed/volume strip collapsed and applied immediately; "Show the Reader window while reading" setting with close-to-untick and a
+  waiting state; a new reply ends a user pause; a ready (warmed) speech worker gives 0.05-0.15 s from the Reader showing to the voice starting.
+- Dictation: engine and model chosen in Settings (global, validated, dictation off until set; `TranscriptionSetup` shared, `--use-settings` controller; the
+  Capture project no longer needs to be referenced by the VSIX: the validator moved to `src/Shared/TranscriptionEngine.cs`, namespace `VsCopilotChatVoice.Transcription`);
+  Toggle recording from the keyboard starts on the clean release of Ctrl; Ctrl and Mic stop each other's recordings; faster live preview; a shorter audio
+  window (clip length + 3 s, clips up to 20 s) is on by default with a quiet `fastTranscription="false"` off switch; scoped UIA reads, timestamped controller log and
+  typed-fallback timing.
+- Tests: new routes `--chat-monitor-probe`, `--reply-blocks-probe`, `--transcription-setup-probe` (also in the offline sweep); many existing probes updated for the
+  removed Concise UI, the new pause rule and tap-on-release.
+- Open: streaming read-aloud, a lighter post-typing verification read, Hold-mode chord safety, a persistent Whisper server (roadmap), a setup-time engine check,
+  bringing Visual Studio forward before inserting (refused today, by design, into recovery).
+- Local housekeeping: build output and private test settings live in untracked `.n*` folders at the repository root (now ignored by `.gitignore`).
+
+## Earlier state (superseded by the session summary above)
+
+Updated: 2026-11-28. HEADdac0351 contains the approved0.5.30 manual copied-reply milestone,
+bounded29 public diagnostic, launcher changes and refreshed dashboard. Prior commit4df52f8.
+Current uncommitted candidate:0.5.44 (TTS controls and mode-dependent recording key; installed in Exp).
+Owned42 Exp12052/controller33452 are closed; their HWND/metadata are stale.
+Current44 runtime: Exp93392/HWND0x61934, external controller82708; private preferences, watcher off.
 Unrelated instructions, graph/dependency changes and retained build/runtime artifacts remain
 outside its scope. No push or main installation.
-Source candidate:0.5.30, explicit copied-reply reading plus29's diagnostic/28's shortcut defaults.
+
+## Current focus:0.5.45 installed in Exp (2026-11-28); live retest of Tests1/4/13 and tab order pending
+
+- User approved the 0.5.45 bump and one combined Exp replacement/restart. Built isolated .n45-o108/.n45-t108
+  (741,746-byte VSIX, four payloads verified; VisualStudio.dll SHA256 6347381D...DC5C88). Official
+  uninstall/install/UpdateConfiguration all exit0 (.n45-install.log); installed DLL in
+  18.0_063a2394Exp\Extensions\kwbdmi1c.haj matches. Then Exp62736/controller55300 started with
+  -EnableMic, watcher off, insertion on, never Send, fresh private preferences in .n45-run108. Diagnostics:
+  %TEMP%\vcv-session-20261128-153637; package log 7 entries/zero errors. Frozen .n44-o104 and the local
+  .tab-/.ss-/.ts- receipts are preserved. No main installation, commit, push, recording, Copy/Dismiss or Send.
+- Test-SettingsTabOrder.ps1 against the 0.5.45 DLL (user approved the run; fixture only, no live input):
+  0 visual-order mismatches with all20 controls enabled (was7) and 0 with default skips (was1); zero save/error
+  callbacks, fixture inactive. Offline proof of the repair, not live acceptance. Pending live: Test4 Mic insertion
+  (read the new MetadataNoTarget/session-list line if it fails), Test13, Test1 border contrast, Settings Tab by hand.
+- Live 0.5.45 retest: UIA confirms the toolbar attached (Mic "Click-to-toggle (default)"), toolbar TTS Off->On->Off wrote
+  private global speaker=true rev1 then false rev2 (no extra saves; TTS restored Off). The user reports Test13 PASS
+  (Global scope checkbox followed toolbar On/Off after reopening). Test2 (Settings Tab by hand): order was walked
+  but the focused non-button control shows NO visible focus cue, so order could not be confirmed by eye. Cause:
+  Common() disables FocusVisualStyle and only the Button template drew a keyboard-focus border.
+- Local, uninstalled (after 0.5.45): themed keyboard-focus cues (accent border like Button) added to ComboBox,
+  CheckBox, Slider and a new TextBox style; test failed on ComboBox first, now settings probe 996, reader
+  accessibility 83, toolbar 147 pass (.ts-o107). Rendering and contrast are unverified; needs a later Exp replacement
+  (suggest 0.5.46 combined with any Test1/Test4 findings). Test1 (border) and Test4 (Mic) still pending.
+- Test1 (live 0.5.45, Dark): user judges the new toolbar group border "visible enough". Measured from an Exp
+  screenshot: border 92,92,92 on 56,56,56 = 1.75:1 (below the 3:1 non-text guideline; accepted by the user, not a
+  compliance pass). Light theme, hover/pressed/focus states and High Contrast are not covered. Observed, unproved
+  as pre-existing and untouched: in the narrow Settings pane the Voice ComboBox is squeezed to a ~7 DIP stub because
+  Preview/Stop take ~156 of ~163 DIP. Test4 (Mic) remains pending.
+- Test4 retest on 0.5.45 FAILED as before, with the new diagnostics: the user saw no insertion and an insertion-recovery
+  popup (not touched; transcript retained). Log (session 20261128-153637): bridge line "no supported chat target;
+  visible session lists=0", controller insertion-origin-unavailable:MetadataNoTarget -> OriginUnavailable@
+  InsertionCoordinator:101 -> recovery surface -> terminal Failed/InsertionRecovery. Capture itself worked
+  (Listening->Stopping->Transcribing). A capture-connection IOException 1.8 s after Transcribing cancelled the Exp-side
+  capture state (recurs in earlier sessions; unexplained). A screenshot shows the chat is the BLANK "Agent" welcome
+  view (no reply), and ROADMAP already records that blank/history-only views have no supported live binding. The
+  44 failure also used an "empty44 test chat". Working hypothesis, NOT proven: Test4 fails because the chat had no
+  live conversation, not because insertion code is broken; earlier targets=1 runs used populated chats. The recovery
+  popup is now reachable, which is the topmost fix working. Pending recovery refuses new recording, so the user must
+  Copy/Dismiss it before a retest. Product gap: the recovery text does not tell the user a blank chat is unsupported.
+- Test4 retest 2 on 0.5.45 (populated "reply only ready" chat): the bridge found the chat (targets=1; read-only
+  --metadata-inspect confirmed one Observed/trusted/not-responding target), proving the blank-chat hypothesis for the
+  earlier MetadataNoTarget failures. Insertion then failed with insertion-refused:FocusLost@InsertionCoordinator:110
+  (Begin at recording start: composer not keyboard-focused) and again at :149, and NO recovery window remained.
+  Proven from code+log: CaptureControllerServer called CancelAsync after a late cancellation (Exp FocusLost->
+  CancelCapture; trace "terminal=Cancelled reason=CancelledBeforeInsertion pillFailure=RecoveryPending"), and
+  CaptureInsertionHost.CancelAsync disposed the retained recovery session and every recovery form, silently
+  discarding the user's transcript. Why the Exp side saw FocusLost ~1.5 s after Transcribing is NOT established.
+- Local, uninstalled fixes after 0.5.45: (1) recovery retention: new ICaptureInsertion.RecoveryPendingAsync; the server no
+  longer cancels/disposes a request whose recovery is pending (reports Failed/InsertionRecovery); (2) option 1:
+  UiaDraftHelper.Begin(requireFocus) - the insertion adapter starts a capture without composer keyboard focus but still
+  requires the origin window to be foreground; the guarded Focus step re-focuses the composer at completion; all other
+  guards unchanged; Begin default stays strict. New tests: adapter probe 597 (focus-optional Begin, other guards still
+  refuse), coordinator probe case cancel-with-recovery (red before, green after). Option 2 (activate VS and paste when
+  another app is foreground) NOT done: it conflicts with the Exp-side focus-loss cancel contract. Settings/toolbar/
+  contracts/UIA provider/paste/foundation/commit/recovery probes pass; two probes fail IDENTICALLY on the pre-edit 0.5.45
+  build and are not caused by these edits: --input-insertion-coordinator-probe case "success" (fake pill pipe
+  PipeFailed, log empty) and --input-capture-probe ("Foreign recorder did not release"; a live Exp controller was
+  running, cause unverified). Needs the next Exp replacement (suggest 0.5.46) and a live Mic retest.
+- 0.5.46 installed in Exp (user approved the bump and replacement). Built isolated .n46-o109/.n46-t109 (745,330-byte VSIX,
+  four payloads verified; VisualStudio.dll SHA256 8069FC48...BD78F8). Exp was already closed (its controller/pill gone).
+  Official uninstall/install/UpdateConfiguration all exit0 (.n46-install.log); installed DLL in
+  18.0_063a2394Exp\Extensions\q3qrq5k3.iuv matches. Then Exp66784/controller4312 started with -EnableMic, watcher off,
+  insertion on, never Send, fresh private preferences in .n46-run109; diagnostics %TEMP%\vcv-session-20261128-162456;
+  package log 7 entries/zero errors. Includes the focus-cue fix, option 1 (capture start without composer focus) and
+  recovery retention. Frozen .n44-o104 and the .n45-o108/.ts- receipts are preserved. Live retest of Test4, Tab focus
+  cues and Settings pending. No main installation, commit, push, recording, Copy/Dismiss or Send by the agent.
+- Live 0.5.46 Test4 (user ran Mic once): bridge targets=1; NO FocusLost refusal at start (option 1 works);
+  recovery popup visible and topmost and it SURVIVED Exp's late cancel (controller terminal=Failed/InsertionRecovery,
+  not Cancelled) - recovery retention works live. Insertion was refused insertion-refused:ChatBusy@
+  InsertionCoordinator:104: a screenshot and --metadata-inspect (responding:true) show Copilot still in the "Working"
+  state with a Stop button after replying "ready", so the guard was correct; the user must wait for/stop the response
+  before Mic. CORRECTION of earlier notes: the Exp activity-log line "Capture input connection failed: System.IO.
+  IOException (-2146232800)" ~1.5 s after Transcribing is NOT a broken pipe; ChatInputWiring.cs:380-381 maps the
+  controller's Failed terminal to new IOException("Capture backend operation failed.") and VoicePackage logs it with that
+  text, so it simply means "the controller reported a failed operation" (here, insertion refused). Misleading wording only.
+- User approved the auto-send design (opt-in setting "Send after inserting when the chat is idle", default Off, UIA SendButton
+  click, empty composer only, never Steer) plus insertion while Copilot is working. Phase 1 (insert while busy; local,
+  uninstalled) is done: a draft append may proceed while the chat is responding or unknown-state; it never sends or steers.
+  The busy refusal lived in FOUR layers, each now gated by one opt-in flag (default off, so every existing refusal and test is
+  unchanged; CaptureInsertionHost turns it on): InsertionCoordinator (Prepare and Complete), UiaDraftHelper/UiaChatProvider
+  (identity-and-state check, Preflight, focus step), GuardedCommitPolicy (CommitRequest.AllowBusyInsert; the pre-send
+  check still refuses a busy chat) and ExternalDraftContract.Append(allowBusy). Trust, identity, revision, draft-empty,
+  foreground and read-back guards are NOT relaxed (tests assert each). Probes: adapter 634, commit 200, helper 81, recovery
+  324, target 55, UIA provider 2237, paste 439, recovery form 26, settings 996, toolbar 147, contracts 138; the full-stack
+  coordinator busy cases pass; coordinator route still stops at the pre-existing fake-pill "success" case (PipeFailed).
+  Remaining phases: 2 scoped setting (store/UI/effective value), 3 carry it to the controller (start-frame field),
+  4 real UIA Send step (SendButton InvokePattern, boundary guard, idle + exact-draft re-check), 5 tests/docs/build/live check.
+- Phases 2-4 of the approved "Send after inserting" design are implemented (local until 0.5.47 is installed):
+  (2) scoped setting `autoSend` (VoiceOverrides.AutoSend/EffectiveVoiceSettings.AutoSend/VoiceSetting.AutoSend, XML attribute,
+  Global<Solution<temporary Window, built-in Off, narrow patch, Reset, invalid values refused) with a three-state Settings
+  checkbox under Input gestures (tooltip states Off by default, empty composer, idle chat, no Steer, Agent-mode risk);
+  settings probe 1059 incl. store and editor checks; Tab-order test and script list include the new control.
+  (3) Exp sends the effective value in the Start frame only as an exact optional seventh field "1" (Start + window handle
+  only; protocol tests incl. malformed tokens/kinds); VoiceRuntimeSettings.AutoSend read once at recording start;
+  ICaptureInsertion.PrepareAsync(generation, window, autoSend, ct); controller connection refuses it without window metadata.
+  (4) Real send: IUiaSendButton (new, not on IUiaElement) implemented only in InsertionRuntime\UiaRealSender.cs (the single
+  InvokePattern press, never linked into tests/VSIX; source-scan tests pin it) behind UiaChatProvider.InvokeSend, which
+  re-verifies in one STA operation: identity, trusted unique composer, IDLE chat (busy allowance never applies), foreground
+  and focus, verified revision, non-empty complete draft, exactly one enabled invokable Send button, no Stop/Cancel, mutation
+  admission; Rejected before the press, Uncertain after it began. UiaDraftHelper.Send keeps its guards (empty baseline,
+  once, exact text) and now uses strict IdentityAndState (a bug I found: it had inherited the busy allowance). Policy:
+  new reason BusyNotSent (Inserted, no error notice) when the chat is working at send time with the allowance; coordinator
+  treats Inserted/InsertedAndSent/SendUncertain as success and never routes sent/inserted text to recovery or retries.
+  Probes: provider 2316, adapter 635, commit 203, helper 81, recovery 326, target 55, paste 439, settings 1059, native
+  1170, accessibility 83, playback 232, bridge 209, model 379, contracts 138, Reader self-test 1868; coordinator route passes
+  the new full-stack auto-send/busy cases and the autosend-start transport case, then stops at the existing fake-pill
+  "success" case. UNEXPLAINED, identical on frozen 0.5.44/0.5.45 binaries (so not caused by these edits), all involving
+  spawned child processes: coordinator "success" (PipeFailed), --input-pill-probe, --input-pill-isolation-probe,
+  --input-capture-probe (Foreign recorder did not release), --gesture-probe (Child did not release normally); no leftover
+  processes/pipes. My live-Exp-interference hypothesis was disproved (they fail with no Exp running).
+  Not live-verified: the real Send button name/Invoke behaviour in Copilot Chat, pill wording for a sent transcript (it shows the
+  inserted notice), and whether VS keeps composer focus until the press.
+- 0.5.47 installed in Exp (Exp was already closed; main VS untouched): built isolated .n47-o110/.n47-t110 (748,914-byte
+  VSIX, four payloads verified; VisualStudio.dll SHA256 95DF8DCC...85E919), official uninstall/install/UpdateConfiguration
+  all exit0 (.n47-install.log), installed DLL in 18.0_063a2394Exp\Extensions\nb1kme1c.zlm matches. Exp86896/controller7552
+  started with -EnableMic, watcher off, insertion on, fresh private preferences in .n47-run110 (Send after inserting is
+  therefore Off), diagnostics %TEMP%\vcv-session-20261128-171309. Includes: focus cues, option 1, recovery retention,
+  insert-while-busy, the scoped Send-after-inserting setting, protocol field and guarded UIA send. Stale wording to fix in
+  the next build: the launcher and controller still print "never Send" (it now sends only when the user's setting is On).
+  Live checks pending: Test4 Mic insertion (incl. while Copilot is working), Send-after-inserting, Settings focus cues.
+- Live 0.5.47 final test (user): focus cues WORK (test 6 pass). Send after inserting did NOT send: logs showed autoSend="true"
+  reached the controller (insertion-complete:InsertedNoSend:SendRejected, no helper refusal line), i.e. UiaChatProvider.InvokeSend
+  rejected. Root cause found by code reading: it asked MutationAdmission, which the controller makes SINGLE-USE
+  (CaptureControllerServer.Request.AdmitInsertion claims it once; the paste claims it), so every send was refused; my tests
+  used a reusable permit. Fixed: InvokeSend no longer consults MutationAdmission (the send belongs to the already-admitted
+  transaction; UiaDraftHelper.Send now refuses when its request token is cancelled), each refusal names a content-free reason via
+  new UiaProviderRefusal.SendButtonUnavailable/existing values (coordinator logs insertion-refused:<reason>), and a full-stack test
+  uses a single-use permit. Not live-reverified that the real Send button is then found/enabled/invokable.
+  Test 5 (typed draft then dictate) showed insertion recovery: DraftNotEmpty@InsertionCoordinator:116, the documented default
+  (paste was admitted only for an empty draft). My earlier "inserted only" statement was wrong. Fixed: opt-in AllowNonEmptyDraft
+  (helper and provider options, on only in CaptureInsertionHost): the paste appends to existing text only with the caret at the very
+  end and nothing selected (new UiaProviderRefusal.CaretNotAtEnd, checked in the preflight and again before the keys), verified as
+  old text + payload exactly (a single space is added unless the draft ends in whitespace); never sent (policy ExistingDraft, helper
+  baseline-empty rule). Tests: coordinator ExistingDraftCases (append, trailing space, caret/selection/unknown caret refused, edit
+  after check refused, default still refuses), provider 2329, paste 439 (default refusal unchanged), adapter 635.
+- 0.5.48 (this build): fixes above + corrected "never Send" wording in the controller/launcher. Built .n48-o112/.n48-t112
+  (748,914-byte VSIX, four payloads verified). Earlier .n48-o111 (permit fix only) was never installed.
+- 0.5.48 INSTALLED in Exp (Exp was already closed; main VS untouched): official uninstall/install/UpdateConfiguration all exit0
+  (.n48b-install.log); installed DLL in 18.0_063a2394Exp\Extensions\1wniocy2.fh0 matches .n48-o112 (SHA256 95DF8DCC...85E919, the VS
+  payload is unchanged from 0.5.47; the fixes are in the external controller run from .n48-o112). Exp4672/controller51532 started
+  with -EnableMic, fresh private preferences in .n48-run112 (Send after inserting is Off again; turn it on in Settings), diagnostics
+  %TEMP%\vcv-session-20261128-174045. User declined an input-idle (GetLastInputInfo) guard; existing revision/text/caret re-checks stay.
+- Live 0.5.48 findings (logs, session 20261128-174045): Send after inserting WORKS live (gen3 insertion-complete:InsertedAndSent);
+  appending to a typed draft WORKS (gens 6,7,11 InsertedNoSend:ExistingDraft); refusals seen: SelectionActive@116 (composer had a
+  selection), ClipboardUnsupportedFormats (clipboard held an unsupported format -> recovery; known limitation of the clipboard-paste
+  route), CaretNotAtEnd (by design). User reports: whisper's "[BLANK_AUDIO]" was inserted when no speech (bug), the Mic click showed the
+  pill late and it closed at once. Cause of the flash, from the log: gens 14/15 - Exp logged TimeoutException 5 s after Start and cancelled;
+  the controller's Prepare (UIA read of the composer, controller limit 20 s) had not answered Ready in time, and the pill was only created
+  AFTER Prepare. Likely aggravated by my parallel builds slowing UIA at that moment (not proven).
+- 0.5.50 (built .n50-o114/.n50-t114, 748,914-byte VSIX, four payloads verified; 0.5.49 was built but never installed): (1) NonSpeechText.Strip in
+  TranscriptionRunner.Complete removes [..] and *..* labels, music notes and parenthesised sound/silence phrases ("(music)", "(laughs)";
+  ordinary parentheses stay); a label-only result becomes EmptyTranscript (pill "No text was recognized"); text without labels passes byte for
+  byte (167 transcription assertions). (2) The recovery window shows the kept transcript in a read-only, scrollable box with a "Transcript"
+  label BEFORE Copy/Dismiss (RecoveryView.Transcript <- GuardedCommitPolicy.RecoveryText; shown shortened after 20,000 chars; cleared when nothing
+  is retained); it appears nowhere else (title, status, accessible names, notices, logs) - tests updated deliberately (recovery model 334,
+  recovery form 33). (3) The pill is begun immediately on Start, new PillFailure.StartFailed ("Recording could not start / The chat was not
+  ready in time. Try again.") is shown when Prepare fails, controller trace line capture-prepare generation=N ms=M prepared=B,
+  and InputControllerClient.StartAnswerSeconds=25 (Start only; other commands keep 5 s) - two wiring tests that pinned the old 5 s Start
+  bound were updated (capture-wiring 610, wiring 242). Not covered: an Exp-side failure after the connection is lost still shows no
+  pill error; a real slow-UIA start was not reproduced offline. pill-window probe fails identically on 0.5.45 (RecoveryPending text fit).
+- Live 0.5.50 results (user): silence placeholder "(indistinct)" slipped through (the parenthesis rule used a fixed sound-word list);
+  pill appears immediately (PASS); recovery transcript display PASS; typed-draft dictation still showed the recovery window. Logs (session
+  20261128-181110): start prepare took 0.7-2.3 s (the 25 s Start deadline fixed the flash); refusals SelectionActive@116 and CaretNotAtEnd@116
+  at the START of recording (the caret/selection state was checked once, then refused the recording), gen13 recovery CaretNotAtEnd, plus
+  clipboard ClipboardUnsupportedFormats (known). Controller "operation failed: IOException" + EmptyTranscript lines are the label-only
+  silence results (expected). My earlier "typed text only needs the caret at the end" was too strict for real use.
+- 0.5.51 (built .n51-o115/.n51-t115, 748,914-byte VSIX): (1) NonSpeechText now removes EVERY [..]/*..* label and every parenthesised phrase
+  without a digit, plus speaker labels, not a fixed word list (digits keep "(555) 123-4567" and "(about 5 dollars)"; a plain "(the table)" is
+  now removed - an accepted trade-off). transcription probe 201. (2) Dictation appends: the caret/selection state is no longer a start-time
+  refusal for the paste mechanism (UiaDraftHelper.Select relaxed for TextPatternClipboard under AllowNonEmptyDraft); at paste time
+  UiaChatProvider.PasteCore, when the caret is not at the end or text is selected, sends new chord UiaKeyChord.CaretToEnd (Ctrl+End, extended key,
+  moves the caret and clears a selection, changes no text), re-verifies caret-at-end with no selection, and otherwise refuses before touching the
+  clipboard; a CaretNotAtEnd refusal now logs insertion-caret-state:atEnd=..,selection=.. (booleans only). Real key sender: VkEnd 0x23, 5 virtual
+  keys, 4 chords; scan tests updated deliberately (no Enter, foreground re-check, one SendInput function kept). Tests: coordinator cases for
+  caret elsewhere, selection, both, already-correct caret (no extra key), unknown caret / ineffective key / refused key (nothing pasted, clipboard
+  untouched); paste probe 440, provider 2329, adapter 635, recovery 334, wiring 242.
+- The user said further approvals are not needed for isolated tests/read-only checks in this effort; commit, push,
+  main installation, recording, Copy/Dismiss, Send and clipboard changes still need explicit direction.
+
+## Previous focus:local tab/reopen fixes verified, not installed; manual Mic insertion failed
+
+- Manual Test2 passes visible keyboard focus/Space TTS toggling, but exposes late Mic/TTS/Settings
+  placement. Local source now uses a nonfocusable Local tab group, local indices0/1/2 and one-way
+  binding to the adjacent native tab slot through wrappers; native indices and gestures are untouched.
+  Continue containers retain descendant ordering, native groups remain atomic and None subtrees are skipped.
+- Red reproduction against old source is followed by successful Visual Studio native-project and
+  isolated .tab-o105/.tab-t105 no-deploy solution builds. Final actual-DLL --toolbar passes147 assertions,
+  including real cancelled-focus WPF traversal, disabled skips, dynamic binding, group boundaries and
+  recreation. No actual focus transfer, speech, synthetic keys or user preferences in these probes.
+- Manual Test3: user reports Settings gear keyboard Enter activation passes. Test4 fails: insertion
+  summary appears but no text is inserted; user reports recovery behind VS. Read-only window lookups
+  find no currently exposed recovery surface; it could not be raised. Exp93392/controller82708 remain
+  responsive, with only the controller's startup conhost/PillHost children observed. No input, retry,
+  Copy/Dismiss, restart or deployment. Do not assume the transcript is retained or the cause is z-order.
+- Stop recording retries. Diagnose/fix guarded insertion and recovery presentation locally, verify,
+  then obtain fresh approval for one combined Exp deployment and repeat Test4. Non-recording manual
+  tests may continue. Preserve the current runtime/recovery until explicit user disposition; the graph
+  has no matching controller recovery symbols, so source fallback located the RecoveryForm.
+- Manual Test5 passes: solution Hold-to-talk persists across Settings close/reopen; Click-to-toggle
+	restored. Test6 also passes temporary Window override, unchanged solution mode, retained Window
+	Hold and Window-only Reset inheritance. Test7 passes Recording key scope availability/inheritance
+	and current label without changing/pressing it. Test8 passes Font size keyboard adjustment,
+  close/reopen persistence and original-value restoration. No recording/Ctrl; insertion gate stays open.
+- Test9 passes audible Settings Preview and Stop interruption. Test10 passes Preview Rate+3/-3
+	comparison and original-value restoration. Test11 passes lower Preview Volume and original-value
+	restoration. Test12 passes alternate-voice Preview, close/reopen and original selection/inheritance
+  restoration. Test13 FAILS at step3: toolbar Off -> reopened This-solution checkbox remains On.
+  Original checkbox/inheritance restoration is not confirmed; no recording/Ctrl/feed proof.
+- Test14 PASS: solution New replies selection, close/reopen persistence and original selection/inheritance
+	restoration. Test15 PASS: Prefer Concise checkbox persistence and original-state/inheritance restoration.
+	Test16 of16 PASS: keyboard-only Settings Preview/Stop without settings edits/recording/Ctrl.
+  This controls round is complete, not all acceptance. Finish local repairs/scoped review before
+  requesting deployment. Failed4/13, tab/theme retests and broader Reader/hardware acceptance remain
+  separate. Report x of16 for this round, not a total for all outstanding project acceptance.
+- New user-requested Settings tab-order verification confirms Reset first and Preview -> Stop -> Voice
+  rather than the displayed Voice -> Preview -> Stop row. All other field adjacency matches section
+  order. Live read-only labels/positions and fresh installed/frozen native hash match complement the
+  actual WPF probe:7 mismatches with all20 controls enabled on frozen44/current DLL,1 with default
+  disabled controls skipped; zero save/error callbacks and inactive fixtures. No live input/audio or
+  user preferences. Saved reusable scripts/agent/Test-SettingsTabOrder.ps1 and indexed it; isolated
+  preferences are cleaned by the existing harness fixture. Source verification only, no production
+  tab repair/deployment yet. Reopened Settings focus/accessibility acceptance; current census90/122
+  complete,23 in progress,4 blocked,5 open. Graph query fails with duplicate-key error for
+  VsCopilotChatVoice.Speech.SpeechOptionsSnapshot; used source fallback, did not change the graph.
+- Settings tab order repaired locally (2026-11-28): SettingsView root is a Grid with the form added before
+  the footer and Voice added before Preview/Stop, so Tab/Shift+Tab follow the visual order with Reset last.
+  New VerifyTabOrderEditor failed before the fix; `--settings-probe` now passes 986 assertions and the
+  isolated .ts-o107/.ts-t107 no-deploy solution build passes. Not installed (installed44 unchanged), no
+  Test-SettingsTabOrder.ps1 rerun, no live check; add to the combined repair and retest after approval.
+- Local only, uninstalled: group border uses CommandBarTextInactive (contrast unverified); RecoveryForm is TopMost
+  because it was shown without activation/owner and could open behind VS. Presentation fix only: the Test4
+  no-insertion cause is still undiagnosed, no guard changed, and the Exp that held the recovery state is closed.
+  Probes pass (recovery form 26, toolbar 147, settings 986; .ts-o107). Retest Test1/Test4 after approval.
+- Test4 root cause narrowed from retained diagnostics (%TEMP%\vcv-session-20261128-102310, read-only): both
+  attempts stopped at origin resolution (insertion-origin-unavailable:MetadataAmbiguous ->
+  OriginUnavailable@InsertionCoordinator:101 -> recovery), before any UIA write, clipboard or Send. The activity log
+  has zero "Metadata request rejected" entries and all 13 bridge snapshots in that44 session report targets=0, so
+  the bridge answered Ok with no chat target and the controller mislabelled it Ambiguous. Every earlier retained run
+  on the same VS install (devenv.exe 18.13.12412.241, unchanged since 2026-11-18; log label 18.0.12411.108; including41/42) found targets=1, so a VS type rename is not supported by this
+  evidence. A target needs a visible ChatSessionList whose DataContext is exactly HarnessSessionViewModel; why
+  none matched in44 (different chat backend/view model, panel state, or empty chat) is UNPROVED. Local,
+  uninstalled: distinct reasons MetadataRefused:<code>/MetadataNoTarget/MetadataAmbiguous, and a content-free
+  bridge line naming visible session-list view-model types when no target binds. Contracts 138, bridge 209,
+  input-recovery 324 pass (.ts-o107). On retest, read that line before changing the supported view model.
+- Source-traced same-solution reopen skips LoadScope in the retained Settings pane. Local fix reloads
+  the selected scope after flushing pending sliders, including Window values/inheritance; failed pending
+  saves retain edits/error without retry. Actual-DLL red reproduction passes after the fix:878 settings
+  assertions, isolated .ss-o106/.ss-t106 solution build and Visual Studio native-project build, no deployment.
+  No user preferences/audio/live UI used. SettingsView.cs and SettingsRegressionTests.cs changed;
+  installed44 remains untouched. Add to the combined repair and repeat Test13 after fresh deployment
+  approval. No assumption about the current checkbox/TTS state or successful manual restoration.
+- New optional future proposal: output gain above100%, separate from the current System.Speech0..100
+  Volume contract. Needs external gain/limiting and an output-path design preserving word timing,
+  pause/resume/Stop, audio policy and cleanup; default Off, clipping protection and explicit unsupported
+  handling. Not implemented or approved for the current fix batch; do not raise the existing slider cap.
+	Current census after reopening Speaker and Settings tab acceptance:90/122 complete,23 in progress,4 blocked,5 open.
+- New user-suggested proposal, not implemented: focused native Reader Ctrl+wheel adjusts the existing
+  Font size with corresponding scoped Settings synchronization and a shortcut hint, not a separate
+  zoom setting. Keep10..28/one step per notch, ordinary scrolling, playback/position/Follow, paused
+  versions and external ownership; focus Reader before Ctrl to avoid recording-key conflict.
+  Reuse settled narrow saving and report/rollback failures; do not overwrite unrelated scope/edits.
+  Graph identified existing wheel/runtime-font paths but line ranges are stale; checked actual source.
+  Added one planned checklist item:92/121 complete,21 in progress,4 blocked,4 open. No source/deploy change.
+- User explicitly says not to install to Exp yet. Installed frozen44 is unchanged; the local tab fix
+  has no live acceptance. No restart, version bump, commit, push or main installation. Changed for this
+  correction: ChatToolbarIntegration.cs, ToolbarRegressionTests.cs and directly related docs/dashboard.
+
+- User sees the TTS icon and accepts the current gray On highlight, but reports the shared three-icon
+  border barely visible in Dark theme. Test1 is only partially observed, not fully accepted. Face/profile
+	plus waves is a discussed alternative; no replacement choice or visual-polish implementation yet.
+- Pending requested visual polish: VS theme-derived normal/hover/pressed/selected and selected-hover/
+  pressed states, keyboard focus and disabled styling across Mic/TTS/Settings; stronger neutral shared
+  group border, non-colour On cue and distinct recording/busy/error indicators. Preserve24-DIP group
+  alignment, gesture ownership and external capture/speech. Current active fill is Windows ControlDark,
+  active border Windows Highlight, group frame VS ToolWindowBorder; no hard-coded RGB is involved.
+- No new visual-polish build/install. Historical automated55-entry/zero-error, Off/revision4 and
+  protected-hash receipts below predate manual clicks; do not assume current TTS state/revision unchanged.
+  Continue one manual test at a time; keep visual contrast open until the planned polish is validated.
+
+- Source44 includes43's vector TTS icon, visible On/Off appearance and Checked/Unchecked persistence
+  with refresh fencing, failed-save rollback and lifecycle cleanup. The Recording key label replaces
+  Hold key in settings/accessibility/status without changing the persisted holdKey field.
+- Recording mode now applies to both mouse and configured Ctrl. Toggle uses two clicks/taps; Hold
+  uses press/release. One shared selected mode is snapshotted at Start through retirement. Settings
+  changes apply to the next operation; ownership, Ctrl shortcuts, cancellation/repeats and manual Send
+  remain preserved. Key identity still requires restart; mode changes do not.
+- Isolated .n44-o104/.n44-t104 Visual Studio MSBuild solution build passes without deployment.
+  Ten focused routes pass2,939 assertions: foundation326, gesture209, capture220, settings863,
+  native capture-wiring610, offline wiring241, toolbar93, persistence77, automatic211 and state89.
+  Includes fake native-DLL keyboard Toggle/early-stop/mode-switch/shortcut checks and accessible
+  label/error status. Scoped source/test review passes;739,186-byte44 clean-VSIX/four-payload guard passes.
+- The user explicitly approved the final44 replacement/restart/control check and current test
+  draft/recovery cleanup. Guarded native selection/Delete cleared the approved2-character draft;
+  empty read-back and foreground/focus/pointer handback passed, without Ctrl chords or Send.
+- Owned42 Exp12052 exited0; controller33452 retired with exit1, no remaining controller/pill process.
+  The closed42 log has12 capture/metadata connection errors. Retain its diagnostics; this is not
+  a clean runtime pass or a fix for the user's intermittent Mic start/stop/insertion latency.
+- Official44 uninstall60716/install77276/UpdateConfiguration42000 exit0. All four installed payload
+  hashes in Extensions\bg4rivth.qso match .n44-o104's739,186-byte VSIX. Seven protected shared
+  hashes remain unchanged; old private42 settings are preserved.
+- The user's recheck request found notification state5/guard clear and the main VS foreground.
+  Approved44 startup then passed: Exp93392/HWND0x61934/controller82708, seven package entries/zero
+  errors, unchanged seven protected hashes. Diagnostics: %TEMP%\vcv-session-20261128-102310.
+  Private session files\dictation44-ui\settings and reader-version.txt are forwarded to both children.
+  Existing VoiceType engine/base.en model used in place; watcher off, insertion on, never Send.
+- Some quiet input checks refused before action. Raw state is QUNS_BUSY2,
+  mapped by the helper to FullScreenOrPresenting; foreground is normal-sized main VS, GUI flags0.
+  No actual fullscreen/presenting application is verified. The prior diagnosis was overstated;
+  this is an intermittent automation-guard discrepancy, not an established presentation. No bypass
+  or RDP/settings change. Both before/after green-session startup samples were state5, not evidence
+	that the session indicator caused the later refusal. Later clear checks permitted the UI tests below.
+- Empty44 test chat opened, with exactly one enabled Mic/TTS/Settings group. Real mouse TTS Off-to-On
+  and native accessibility Toggle On-to-Off pass; private global.xml speaker=false/revision2 verifies
+  two saves and no extra passive-refresh save through settings changes/reopening. TTS ends Off.
+- Recording key label/help and inherited Left Ctrl pass. Private This-solution Hold save/close/reopen
+  and Toggle save/close/reopen pass; final Mic guidance says Click-to-toggle (default). The first probe
+  hit an AgentCursor Mode-variable validation collision after the Toggle actions; a distinct-variable
+  read-back independently verified the reopened Toggle selection, key and exact TTS persistence.
+- Verified TTS keyboard focus plus real Space Off-to-On-to-Off pass. Private global speaker=false/
+  revision4 confirms exactly two additional saves. On/Off42x33 crops differ at1,295/1,386 pixels and
+  1,053/1,102 interior pixels with a2-pixel margin; focused original/restored Off differ at zero pixels.
+  This proves rendered state difference/restoration, not glyph recognition or contrast compliance.
+- Private temporary Window Hold overrides solution Toggle immediately, remains effective while viewing
+  solution settings, and is retained on return to Window scope. Recording key is disabled/inherited
+  Left Ctrl. Window-only Reset acknowledges inherited values and restores Toggle; final editor is
+  This solution. Both XML file hashes/count stay unchanged. The first attempt stopped before selection
+  on duplicate peers; the successful retry required the unique visible SelectionItemPattern peer.
+- Fresh empty-chat recreation passes unique visible/enabled native controls, saved Off/effective Toggle,
+  unchanged XML and empty composer. No automated Mic/recording-key gesture or Send was performed.
+  Read-only checks confirm all controls focusable/within the Exp window at150% DPI, Rate -10..10,
+  Volume0..100, Font size10..28 and no active Hold key label; Narrator remains untested.
+- Added scripts\agent\Compare-ScreenshotPixels.ps1 and SCRIPTS index row: read-only exact local ARGB
+  counts/fractions, with syntax, positive/negative fixtures, real crop counts and unchanged input hashes
+  verified. Owned screenshots/fixtures cleaned exactly; no product source/payload change in these checks.
+- Existing Test-VsPackageActivity.ps1 now accepts optional AllowConcurrentWrite, retaining default sharing
+  and output. Syntax, writer-sharing/default refusal, source/error/root/DTD/partial XML guards, disposal
+  and unchanged-input fixtures pass; live55 entries/zero errors pass. Concurrent snapshots remain
+  non-atomic and malformed reads fail without retry. SCRIPTS documents the flag; fixtures cleaned.
+- Final Visual Studio native-project build passes with deployment disabled; all four installed payloads
+  still match frozen44 afterward. Earlier ten-route2,939-assertion receipts are reused, not a new full sweep.
+- Last automated44 runtime:55 package entries/zero errors; controller ready/empty stderr, no new capture
+  diagnostics, seven protected hashes unchanged. Only startup conhost/prewarmed PillHost children,
+	no engine child. Automated final private state: global Off/revision4, solution Toggle/revision2, no Window override.
+- Final main-VS40292/HWND0x27146E foreground/focus handback passed after detected user input; pointer
+  intentionally left alone. Exp remains running, settings open, composer empty; no cursor session remains.
+- User-requested dashboard tracking adds five items: shared recording-key mode and TTS repair
+	in progress; deferred start/stop reliability and insertion latency now blocked at the user's request;
+	final Exp/README record remains in progress with mouse/native/keyboard persistence, rendered state,
+	temporary scope and recreation passed; manual acceptance pending. Census:92/120 complete,
+  21 in progress,4 blocked,3 open.
+	The user now pre-approves automatic New-FeatureDashboard.ps1 regeneration after checklist/status
+  changes, without per-run prompts. This exception is dashboard-only; other script/installation gates
+	remain unchanged. Canonical HTML/Markdown/header refresh tracks the current blockers automatically.
+- Next: local insertion/recovery failure repair, requested toolbar theme/state/shared-border polish,
+  then approved combined installation and repeat Mic/tab-order acceptance. Continue independent user
+  glyph recognition, audible TTS, Narrator/TextPattern freshness, other DPI/high-contrast
+  and deliberate recording-key/Mic Toggle/Hold acceptance. Keyboard TTS, temporary scope/Reset and
+  empty-chat recreation are now verified, alongside mouse/native Toggle and solution reopening. Do not launch
+  again or repeat accepted cases without a reason. Preserve private paths, parked Mic reliability/
+  latency investigations and no unattended recording. Record new outcomes in README/this snapshot;
+	refresh the dashboard automatically. Main-VS foreground/focus are restored; leave the running Exp ready.
+	Installation/startup approvals are consumed; no fresh approval is needed for that same UI check.
+  No main installation, stage/commit/push or new hardware run is authorized.
+- Automatic native completion/capture remains unproved; producer flags/UIA polling do not close
+  that contract. Watcher off; no additional broad research/agents or Mic latency diagnosis.
+- Changed in44: Shared InputGestureCoordinator/CtrlGestureDetector comment; native ChatInputWiring,
+  SettingsView and manifest; foundation/settings/capture-wiring/offline-wiring tests; related docs.
+  Earlier43 toolbar/tests and private-path launcher changes are retained. Source43 alone passed470
+  focused TTS assertions and738,674-byte package guard; it was never installed and is superseded by44.
+
+## Historical42 replacement/startup evidence (later UI outcomes above supersede blockers)
+
+- Approved draft clear passed using native TextPattern selection and Delete, no Ctrl chord or Send.
+  Empty read-back and foreground/focus/pointer handback passed. Exp41/controller retired gracefully;
+  their exit codes were unavailable. No unrelated process, main VS or shared setting was changed.
+- Expected solution-settings change was preserved in a fresh seven-entry baseline:
+  session files\dictation42-shared-preferences.csv. Seven hashes remain unchanged after shutdown,
+  official deployment and startup. Do not restore the old41 baseline.
+- Official42 uninstall61132, install34500 and UpdateConfiguration17576 exited0. Four installed
+  payload hashes match the frozen737,650-byte VSIX in Extensions\4iclrere.wzc. Replacement/restart
+  approvals are consumed; no automatic main installation, Send, commit or push.
+- New runtime: Exp12052/HWND0x3C17A2, controller33452, watcher off, insertion enabled. Startup is
+  responsive with seven package entries/zero errors. Diagnostics: %TEMP%\vcv-session-20261128-001540.
+  Private settings/version paths: session files\dictation42-ui; shared preference values untouched.
+- Start-ExpVoiceSession.ps1 now accepts optional paired SettingsRoot/PreferencePath, preserves
+  existing default/positional behavior and forwards private paths to both Exp/controller. Syntax,
+  four early invalid-path refusals and both forwarding paths pass. IDE no-deploy build passes.
+- Initial new-chat UI action stopped before input on FullScreenOrPresenting. The guard later cleared
+  with Exp foreground; successful private settings checks are recorded above. No guard was bypassed.
+- Authoritative automatic reply capture remains unproved; the user's later batching direction
+  allowed TTS UI work independently. Source43/44 does not close the capture contract.
+
+## Retained source42/installed41 evidence (historical runtime IDs and approvals below)
+
+- The user confirmed "yes it works" for real Mic transcription inserting into Exp on installed41,
+  then reported slow pill dismissal after visible insertion. Accept only that one insertion; live
+  changed-draft/chat-switch/cancel/recovery and full acceptance remain open.
+- Source42 adds request-scoped inserted success through the existing pill bridge/controller/model.
+  Only a true insertion result surviving final cancellation sealing publishes it; the matching
+  Transcribing/Committing request reuses hidden completion. Stale, duplicate, out-of-state and
+  post-shutdown requests cannot hide another operation or replace a terminal notice.
+- Transcription-only completion remains3 seconds; cancellation/too-short remain3 seconds and
+  error/recovery/clipboard notices10 seconds. No verification or clipboard restoration is removed.
+  Source evidence identifies configured dwell and repeated UIA verification, not measured latency.
+- IDE and final isolated .n42-o102/.n42-t102 no-deploy builds pass. Ten focused routes pass3,484
+  assertions: settings861, foundation300, capture-wiring525, gesture209, offline wiring241, toolbar86,
+  protocol432, insertion316, capture-pill291, isolation223. No full sweep or live42 proof.
+  Existing SDK resolver is now registered/removed around the native capture-pill fixture. Its initial
+  missing-dependency failure left exact fake metadata child106536, which was verified and retired;
+	no unrelated process was stopped. These source checks preceded the42 deployment recorded above.
+- Source42 implements saved Mic recording mode: Toggle default, selectable Hold; Global/Solution/Window
+  inheritance, immediate narrow save and Reset. Missing XML attribute defaults without rewriting files.
+  Mode is snapshotted per mouse gesture; in-flight changes affect only the next gesture. Ctrl remains
+  Hold, generations remain shared, and Starting/Listening have latched feedback/accessibility.
+  Initial new test method placement/scope errors and offline SDK resolver/layout failures were fixed.
+  Future reliable capture/TTS toggle/icon requirements are recorded in ROADMAP; no automatic source
+  or clickable current native read-aloud control is claimed from prior supplied-reply acceptance.
+- Disjoint work proceeds in parallel: pill compatibility, Mic mode/settings and bounded read-only
+  authoritative reply-source investigation. Parent owns final shared docs/build/test coordination.
+  One combined final build/regression pass and approved Exp session; intermediate Exp only for
+  essential blockers. A missing completion contract stays explicit; final deployment/script approvals
+  still require fresh confirmation. Main installation/Send/commit/push remain disabled.
+- Credit-aware follow-up: no new agents or broad research. Reply-source investigation is parked
+  without establishing a new contract; authoritative automatic capture remains blocked. Finish the
+  active Mic batch and reuse existing results before one final combined validation. Pill isolation
+	exact-trace expectation was corrected to include pillFailure=None and its223 assertions pass.
+- Source batch/focused validation completed before the approved42 deployment above. Frozen42 VSIX:
+  .n42-o102. The user supplies one real phrase; do not capture ambient audio unattended.
+- Final package guard passes:737,650 bytes, version42, four verified payloads, entry allowlist and
+  forbidden-reference checks. Whitespace passes. One protected solution-settings hash differs from
+  the41 baseline (write time23:14:02 local); origin unconfirmed, six other entries unchanged. Do not
+	restore/overwrite that file. User later confirmed it was expected; the refreshed42 baseline is above.
+- User approved one42 Exp-only replacement/restart/final test and confirmed the preference change
+	is expected; preserve current values. User subsequently authorized clearing the unsent Exp draft.
+  The guarded clear attempt stopped before input: FullScreenOrPresenting, foreground mstsc. Await
+  manual desktop handback; do not bypass the safety guard or alter Remote Desktop. No draft clear,
+	shutdown, baseline refresh or installation occurred at that initial attempt. Subsequent approved
+  clear/deployment/restart completed as recorded above; Exp41 is closed and those approvals are consumed.
+
+- Live40 reached transcription but refused ClipboardUnsupportedFormats, then ClipboardFailed
+  on a later plain-text attempt. Recovery Copy also failed with image and RTF/Xaml clipboard
+  formats. The user copied from Notepad, recovered the transcript, and rejected that workaround.
+- Source41 explicit Copy replaces all formats with Unicode transcript text, without reading the
+  old clipboard. Uncertain/failed Copy retains recovery and does not retry/rollback automatically.
+  Gated smoke and automatic paste retain snapshot/restore safeguards. Public rich-text byte formats
+  and round-trippable canonical RGB BITFIELDS bitmaps are supported; private/other unsupported
+  handles and64-format/16-MiB bounds still refuse. Clipboard stages now log content-free reasons.
+- Real transient failure was reproduced with the owner still alive: CloseClipboard synthesized
+  text formats and advanced15094 ->15097. Native publication now closes to settle formats and
+  reopens with bounded strict owned-stamp checks before acknowledgement. The paste owner persists
+  on its UIA worker through restoration; provider disposal is idempotent.
+- Isolated .n41-o100/.n41-t100 solution and InsertSmoke builds pass. Focused routes pass3,176
+  assertions: recovery211, insertion302, UIA paste439, provider2224. IDE controller build passes.
+  Receipts: .n41-build.log and .n41-smoke-build.log. Logging source-string isolation failures
+  were corrected without weakening no-Send guards.
+- Real transient Save/write/restore passes with exact original comparison after owner disposal;
+  gated restoring recovery smoke also passes. No clipboard contents, focus, keys or microphone
+  output. A failed earlier probe retained the original; local debugging restored it only after
+  verifying the exact test marker/owned window, verified the original, then retired the probe.
+  Clipboard proof is not real composer or full production-coordinator acceptance. No full41 sweep.
+- User explicitly approved VSIX build, Exp-only replacement and testing, then requested autopilot.
+  Final730,482-byte41 package/four payloads pass strict verification. Official uninstall96320,
+  install94908 and configuration85752 exited0; installed hashes match Extensions\0q2snptu.izj.
+  Approved restart completed; both processes are responsive, insertion on, never Send, no watcher.
+  Replacement/restart approvals are consumed. Main installation/commit/push remain off.
+- Old Exp/controller and actual matching pill hosts retired, with seven shared preference hashes
+  unchanged. Saved PID37492 was actually a conhost with unrelated parent94504, not the pill host;
+  it was left untouched. Baseline: session files\dictation41-shared-preferences.csv.
+- Exp70128's unique Ask Copilot Edit/WpfTextView was found empty. The controlled live smoke was
+  blocked before input by DoNotDisturb. No marker, microphone or Send was produced. Announce any
+  recurring runtime/UI blocker; never bypass the desktop guard.
+- Seven shared preference entries remain unchanged after restart. Receipts: .n41-install.log,
+  .n41-installed-hashes.log and .n41-start.log. Runtime diagnostics:
+  %TEMP%\vcv-session-20261127-220821. Live activity helper could not share the open log; a shared-stream
+	XML read initially verified seven package entries/zero errors. Later capture events/errors are recorded below.
+- The user opened the chat and returned focus; safety state cleared. Real TextPattern clipboard
+  smoke passed insertion, exact read-back, marker-only cleanup, clipboard restoration and independent
+  empty composer verification. .n41-live-insert.json reports45,859 ms, best-effort/non-atomic and no Send.
+  Foreground/focused-control/pointer handback all passed for that smoke.
+- Actual CaptureInsertionHost Prepare/Complete then passed with a synthetic transcript and real
+  Exp metadata/origin/revision/focus/paste guards; insertion-complete:InsertedNoSend, exact-marker
+  cleanup and independent empty composer read-back passed. .n41-live-production.log and
+  .n41-live-production.err.log are content-free receipts. Initial extra test-stamp admission caused
+  a pre-write Cancelled refusal; corrected uncancelled fixture did not weaken production guards.
+  A foreground activation refusal was handled by verified native activation, not a safety bypass.
+  Final fixture handback restored foreground/pointer; saved focused-control restoration was unverified.
+- Generated real bitmap/PNG/RTF/Xaml save/write/exact restore passed and the original user clipboard
+	was restored exactly. That fixture used no keys/microphone or Send; no preparation workaround. The later
+  user report accepts one real Mic insertion, not broader microphone or live edit/switch/cancel acceptance.
+- Latest shared-stream activity read:82 package entries/two errors, TimeoutException at16:57:16.237 UTC
+  and IOException at16:57:17.944 UTC. Explicit reconnect at16:57:19.884 UTC; later Cancel acknowledgements
+  prove subsequent communication. Generations1-4 ended Cancelled, the last Idle at17:05:12.788 UTC;
+  later observations remain Idle and Exp80444/controller43436 are responsive. No new errors observed.
+	Generations1/3 also refused DraftNotEmpty; those reads did not observe successful real capture completion.
+  The subsequent user-confirmed Mic insertion is separate evidence recorded above.
+- Synthetic Ctrl+V/Ctrl+A reach the existing WPF Hold-key observer, which has no injected-key filter.
+  Four capture requests occurred during the test windows; individual injected/physical attribution
+  is not logged. No deliberate Mic request was issued, but actual audio capture cannot be excluded.
+  Do not repeat synthetic keys with the capture frontend enabled or claim these prove microphone acceptance.
+- Saved scripts\agent\Invoke-SyntheticInsertionProbe.ps1 reproduces the synthetic production path.
+  Its core live path passed; PowerShell syntax/embedded C# compile pass, and its conservative unresolved
+	clipboard retention branch is unexecuted. The new -CaptureHotkeyDisabled prerequisite refuses before
+  process/UI access when omitted (verified); caller must actually disable capture/hotkey handling first,
+  hold the input lock, wait for quiet and verify an empty focused Exp composer. No guarded live rerun.
+  Each listed mutating run needs fresh approval. No reinstall needed for the documentation/probe guard.
+- Preserve previous build receipts, dirty instructions/graphs/dependencies and unrelated work.
+
+## Previous40 repair and verification
+
+- User resumed live microphone testing and explicitly requested both fixes. In39, transcription
+  finished but insertion refused; it was not a hung transcription. Passive UIA observed composer
+  Edit -> Mic Button keyboard focus, followed by FocusLost. PillHost did not take focus in that
+  attempt. Later Ctrl attempts instead refused ClipboardUnsupportedFormats; format names only
+  confirmed Bitmap, PNG and cloud/history flags. No clipboard contents were inspected.
+- Source40 handles owned Mic preview mouse events before ButtonBase focus handling, retains
+  keyboard accessibility and existing capture/cancellation, and maps failed insertion to
+  RecoveryPending rather than the misleading ClipboardFailed. Shared native image save/restore
+  preserves round-tripping24/32-bit bitmap, PNG and metadata under64-format/16-MiB bounds,
+  owner/sequence/original-data guards and single-use restore. Uncertain ownership retains the
+  original and blocks further transient writes; only verified restore or a verified newer
+  non-null external owner permits clearing it. Unsupported formats remain refused.
+- No-deploy IDE/isolated solution and standalone helper builds pass. Five focused routes pass
+  3,567 assertions: Mic430, insertion/recovery302, recovery/paste178, paste439 and provider2218.
+  Fakes/generated GDI only; no desktop clipboard, microphone or live chat. The SDK resolver,
+  misplaced test method and resource-count assertion issues were corrected; every created port
+  disposal and opened-lock closure is checked independently. No production lease leak was found.
+  The730,482-byte40 package passes payload/version/hash verification. No full40 sweep/live acceptance.
+- Frozen build: .n40-o99; owned build/test temp: .n40-t99. Receipts: .n40-build.log,
+  .n40-smoke-build.log, .n40-tests-build.log, .n40-mic-r.log, .n40-insertion-r.log,
+  .n40-clipboard-r.log, .n40-paste-r.log, .n40-provider-r.log and .n40-package.log.
+- User confirmed recovery handled and approved one Exp-only replacement/controller restart.
+  Official uninstall98660/install29116/configuration116600 each exited0; all four installed40
+  payload hashes match in Extensions\mwxpkwgr.xpz. The install took several minutes; its owned
+  PID had no visible dialog. Old Exp96424/controller90952/pill114532 are retired; attached exit
+  codes were unavailable and are not claimed zero. Seven shared preference entries are unchanged.
+- New Exp70128 is responsive (HWND0x451562); controller68464 runs from .n40-o99 with owner70128,
+  the same in-place engine/base model, insertion on and no Send. No watcher was running before
+  shutdown; none was started for this scoped Mic retest. Diagnostic folder:
+  %TEMP%\vcv-session-20261127-203228. Added receipts: .n40-install.log,
+  .n40-installed-hashes.log and .n40-start.log. Shared hash receipt is the session artifact
+  files\dictation40-shared-preferences.csv. Replacement/restart approvals are consumed.
+- Next: user opens Copilot Chat; the Mic is not yet found in the new main-window UIA scope.
+  Test Mic in an empty composer, then clear the test draft and test the configured Ctrl key
+  with an image clipboard. No agent recording/clipboard mutation/Send occurred. Actual focus
+  preservation, desktop clipboard restoration and insertion remain live acceptance gates.
+  Do not read transcripts, clear the user's clipboard or reuse retired runtime IDs.
+- Latest39 receipt checked here is the 15-assertion payload guard, not a full sweep. Last recorded
+  full sweep is32:60 routes/16,315 assertions, with BOM-free child stdin. Native1170,
+  accessibility83, playback232 and settings690 pass on32. No Reader TextPattern/Narrator live
+  acceptance or broader auto-read/meeting-audio acceptance is inferred.
+- Source32 regenerates text providers on each document change, fixing the reviewed TextSelection
+  subscription lifetime. The user approved an external UIA auto-read watcher and mic launcher;
+  completion remains heuristic, Detailed-only, never authoritative native proof.
+- Meeting-aware Reader audio (36) and34-35 mic theme/terminal-pill/UIA deadline fixes are existing
+  dirty work, not changes made in this repair. Preserve them. Do not repeat the accepted30
+  copied-reply/playback/close/retained-silent-reopen workflow.
+- Native completed-reply capture, admitted policy Send, automatic pill watcher and remaining
+  accessibility/hardware/release gates remain open. No acceptance rows or dashboard refresh are
+  claimed. Last dashboard:92/113 complete,16 in progress,two blocked,three open.
+- This repair changes Mic wiring, capture terminal mapping, their tests, source manifest and
+  directly related docs, plus the clipboard implementation/tests. Protected instructions,
+  graph/dependency JSON, earlier dirty work and retained artifacts remain untouched.
+- Graph lookup found no insertion symbols; source fallback was used without regenerating graphs.
+
+## Historical accepted30 baseline
+
+Committed/installed candidate:0.5.30, explicit copied-reply reading plus29's diagnostic/28's shortcut defaults.
 No-deploy solution build passes after correcting the initial command-method placement. Focused
 actual-DLL native Reader route passes1,164 assertions; standalone Reader passes320 assertions/seven
 progress mappings with speech suppressed. No full-suite rerun. The approved official30 Exp-only
@@ -63,7 +654,7 @@ Old audible Exp41552 closed exit0/no children/seven unchanged hashes; its IDs ar
 Main installation remains the user's final action; no push.
 Protected instruction/graph/dependency/speech artifacts and frozen0.5.16 evidence are untouched.
 
-## Current focus: approved manual copied reply -> native Reader -> external speech
+## Accepted manual copied-reply milestone (30)
 
 - Candidate30 adds View > Other Windows > Read copied reply (Preview), command0x0102 with no
   shortcut. It deliberately reads Unicode clipboard text once; validates100,000 UTF-16 units,
@@ -93,8 +684,8 @@ Protected instruction/graph/dependency/speech artifacts and frozen0.5.16 evidenc
   commit at21:28. The refresh completed once:92/113 complete,16 in progress, two blocked and three
   open; updated Phase 6 wording now includes manual30 acceptance without promoting native capture.
   Reviewed29/30 source/tests/docs/launcher changes form this checkpoint; protected dirty files/
-  artifacts stay excluded. Next: agree the next delivery milestone rather than resume unbounded
-  API research or repeat accepted checks. No new Send, full sweep, push or main installation.
+	artifacts stay excluded. This milestone was committed locally asdac0351. Current implementation
+  and deferred final testing are recorded above. No new Send, full sweep, push or main installation.
   Exp was left open; final
   closed-log/shutdown evidence and automatic native completion remain separate release gates.
 - README, plan, code summary, key flows and design decision updated; checklist counts remain

@@ -141,6 +141,9 @@ internal sealed class PillMeasurementCache
     private readonly object gate = new object();
     private PillChatMeasurement? current;
     private long stamp;
+    // The last measurement that actually succeeded, kept even after a later read fails or takes too long.
+    private PillChatMeasurement? lastGood;
+    private long lastGoodStamp;
 
     internal void Set(PillChatMeasurement? measurement, long now)
     {
@@ -148,6 +151,26 @@ internal sealed class PillMeasurementCache
         {
             current = measurement;
             stamp = now;
+            if (measurement != null) { lastGood = measurement; lastGoodStamp = now; }
+        }
+    }
+
+    // Reading the chat through UI Automation takes seconds on a busy machine, so a strict 1.5 s age hides the pill between reads (it
+    // appeared late and vanished while recording). This returns the current measurement while it is fresh enough, and otherwise the
+    // last good one for a further grace period, so a slow or failed read does not remove the pill. A measurement that is older than
+    // the grace period counts as none. The layout of the chat rarely changes within seconds, and any new successful read replaces it.
+    internal PillChatMeasurement? GetOrRecent(long now, long freshMilliseconds, long graceMilliseconds)
+    {
+        lock (gate)
+        {
+            if (current != null)
+            {
+                long age = now - stamp;
+                if (age >= 0 && age <= freshMilliseconds) return current;
+            }
+            if (lastGood == null) return null;
+            long goodAge = now - lastGoodStamp;
+            return goodAge < 0 || goodAge > graceMilliseconds ? null : lastGood;
         }
     }
 

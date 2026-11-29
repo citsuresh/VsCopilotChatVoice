@@ -21,6 +21,13 @@ internal sealed class ChatMetadataBridge : IDisposable
     private readonly DispatcherTimer timer;
     private readonly Action<string> report;
     private bool disposed;
+    private List<FrameworkElement>? cachedRoots;
+    private DateTime cachedAt = DateTime.MinValue;
+
+    // How long the discovered chat roots are reused instead of walking every window again. Zero (the default) always walks. Delivery makes
+    // several captures in a row for one reply; a short lifetime avoids repeating the full window walk each time. A cached root that is no
+    // longer visible always forces a new walk.
+    internal TimeSpan RootCacheLifetime { get; set; } = TimeSpan.Zero;
 
     internal Guid InstanceId => server.InstanceId;
 
@@ -50,13 +57,44 @@ internal sealed class ChatMetadataBridge : IDisposable
         timer.Start();
     }
 
+    internal static string DescribeMissingTarget(ChatBridgePoc.ProbeSnapshot probe)
+    {
+        string[] contexts = probe.Controls
+            .Where(control => control.Type.EndsWith(".ChatSessionList", StringComparison.Ordinal))
+            .Select(control => control.ContextType).Distinct(StringComparer.Ordinal).OrderBy(type => type, StringComparer.Ordinal).ToArray();
+        return "Metadata bridge: no supported chat target; visible session lists=" + contexts.Length +
+            (contexts.Length == 0 ? " (chat panel not visible or not found)" : " with view models " + string.Join(", ", contexts)) +
+            "; supported view model HarnessSessionViewModel.";
+    }
+
+    // Whether the chat is responding right now, from the observation already attached to this chat root; null when it is not being observed
+    // yet (the first CaptureAsync for the root attaches it) or its state is unknown. A cheap, synchronous read for the UI thread.
+    internal bool? TryGetResponding(FrameworkElement root)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        return observations.TryGetValue(root, out ChatTargetObservation? observation) ? observation.Snapshot().IsResponding : null;
+    }
+
     internal async Task<BridgeTarget[]> CaptureAsync(CancellationToken cancellation, Action<Exception> reportError)
     {
         await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(cancellation);
         cancellation.ThrowIfCancellationRequested();
         if (disposed) throw new ObjectDisposedException(nameof(ChatMetadataBridge));
-        List<FrameworkElement> roots = ChatBridgePoc.Inspect(Application.Current.Windows.Cast<Window>()).NativeTargets;
+        ChatBridgePoc.ProbeSnapshot? probe = null;
+        List<FrameworkElement> roots;
+        if (RootCacheLifetime > TimeSpan.Zero && cachedRoots != null && cachedRoots.Count != 0 &&
+            DateTime.UtcNow - cachedAt < RootCacheLifetime && cachedRoots.All(cached => cached.IsVisible))
+            roots = cachedRoots;
+        else
+        {
+            probe = ChatBridgePoc.Inspect(Application.Current.Windows.Cast<Window>());
+            roots = probe.NativeTargets;
+            cachedRoots = roots; cachedAt = DateTime.UtcNow;
+        }
         if (roots.Count > BridgeProtocol.MaxTargets) throw new InvalidDataException("Metadata target capacity exceeded.");
+        // Content-free: when no supported chat binds, name the visible session-list view-model types so a live retest can
+        // tell an unsupported chat backend from a hidden panel. No properties, identities or text are reported.
+        if (roots.Count == 0 && probe != null) report(DescribeMissingTarget(probe));
         foreach (FrameworkElement missing in observations.Keys.Where(r => !roots.Contains(r)).ToArray()) Retire(missing);
         var targets = new List<BridgeTarget>();
         foreach (FrameworkElement root in roots)

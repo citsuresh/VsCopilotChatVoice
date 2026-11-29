@@ -25,6 +25,21 @@ internal sealed class PillHostController
     private readonly Func<PillPlacementInput?> placementSource;
     private readonly Func<PillState, double> widthDipFor;
     private readonly double heightDip;
+    // Size while an interim transcript is shown (0 = not supported by this surface: the preview is then never drawn larger).
+    private readonly double previewWidthDip, previewHeightDip;
+    // Optional content-free diagnostics (state and reason names only), written once per change so a hidden pill can be explained.
+    private readonly Action<string>? trace;
+    private string lastTrace = "";
+    internal const double MinimumShrunkWidthDip = 150;
+    internal const double MinimumListeningWidthDip = 100;
+
+    private void Note(string message)
+    {
+        if (trace == null || message == lastTrace) return;
+        lastTrace = message;
+        try { trace(message); }
+        catch (Exception) { }
+    }
     private PillAppearanceResult appearance;
     // The last requested look, kept so a High Contrast change can be re-resolved without a new style command.
     private string? styleColor;
@@ -38,8 +53,12 @@ internal sealed class PillHostController
 
     internal PillHostController(IPillSurface surface, Func<PillPlacementInput?> placementSource, Func<double> levelSource,
         PillAppearanceResult appearance, Func<PillState, double> widthDipFor, double heightDip,
-        long levelIntervalMilliseconds = PillLevelPoller.DefaultIntervalMilliseconds, Func<PillRect, bool>? boundsCovered = null)
+        long levelIntervalMilliseconds = PillLevelPoller.DefaultIntervalMilliseconds, Func<PillRect, bool>? boundsCovered = null,
+        double previewWidthDip = 0, double previewHeightDip = 0, Action<string>? trace = null)
     {
+        this.trace = trace;
+        this.previewWidthDip = previewWidthDip;
+        this.previewHeightDip = previewHeightDip;
         this.boundsCovered = boundsCovered;
         this.surface = surface ?? throw new ArgumentNullException(nameof(surface));
         this.placementSource = placementSource ?? throw new ArgumentNullException(nameof(placementSource));
@@ -69,8 +88,14 @@ internal sealed class PillHostController
     }
 
     internal bool Transcribing(Guid requestId) => Leave(model.Transcribing(requestId));
+    internal bool Sending(Guid requestId) => Apply(!Faulted && model.Sending(requestId), false);
+    internal bool WaitingForWindow(Guid requestId) => Apply(!Faulted && model.WaitingForWindow(requestId), false);
+    internal bool LimitReached(Guid requestId) => Apply(!Faulted && model.LimitReached(requestId), false);
+    // A newer interim transcript for the Listening request; redrawn without advancing the waveform.
+    internal bool Preview(Guid requestId, string? text) => Apply(!Faulted && model.Preview(requestId, text), false);
     internal bool Committing(Guid requestId) => Leave(model.Committing(requestId));
     internal bool Complete(Guid requestId) => Leave(model.Complete(requestId));
+    internal bool Inserted(Guid requestId) => Leave(model.Inserted(requestId));
     internal bool TranscriptionComplete(Guid requestId, long now) => Leave(model.TranscriptionComplete(requestId, now));
     internal bool Cancel(Guid requestId, long now) => Leave(model.Cancel(requestId, now));
     internal bool Fail(Guid requestId, PillFailure failure, long now) => Leave(model.Fail(requestId, failure, now));
@@ -86,8 +111,10 @@ internal sealed class PillHostController
         bool expired = model.Tick(now);
         bool sampled = poller.Poll(now, out _);
         if (poller.Faulted) return Fault();
-        if (!sampled && !expired) return false;
-        Render(advanceWaveform: sampled);
+        // While the microphone is starting the pill shows an animated dot wave, so it redraws (and advances) on every tick.
+        bool starting = model.Current.State == PillState.Starting;
+        if (!sampled && !expired && !starting) return false;
+        Render(advanceWaveform: sampled || starting);
         return !Faulted;
     }
 
@@ -153,23 +180,34 @@ internal sealed class PillHostController
             if (!current.IsVisible)
             {
                 surface.Hide();
+                Note("pill-idle");
                 return;
             }
             PillPlacementInput? input = placementSource();
             if (input == null)
             {
                 surface.Hide();
+                Note("pill-hidden reason=NoMeasurement state=" + current.State);
                 return;
             }
-            input.PillWidthDip = widthDipFor(current.State);
-            input.PillHeightDip = heightDip;
+            bool preview = current.HasPreview && previewWidthDip > 0 && previewHeightDip > 0;
+            input.PillWidthDip = preview ? Math.Max(previewWidthDip, widthDipFor(current.State)) : widthDipFor(current.State);
+            // Both pills may shrink to a narrow chat panel (the waveform shows fewer bars, a message is trimmed), and below their minimum
+            // they overhang the panel inside the window, so the pill is always visible while an operation is in progress.
+            input.PillMinimumWidthDip = Math.Min(input.PillWidthDip, current.State == PillState.Listening ? MinimumListeningWidthDip : MinimumShrunkWidthDip);
+            input.PillMayOverhang = true;
+            input.PillHeightDip = preview ? Math.Max(previewHeightDip, heightDip) : heightDip;
             PillPlacementResult placement = PillPlacement.Compute(input);
             if (placement.Visible && boundsCovered != null && boundsCovered(placement.Bounds))
             {
                 surface.Hide();
+                Note("pill-hidden reason=Covered state=" + current.State);
                 return;
             }
             surface.Apply(current, placement, appearance, advanceWaveform);
+            string room = " anchorDip=" + (int)(input.Anchor.Width / input.DpiScale);
+            Note(placement.Visible ? "pill-shown state=" + current.State + " widthDip=" + (int)(placement.Bounds.Width / input.DpiScale) + room
+                : "pill-hidden reason=" + placement.Reason + " state=" + current.State + room + " wantedDip=" + (int)input.PillWidthDip);
         }
         catch (Exception)
         {

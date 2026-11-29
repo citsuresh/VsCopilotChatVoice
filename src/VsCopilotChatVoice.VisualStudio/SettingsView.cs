@@ -9,11 +9,13 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Data;
+using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.VisualStudio.PlatformUI;
 using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 using VsCopilotChatVoice.Speech;
+using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.VisualStudio;
 
@@ -33,24 +35,47 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly ComboBox scope = new ComboBox();
     private readonly ComboBox voice = new ComboBox();
     private readonly ComboBox holdKey = new ComboBox();
+    private readonly ComboBox micMode = new ComboBox();
+    private readonly ComboBox recordingSource = new ComboBox();
+    // The Whisper engine and model the user chooses for dictation (machine-wide, so always saved to the Global scope). Dictation is off until
+    // both name valid files.
+    private readonly TextBox transcriptionEngine = new TextBox { MinWidth = 120 };
+    private readonly Button transcriptionEngineBrowse = new Button { Content = "Browse..." };
+    private readonly TextBox transcriptionModel = new TextBox { MinWidth = 120 };
+    private readonly Button transcriptionModelBrowse = new Button { Content = "Browse..." };
+    private readonly TextBlock transcriptionStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+    private bool transcriptionLoading;
+    // Shows the file chooser (title, filter) and returns the chosen path or null. A seam so tests never open a real dialog.
+    internal Func<string, string, string?> PickFile { get; set; } = (title, filter) =>
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true, CheckPathExists = true, Multiselect = false };
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    };
     private readonly ComboBox queuePolicy = new ComboBox();
     private readonly Slider rate = new Slider { Minimum = -10, Maximum = 10, TickFrequency = 1, IsSnapToTickEnabled = true };
     private readonly Slider volume = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true };
     private readonly TextBlock rateValue = NumericValue("Rate value");
     private readonly TextBlock volumeValue = NumericValue("Volume value");
     private readonly CheckBox speaker = new CheckBox { Content = "Enable automatic read-aloud" };
-    private readonly CheckBox concise = new CheckBox { Content = "Prefer Concise when supplied" };
+    private readonly CheckBox autoSend = new CheckBox { Content = "Send after inserting (only when the chat is idle)" };
+    private readonly CheckBox livePreview = new CheckBox { Content = "Show live transcript while recording" };
+    private readonly CheckBox showReader = new CheckBox { Content = "Show the Reader window while reading" };
     private readonly ComboBox audioPolicy = new ComboBox();
     private readonly Slider duckPercent = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true, Value = 25 };
     private readonly TextBlock duckPercentValue = NumericValue("Duck percentage value");
+    private readonly ComboBox meetingAudio = new ComboBox();
+    private readonly Slider meetingDuckPercent = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, IsSnapToTickEnabled = true, Value = 25 };
+    private readonly TextBlock meetingDuckPercentValue = NumericValue("Meeting duck percentage value");
     private readonly ComboBox theme = new ComboBox();
     private readonly Slider fontSize = new Slider { Minimum = 10, Maximum = 28, TickFrequency = 1, IsSnapToTickEnabled = true, Value = 13 };
     private readonly TextBlock fontSizeValue = NumericValue("Reader font size value");
+    private readonly Slider recordLimit = new Slider { Minimum = VoiceOverrides.MinimumRecordLimit, Maximum = VoiceOverrides.MaximumRecordLimit, TickFrequency = 10, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultRecordLimit };
+    private readonly TextBlock recordLimitValue = NumericValue("Maximum recording length value");
     // The listening pill is drawn by the external pill host; these only store its look (#RRGGBB, blank = default).
     private readonly TextBox pillColor = new TextBox { MaxLength = 7 };
     private readonly Slider pillTransparency = new Slider { Minimum = VoiceOverrides.MinimumPillTransparency, Maximum = VoiceOverrides.MaximumPillTransparency, TickFrequency = 5, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultPillTransparency };
     private readonly TextBlock pillTransparencyValue = NumericValue("Pill transparency value");
-    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.Concise, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey, VoiceSetting.QueuePolicy };
+    private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey, VoiceSetting.QueuePolicy, VoiceSetting.MeetingAudio, VoiceSetting.MeetingDuckPercent, VoiceSetting.MicMode, VoiceSetting.AutoSend, VoiceSetting.LivePreview, VoiceSetting.RecordLimit, VoiceSetting.RecordingSource, VoiceSetting.ShowReader };
     private readonly HashSet<VoiceSetting> pendingFields = new HashSet<VoiceSetting>();
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 8, 0, 0) };
     private readonly Button preview = new Button { Content = "Preview", IsEnabled = false };
@@ -101,22 +126,42 @@ internal sealed class SettingsView : UserControl, IDisposable
         stop.Click += (sender, args) => Observe(StopPreviewAsync());
         reset.Click += (sender, args) => { saveTimer.Stop(); Observe(ResetAsync()); };
         audioPolicy.SelectionChanged += (sender, args) => UpdateAudioVisibility();
+        meetingAudio.SelectionChanged += (sender, args) => UpdateMeetingVisibility();
         saveTimer.Tick += (sender, args) => { saveTimer.Stop(); SaveNow(); };
         speaker.Checked += (sender, args) => SaveSpeakerNow();
         speaker.Unchecked += (sender, args) => SaveField(VoiceSetting.SpeakerEnabled);
         speaker.Indeterminate += (sender, args) => SaveField(VoiceSetting.SpeakerEnabled);
-        concise.Checked += (sender, args) => SaveField(VoiceSetting.Concise);
-        concise.Unchecked += (sender, args) => SaveField(VoiceSetting.Concise);
-        concise.Indeterminate += (sender, args) => SaveField(VoiceSetting.Concise);
+        autoSend.Checked += (sender, args) => SaveField(VoiceSetting.AutoSend);
+        autoSend.Unchecked += (sender, args) => SaveField(VoiceSetting.AutoSend);
+        autoSend.Indeterminate += (sender, args) => SaveField(VoiceSetting.AutoSend);
+        livePreview.Checked += (sender, args) => SaveField(VoiceSetting.LivePreview);
+        livePreview.Unchecked += (sender, args) => SaveField(VoiceSetting.LivePreview);
+        livePreview.Indeterminate += (sender, args) => SaveField(VoiceSetting.LivePreview);
+        showReader.Checked += (sender, args) => SaveField(VoiceSetting.ShowReader);
+        showReader.Unchecked += (sender, args) => SaveField(VoiceSetting.ShowReader);
+        showReader.Indeterminate += (sender, args) => SaveField(VoiceSetting.ShowReader);
         voice.SelectionChanged += (sender, args) => SaveField(VoiceSetting.VoiceName);
         holdKey.SelectionChanged += (sender, args) => SaveHoldKey();
+        micMode.SelectionChanged += (sender, args) => SaveMicMode();
+        recordingSource.SelectionChanged += (sender, args) => SaveRecordingSource();
+        transcriptionEngineBrowse.Click += (sender, args) => BrowseTranscription(true);
+        transcriptionModelBrowse.Click += (sender, args) => BrowseTranscription(false);
+        foreach (TextBox box in new[] { transcriptionEngine, transcriptionModel })
+        {
+            TextBox captured = box;
+            captured.LostKeyboardFocus += (sender, args) => SaveTranscription();
+            captured.KeyDown += (sender, args) => { if (args.Key == Key.Enter) SaveTranscription(); };
+        }
         queuePolicy.SelectionChanged += (sender, args) => SaveQueuePolicy();
         audioPolicy.SelectionChanged += (sender, args) => SaveField(VoiceSetting.AudioPolicy);
+        meetingAudio.SelectionChanged += (sender, args) => SaveField(VoiceSetting.MeetingAudio);
         theme.SelectionChanged += (sender, args) => SaveField(VoiceSetting.Theme);
         rate.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.Rate);
         volume.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.Volume);
         duckPercent.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.DuckPercent);
+        meetingDuckPercent.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.MeetingDuckPercent);
         fontSize.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.FontSize);
+        recordLimit.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.RecordLimit);
         pillTransparency.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.PillTransparency);
         pillColor.TextChanged += (sender, args) => ScheduleSave(VoiceSetting.PillColor);
         Loaded += (sender, args) =>
@@ -156,12 +201,17 @@ internal sealed class SettingsView : UserControl, IDisposable
         { status.Text = "Preview cleanup failed."; reportError(error); throw; }
     }
 
-    // Called each time the tool window is shown, because the solution can change while the pane stays open.
+    // The pane survives closing; reload external changes even when its solution has not changed.
     internal void UpdateSolutionPath(string? path)
     {
         if (disposed) return;
-        if (string.Equals(solutionPath, path, StringComparison.OrdinalIgnoreCase)) return;
         FlushPendingSave();
+        if (pendingFields.Count != 0) return;
+        if (string.Equals(solutionPath, path, StringComparison.OrdinalIgnoreCase))
+        {
+            LoadScope();
+            return;
+        }
         solutionPath = path;
         var solutionItem = (ComboBoxItem)scope.Items[1];
         solutionItem.Content = path == null ? "This solution (unavailable)" : "This solution";
@@ -175,7 +225,10 @@ internal sealed class SettingsView : UserControl, IDisposable
         ApplyVisualStudioTheme();
         SetResourceReference(FontFamilyProperty, Microsoft.VisualStudio.Shell.VsFonts.EnvironmentFontFamilyKey);
         SetResourceReference(FontSizeProperty, Microsoft.VisualStudio.Shell.VsFonts.EnvironmentFontSizeKey);
-        var root = new DockPanel { LastChildFill = true };
+        // Keyboard order follows child order, so the scrolling form is added before the footer (Reset last).
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition());
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.SetResourceReference(Panel.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
 
         // Footer: status on the left, Reset on the right. Changes are saved as they are made, like VS Options.
@@ -194,7 +247,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         var footer = new Border { Padding = new Thickness(16, 10, 16, 10), BorderThickness = new Thickness(0, 1, 0, 0), Child = footerGrid };
         footer.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         footer.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
-        DockPanel.SetDock(footer, Dock.Bottom); root.Children.Add(footer);
+        Grid.SetRow(footer, 1);
 
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
         var panel = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
@@ -215,12 +268,18 @@ internal sealed class SettingsView : UserControl, IDisposable
             AutomationProperties.SetName(button, button.Content.ToString());
             voiceButtons.Children.Add(button);
         }
-        var voiceRow = new DockPanel { LastChildFill = true };
-        DockPanel.SetDock(voiceButtons, Dock.Right); voiceRow.Children.Add(voiceButtons); voiceRow.Children.Add(voice);
+        // Voice is added before Preview/Stop so Tab follows the visual left-to-right order.
+        var voiceRow = new Grid();
+        voiceRow.ColumnDefinitions.Add(new ColumnDefinition());
+        voiceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(voiceButtons, 1); voiceRow.Children.Add(voice); voiceRow.Children.Add(voiceButtons);
         AddRow(section, "Voice", voiceRow, voice);
         AddRow(section, "Rate", SliderRow(rate, rateValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture)), rate);
         AddRow(section, "Volume", SliderRow(volume, volumeValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), volume);
-        AddSpanning(section, speaker); AddSpanning(section, concise);
+        SubHeading(section, "Read-aloud");
+        AddSpanning(section, speaker);
+        AddSpanning(section, showReader);
+        showReader.ToolTip = "On by default. Turn it off to keep the Reader window hidden: replies are still read aloud in the background.";
         queuePolicy.Items.Add("Use inherited value");
         queuePolicy.Items.Add("Finish current, then latest");
         queuePolicy.Items.Add("Switch immediately to latest");
@@ -228,18 +287,63 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddRow(section, "New replies", queuePolicy);
         queuePolicy.ToolTip = "Controls subsequent reply playback when automatic read-aloud is enabled. Skipped replies remain in session history; changing this setting does not start speech.";
 
+        section = Section(panel, "Transcription", false);
+        AutomationProperties.SetName(transcriptionEngine, "Whisper engine"); AutomationProperties.SetName(transcriptionModel, "Whisper model");
+        AutomationProperties.SetName(transcriptionEngineBrowse, "Browse for the Whisper engine"); AutomationProperties.SetName(transcriptionModelBrowse, "Browse for the Whisper model");
+        var transcriptionHelp = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6), Text = TranscriptionHelpText };
+        transcriptionHelp.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
+        AutomationProperties.SetName(transcriptionHelp, "How to set up dictation");
+        AddSpanning(section, transcriptionHelp);
+        AddRow(section, "Whisper engine", PathRow(transcriptionEngine, transcriptionEngineBrowse), transcriptionEngine);
+        transcriptionEngine.ToolTip = "The path of the whisper.cpp command-line engine (whisper-cli.exe). Nothing is searched for or downloaded.";
+        AddRow(section, "Whisper model", PathRow(transcriptionModel, transcriptionModelBrowse), transcriptionModel);
+        transcriptionModel.ToolTip = "A whisper.cpp ggml model file (ggml-*.bin), for example ggml-base.en.bin. Larger models are more accurate but slower. Nothing is downloaded.";
+        AddSpanning(section, transcriptionStatus);
+        transcriptionStatus.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
+        AutomationProperties.SetName(transcriptionStatus, "Transcription status");
+        UpdateTranscriptionStatus();
+
         section = Section(panel, "Input gestures", false);
+        SubHeading(section, "Recording");
+        micMode.Items.Add("Use inherited value");
+        micMode.Items.Add("Click-to-toggle (default)");
+        micMode.Items.Add("Hold-to-talk");
+        AddRow(section, "Mic recording mode", micMode);
+        micMode.ToolTip = "Saved immediately for Global, Solution or temporary Window scope. Applies to the next recording from Mic or the recording key without restarting; an active gesture keeps its mode. Toggle uses click/tap to start and click/tap again to stop; Hold uses press and release. Recording sends nothing unless 'Send after inserting' is turned on.";
         holdKey.Items.Add("Use inherited value");
         holdKey.Items.Add("Left Ctrl");
         holdKey.Items.Add("Right Ctrl");
-        AddRow(section, "Hold key", holdKey);
-        holdKey.ToolTip = "Choose Global or Solution scope. Saved immediately; takes effect after Visual Studio restarts, so temporary Window scope cannot change this key. VSCOPILOTCHATVOICE_GESTURE_LEFT=1 forces Left Ctrl. Microphone wiring remains unavailable.";
+        AddRow(section, "Recording key", holdKey);
+        holdKey.ToolTip = "Keyboard alternative to Mic, following the selected recording mode: tap to start/stop in Toggle, or hold and release in Hold. Choose Global or Solution scope. The key choice is saved immediately and takes effect after Visual Studio restarts; temporary Window scope cannot change it. VSCOPILOTCHATVOICE_GESTURE_LEFT=1 forces Left Ctrl.";
         ToolTipService.SetShowOnDisabled(holdKey, true);
+        recordingSource.Items.Add("Use inherited value");
+        recordingSource.Items.Add("Microphone");
+        recordingSource.Items.Add("Computer audio (what you hear)");
+        AddRow(section, "Recording source", recordingSource);
+        recordingSource.ToolTip = "What a recording listens to. Microphone is the default. Computer audio records what the computer is playing through its default playback device, for example a meeting or a video, so only record and share what you are allowed to. Saved immediately for Global, Solution or temporary Window scope and applies to the next recording. While it is on, anything the computer plays during the recording is included, including this extension's own read-aloud voice.";
+        Describe(section, "Microphone, or the sound the computer is playing (a meeting, a video). Applies to the next recording.");
+        AddRow(section, "Maximum recording length", SliderRow(recordLimit, recordLimitValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " s"), recordLimit);
+        Describe(section, "Recording stops by itself at this length, with a beep. What was said is still inserted, but never sent.");
+        SubHeading(section, "After recording");
+        AddSpanning(section, autoSend);
+        Describe(section, "Sends the text to Copilot once it is inserted, only into an empty box while the chat is idle. Off by default.", 26);
+        SubHeading(section, "While recording");
+        AddSpanning(section, livePreview);
+        Describe(section, "Shows a rough transcript on the pill as you speak. Only the final transcript is inserted. Off by default.", 26);
+        recordLimit.ToolTip = "The longest single recording, from 10 seconds to 5 minutes (default 2 minutes). When it is reached the recording stops by itself with a beep and a pill message, the text is transcribed and inserted, and it is never sent automatically, because the sentence may be cut off. Applies to the next recording. Longer recordings take longer to transcribe.";
+        livePreview.ToolTip = "Off by default. When on, the pill shows a rough transcript under the waveform while you speak, refreshed every few seconds. It is only a preview: when you stop, the whole recording is transcribed again and that final text is what gets inserted. The preview uses extra processor time while recording.";
+        autoSend.ToolTip = "Off by default. When on, the dictated text is sent to Copilot right after it is inserted, but only if the composer was empty and the chat is idle. If Copilot is working, or you had already typed something, the text is only inserted and you send it yourself. Steer is never used. Speech recognition can be wrong, so review the risk in Agent mode, where a sent message can run commands.";
 
         section = Section(panel, "Other application audio", false);
         audioPolicy.Items.Add("Off"); audioPolicy.Items.Add("Duck to percentage"); audioPolicy.Items.Add("Suppress while speaking"); audioPolicy.SelectedIndex = 0;
         AddRow(section, "While speaking", audioPolicy);
         AddRow(section, "Duck percentage", SliderRow(duckPercent, duckPercentValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), duckPercent);
+
+        section = Section(panel, "Online meetings", false);
+        meetingAudio.Items.Add("Mute (keep reading silently)"); meetingAudio.Items.Add("Duck to percentage"); meetingAudio.Items.Add("Ignore meetings"); meetingAudio.SelectedIndex = 0;
+        meetingAudio.ToolTip = "A meeting is assumed while another application, such as Teams, Zoom or a browser call, is using the microphone. The Reader keeps reading and highlighting, but its own voice is muted or ducked for each paragraph that starts during the meeting.";
+        AddRow(section, "During a meeting", meetingAudio);
+        AddRow(section, "Meeting duck percentage", SliderRow(meetingDuckPercent, meetingDuckPercentValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), meetingDuckPercent);
 
         section = Section(panel, "Reader appearance", false);
         theme.Items.Add("Follow Visual Studio"); theme.Items.Add("Light"); theme.Items.Add("Dark"); theme.Items.Add("High Contrast (system)"); theme.SelectedIndex = 0;
@@ -257,21 +361,64 @@ internal sealed class SettingsView : UserControl, IDisposable
         var inherited = new TextBlock { Text = "Changes are saved as you make them. Inherited values come from the lower-priority scope. Reset clears overrides for Solution or Window; Global restores built-in defaults.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 0) };
         inherited.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
         panel.Children.Add(inherited);
-        root.Children.Add(scroll); Content = root;
-        LoadScope(); UpdateAudioVisibility();
+        root.Children.Add(scroll); root.Children.Add(footer); Content = root;
+        LoadScope(); UpdateAudioVisibility(); UpdateMeetingVisibility();
     }
 
+    // Multiplies the inherited font size, so headings stay relative to the Visual Studio environment font like the Options page.
+    private sealed class ScaleConverter : System.Windows.Data.IValueConverter
+    {
+        private readonly double factor;
+        internal ScaleConverter(double factor) => this.factor = factor;
+        public object Convert(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) =>
+            value is double size ? Math.Round(size * factor, 1) : value;
+        public object ConvertBack(object value, Type targetType, object parameter, System.Globalization.CultureInfo culture) => throw new NotSupportedException();
+    }
+
+    private static void ScaleFont(TextBlock text, double factor) =>
+        text.SetBinding(TextBlock.FontSizeProperty, new System.Windows.Data.Binding("FontSize")
+        {
+            RelativeSource = new System.Windows.Data.RelativeSource(System.Windows.Data.RelativeSourceMode.FindAncestor, typeof(SettingsView), 1),
+            Converter = new ScaleConverter(factor),
+        });
+
+    // A section: a larger heading with a rule, then its settings indented behind an accent bar (the theme's accent, as in Options).
     private static Grid Section(Panel host, string title, bool first)
     {
-        var header = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, first ? 0 : 20, 0, 4) };
+        var header = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, first ? 0 : 26, 0, 4) };
+        ScaleFont(header, 1.45);
         header.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
-        var rule = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 8) };
+        var rule = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 10) };
         rule.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(170) });
         grid.ColumnDefinitions.Add(new ColumnDefinition());
-        host.Children.Add(header); host.Children.Add(rule); host.Children.Add(grid);
+        var group = new Border { BorderThickness = new Thickness(2, 0, 0, 0), Padding = new Thickness(14, 2, 0, 2), Margin = new Thickness(4, 0, 0, 0), Child = grid };
+        group.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.MainWindowActiveDefaultBorderBrushKey);
+        host.Children.Add(header); host.Children.Add(rule); host.Children.Add(group);
         return grid;
+    }
+
+    // A bold label that starts a sub-group inside a section. It is plain text, so it never takes focus and does not change Tab order.
+    private static void SubHeading(Grid grid, string title)
+    {
+        int row = grid.RowDefinitions.Count;
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var text = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, row == 0 ? 0 : 14, 0, 2) };
+        text.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.ToolWindowTextBrushKey);
+        Grid.SetRow(text, row); Grid.SetColumnSpan(text, 2);
+        grid.Children.Add(text);
+    }
+
+    // A dimmed explanation under a setting, like the descriptions on the Options page (the full text stays in the tooltip too).
+    private static void Describe(Grid grid, string text, double indent = 0)
+    {
+        int row = grid.RowDefinitions.Count;
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(indent, 0, 0, 6) };
+        block.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
+        Grid.SetRow(block, row); Grid.SetColumnSpan(block, 2);
+        grid.Children.Add(block);
     }
 
     private static void AddRow(Grid grid, string label, FrameworkElement control, FrameworkElement? named = null)
@@ -305,6 +452,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         Resources[typeof(ComboBoxItem)] = VsThemedStyles.ComboBoxItem();
         Resources[typeof(CheckBox)] = VsThemedStyles.CheckBox();
         Resources[typeof(Slider)] = VsThemedStyles.Slider();
+        Resources[typeof(TextBox)] = VsThemedStyles.TextBox();
     }
 
     private static TextBlock NumericValue(string name)
@@ -334,7 +482,6 @@ internal sealed class SettingsView : UserControl, IDisposable
         if (unavailableVoiceName != null && string.Equals(selectedVoice, unavailableVoiceName + " (unavailable)", StringComparison.Ordinal)) selectedVoice = unavailableVoiceName;
         if (string.IsNullOrWhiteSpace(selectedVoice) || selectedVoice == "Use inherited value") selectedVoice = null;
         return new VoiceOverrides(speaker.IsThreeState && speaker.IsChecked == null ? null : speaker.IsChecked == true,
-            concise.IsThreeState && concise.IsChecked == null ? null : concise.IsChecked == true,
             selectedVoice,
             Preserve(loadedOverrides.Rate, (int)rate.Value, inheritedValues.Rate.Value),
             Preserve(loadedOverrides.Volume, (int)volume.Value, inheritedValues.Volume.Value),
@@ -344,8 +491,34 @@ internal sealed class SettingsView : UserControl, IDisposable
             Preserve(loadedOverrides.FontSize, (int)fontSize.Value, inheritedValues.FontSize.Value),
             CurrentPillColor(out inputNotice),
             Preserve(loadedOverrides.PillTransparency, (int)pillTransparency.Value, inheritedValues.PillTransparency.Value),
-            CurrentHoldKey(), CurrentQueuePolicy());
+            CurrentHoldKey(), CurrentQueuePolicy(),
+            Preserve(loadedOverrides.MeetingAudio, meetingAudio.SelectedIndex, inheritedValues.MeetingAudio.Value),
+            Preserve(loadedOverrides.MeetingDuckPercent, (int)meetingDuckPercent.Value, inheritedValues.MeetingDuckPercent.Value),
+            CurrentMicMode(),
+            // (recording source is the last constructor argument, below)
+            autoSend.IsThreeState && autoSend.IsChecked == null ? null : autoSend.IsChecked == true,
+            livePreview.IsThreeState && livePreview.IsChecked == null ? null : livePreview.IsChecked == true,
+            Preserve(loadedOverrides.RecordLimit, (int)recordLimit.Value, inheritedValues.RecordLimit.Value),
+            CurrentRecordingSource(),
+            showReader: showReader.IsThreeState && showReader.IsChecked == null ? null : showReader.IsChecked == true);
     }
+
+    private RecordingSource? CurrentRecordingSource() => recordingSource.SelectedIndex switch
+    {
+        1 => RecordingSource.Microphone,
+        2 => RecordingSource.ComputerAudio,
+        _ => (RecordingSource?)null,
+    };
+
+    private static string RecordingSourceLabel(RecordingSource value) => value == RecordingSource.Microphone ? "Microphone (default)" : "Computer audio";
+
+    private MicRecordingMode? CurrentMicMode() => micMode.SelectedIndex switch
+    {
+        0 => null,
+        1 => MicRecordingMode.Toggle,
+        2 => MicRecordingMode.Hold,
+        _ => throw new InvalidOperationException("Select a Mic recording mode or use the inherited value.")
+    };
 
     private VoiceReplyQueuePolicy? CurrentQueuePolicy() => queuePolicy.SelectedIndex switch
     {
@@ -409,7 +582,7 @@ internal sealed class SettingsView : UserControl, IDisposable
             loadedOverrides = selected;
             ApplyOverrideControls(selected);
             EffectiveVoiceSettings effective = store.Load(solutionPath, windowOverrides);
-            status.Text = "Effective values: voice " + Origin(effective.VoiceName.Origin) + ", rate " + Origin(effective.Rate.Origin) + ", volume " + Origin(effective.Volume.Origin) + ", Speaker " + (effective.SpeakerEnabled.Value ? "On" : "Off") + " (" + Origin(effective.SpeakerEnabled.Origin) + "), new replies " + QueuePolicyLabel(effective.QueuePolicy.Value) + " (" + Origin(effective.QueuePolicy.Origin) + ").";
+            status.Text = "Effective values: voice " + Origin(effective.VoiceName.Origin) + ", rate " + Origin(effective.Rate.Origin) + ", volume " + Origin(effective.Volume.Origin) + ", Speaker " + (effective.SpeakerEnabled.Value ? "On" : "Off") + " (" + Origin(effective.SpeakerEnabled.Origin) + "), new replies " + QueuePolicyLabel(effective.QueuePolicy.Value) + " (" + Origin(effective.QueuePolicy.Origin) + "), Mic " + MicModeLabel(effective.MicMode.Value) + " (" + Origin(effective.MicMode.Origin) + "), send after inserting " + (effective.AutoSend.Value ? "On" : "Off") + " (" + Origin(effective.AutoSend.Origin) + "), live transcript " + (effective.LivePreview.Value ? "On" : "Off") + " (" + Origin(effective.LivePreview.Origin) + ").";
             return true;
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException)
@@ -420,18 +593,29 @@ internal sealed class SettingsView : UserControl, IDisposable
     private void ApplyOverrideControls(VoiceOverrides selected)
     {
         speaker.IsThreeState = true; speaker.IsChecked = selected.SpeakerEnabled;
-        concise.IsThreeState = true; concise.IsChecked = selected.Concise;
         // Inherited (unset) boxes show the value they inherit, dimmed, instead of an ambiguous mark.
         speaker.Tag = inheritedValues.SpeakerEnabled.Value ? "On" : "Off";
-        concise.Tag = inheritedValues.Concise.Value ? "On" : "Off";
-        speaker.ToolTip = concise.ToolTip = "Dimmed means the value is inherited. Click to override it.";
+        autoSend.IsThreeState = true; autoSend.IsChecked = selected.AutoSend;
+        autoSend.Tag = inheritedValues.AutoSend.Value ? "On" : "Off";
+        livePreview.IsThreeState = true; livePreview.IsChecked = selected.LivePreview;
+        showReader.IsThreeState = true; showReader.IsChecked = selected.ShowReader;
+        showReader.Tag = inheritedValues.ShowReader.Value ? "On" : "Off";
+        livePreview.Tag = inheritedValues.LivePreview.Value ? "On" : "Off";
+        recordLimit.Value = selected.RecordLimit ?? inheritedValues.RecordLimit.Value;
+        speaker.ToolTip = "Dimmed means the value is inherited. Click to override it.";
         holdKey.Items[0] = "Use inherited value (" + (inheritedValues.HoldKey.Value == HoldGestureKey.LeftCtrl ? "Left Ctrl" : "Right Ctrl") + ")";
         holdKey.IsEnabled = SelectedScope != SettingsEditScope.Window;
         holdKey.SelectedIndex = selected.HoldKey.HasValue ? (int)selected.HoldKey.Value + 1 : 0;
+        micMode.Items[0] = "Use inherited value (" + MicModeLabel(inheritedValues.MicMode.Value) + ")";
+        micMode.SelectedIndex = selected.MicMode.HasValue ? (int)selected.MicMode.Value + 1 : 0;
+        LoadTranscriptionFromGlobal();
+        recordingSource.Items[0] = "Use inherited value (" + RecordingSourceLabel(inheritedValues.RecordingSource.Value) + ")";
+        recordingSource.SelectedIndex = selected.RecordingSource.HasValue ? (int)selected.RecordingSource.Value + 1 : 0;
         queuePolicy.Items[0] = "Use inherited value (" + QueuePolicyLabel(inheritedValues.QueuePolicy.Value) + ")";
         queuePolicy.SelectedIndex = selected.QueuePolicy.HasValue ? (int)selected.QueuePolicy.Value + 1 : 0;
         rate.Value = selected.Rate ?? 0; volume.Value = selected.Volume ?? 100;
         audioPolicy.SelectedIndex = selected.AudioPolicy ?? 0; duckPercent.Value = selected.DuckPercent ?? 25;
+        meetingAudio.SelectedIndex = selected.MeetingAudio ?? inheritedValues.MeetingAudio.Value; meetingDuckPercent.Value = selected.MeetingDuckPercent ?? inheritedValues.MeetingDuckPercent.Value;
         theme.SelectedIndex = selected.Theme ?? 0; fontSize.Value = selected.FontSize ?? 13;
         pillColor.Text = selected.PillColor ?? ""; pillTransparency.Value = selected.PillTransparency ?? inheritedValues.PillTransparency.Value;
         unavailableVoiceName = null;
@@ -442,6 +626,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     }
 
     private static string Origin(SettingOrigin origin) => origin == SettingOrigin.BuiltIn ? "built-in" : origin.ToString().ToLowerInvariant() + " override";
+
+    private static string MicModeLabel(MicRecordingMode value) => value == MicRecordingMode.Toggle ? "Click-to-toggle (default)" : "Hold-to-talk";
 
     private static string QueuePolicyLabel(VoiceReplyQueuePolicy value) => value switch
     {
@@ -514,10 +700,10 @@ internal sealed class SettingsView : UserControl, IDisposable
             }
             loadedOverrides = patch.Apply(loadedOverrides);
             settingsChanged();
-            status.Text = "Hold key saved to " + scope.Text + ". Restart Visual Studio to apply it.";
+            status.Text = "Recording key saved to " + scope.Text + ". Restart Visual Studio to apply it.";
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
-        { status.Text = "Hold key was not saved: " + ex.Message; reportError(ex); }
+        { status.Text = "Recording key was not saved: " + ex.Message; reportError(ex); }
     }
 
     private void SaveQueuePolicy()
@@ -539,6 +725,131 @@ internal sealed class SettingsView : UserControl, IDisposable
         }
         catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
         { status.Text = "Reply queue policy was not saved: " + ex.Message; reportError(ex); }
+    }
+
+    // A path box with its Browse button, in tab order: the box first, then the button.
+    private static Grid PathRow(TextBox box, Button browse)
+    {
+        var row = new Grid();
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        browse.Margin = new Thickness(8, 0, 0, 0); browse.MinWidth = 76; browse.Padding = new Thickness(10, 2, 10, 2);
+        Grid.SetColumn(browse, 1);
+        row.Children.Add(box); row.Children.Add(browse);
+        return row;
+    }
+
+    // Shown above the two boxes so a user who has never used whisper.cpp knows which files to pick.
+    internal const string TranscriptionHelpText =
+        "Dictation uses whisper.cpp, which runs on this computer; nothing is uploaded. You need two files:" + "\n" +
+        "\u2022 Engine: whisper-cli.exe, the command-line program in the whisper.cpp download (usually in a Release folder). " +
+        "The other programs there, such as whisper-server.exe, bench.exe or quantize.exe, are not the right one." + "\n" +
+        "\u2022 Model: a ggml-*.bin file, for example ggml-base.en.bin (English, small and fast) or ggml-small.en.bin (more accurate, slower)." + "\n" +
+        "The program is published at github.com/ggml-org/whisper.cpp and the models at huggingface.co/ggerganov/whisper.cpp. " +
+        "Dictation stays off until both files are chosen.";
+    internal const string EngineFileName = "whisper-cli.exe";
+
+    // The result of the checks plus a plain warning when the chosen program is not named like the Whisper command-line program.
+    internal static string TranscriptionStatusText(string engine, string model)
+    {
+        string message = TranscriptionSetup.Evaluate(engine, model).Message;
+        if (engine.Length != 0 && !string.Equals(System.IO.Path.GetFileName(engine), EngineFileName, StringComparison.OrdinalIgnoreCase))
+            message += " Note: the engine file is named \"" + System.IO.Path.GetFileName(engine) + "\"; the Whisper command-line program is normally named " + EngineFileName + ".";
+        return message;
+    }
+
+    private void UpdateTranscriptionStatus() =>
+        transcriptionStatus.Text = TranscriptionStatusText(transcriptionEngine.Text.Trim(), transcriptionModel.Text.Trim());
+
+    private void BrowseTranscription(bool engine)
+    {
+        if (disposed) return;
+        string? chosen = engine
+            ? PickFile("Choose whisper-cli.exe (the Whisper command-line program)", "Whisper command-line program (whisper-cli.exe)|whisper-cli.exe|Other programs (*.exe)|*.exe")
+            : PickFile("Choose a Whisper model file (ggml-*.bin, for example ggml-base.en.bin)", "Whisper models (ggml-*.bin)|ggml-*.bin|All files (*.*)|*.*");
+        if (string.IsNullOrEmpty(chosen)) return;
+        (engine ? transcriptionEngine : transcriptionModel).Text = chosen!;
+        SaveTranscription();
+    }
+
+    // Saves both chosen files to the Global scope (they belong to the machine, whichever scope is being edited) and refreshes the runtime so the
+    // Mic comes on as soon as both are valid. An empty box clears that choice. A text that is not a sane path is refused with a message.
+    internal void SaveTranscription()
+    {
+        if (disposed || loading || transcriptionLoading) return;
+        string engineText = transcriptionEngine.Text.Trim(), modelText = transcriptionModel.Text.Trim();
+        UpdateTranscriptionStatus();
+        foreach (string text in new[] { engineText, modelText })
+            if (text.Length != 0 && !VoiceOverrides.IsTranscriptionPath(text))
+            { status.Text = "A transcription path must be a plain file path (no quotes or control characters)."; return; }
+        try
+        {
+            VoiceOverrides saved = store.ReadGlobal().Values;
+            if ((saved.TranscriptionEngine ?? "") == engineText && (saved.TranscriptionModel ?? "") == modelText) return;
+            var patch = new VoiceSettingsPatch(new VoiceOverrides(transcriptionEngine: engineText.Length == 0 ? null : engineText,
+                transcriptionModel: modelText.Length == 0 ? null : modelText), new[] { VoiceSetting.TranscriptionEngine, VoiceSetting.TranscriptionModel });
+            store.UpdateGlobal(patch);
+            settingsChanged();
+            status.Text = "Transcription choice saved. " + TranscriptionStatusText(engineText, modelText);
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
+        { status.Text = "The transcription choice was not saved: " + ex.Message; reportError(ex); }
+    }
+
+    private void LoadTranscriptionFromGlobal()
+    {
+        try
+        {
+            VoiceOverrides saved = store.PeekGlobal().Values;
+            transcriptionLoading = true;
+            transcriptionEngine.Text = saved.TranscriptionEngine ?? "";
+            transcriptionModel.Text = saved.TranscriptionModel ?? "";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException) { }
+        finally { transcriptionLoading = false; }
+        UpdateTranscriptionStatus();
+    }
+
+    private void SaveRecordingSource()
+    {
+        if (disposed || loading) return;
+        try
+        {
+            var patch = new VoiceSettingsPatch(new VoiceOverrides(recordingSource: CurrentRecordingSource()), new[] { VoiceSetting.RecordingSource });
+            if (SelectedScope == SettingsEditScope.Global) store.UpdateGlobal(patch);
+            else if (SelectedScope == SettingsEditScope.Solution)
+            {
+                if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be saved.");
+                store.UpdateSolution(solutionPath, patch);
+            }
+            else setWindowOverrides(patch.Apply(windowOverrides));
+            loadedOverrides = patch.Apply(loadedOverrides);
+            settingsChanged();
+            status.Text = "Recording source saved to " + scope.Text + ". Applies to the next recording.";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
+        { status.Text = "Recording source was not saved: " + ex.Message; reportError(ex); }
+    }
+
+    private void SaveMicMode()
+    {
+        if (disposed || loading) return;
+        try
+        {
+            var patch = new VoiceSettingsPatch(new VoiceOverrides(micMode: CurrentMicMode()), new[] { VoiceSetting.MicMode });
+            if (SelectedScope == SettingsEditScope.Global) store.UpdateGlobal(patch);
+            else if (SelectedScope == SettingsEditScope.Solution)
+            {
+                if (solutionPath == null) throw new InvalidOperationException("No solution is open; solution settings cannot be saved.");
+                store.UpdateSolution(solutionPath, patch);
+            }
+            else setWindowOverrides(patch.Apply(windowOverrides));
+            loadedOverrides = patch.Apply(loadedOverrides);
+            settingsChanged();
+            status.Text = "Mic recording mode saved to " + scope.Text + ". Applies to the next recording from Mic or the recording key; an active gesture keeps its mode.";
+        }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is TimeoutException || ex is InvalidOperationException)
+        { status.Text = "Mic recording mode was not saved: " + ex.Message; reportError(ex); }
     }
 
     private Task SaveAsync() => SaveSettingsAsync(false);
@@ -675,11 +986,14 @@ internal sealed class SettingsView : UserControl, IDisposable
 
     private void UpdateAudioVisibility() => duckPercent.IsEnabled = audioPolicy.SelectedIndex == 1;
 
+    private void UpdateMeetingVisibility() => meetingDuckPercent.IsEnabled = meetingAudio.SelectedIndex == 1;
+
     private void ApplyRuntimePresentationSettings()
     {
         EffectiveVoiceSettings effective = store.Load(solutionPath, windowOverrides);
         VoiceRuntimeSettings.SetAppearance(new VoiceAppearanceSettings(effective.Theme.Value, effective.FontSize.Value));
         ApplyRuntimeAudioSettings((OtherAudioPolicy)effective.AudioPolicy.Value, effective.DuckPercent.Value);
+        VoiceRuntimeSettings.SetMeetingAudio(new MeetingAudioSettings((MeetingAudioMode)effective.MeetingAudio.Value, effective.MeetingDuckPercent.Value));
     }
 
     private static void ApplyRuntimeAudioSettings(OtherAudioPolicy policy, int percent) =>

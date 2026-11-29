@@ -231,7 +231,8 @@ internal static class InputPillIsolationRegressionTests
                 harness.Expect(InputMessageKind.Stopped); harness.Expect(InputMessageKind.Cancelled);
                 Check(harness.Failures.IsEmpty, "A short recording failed instead of ending cleanly (" + pill + "/" + phase + ").");
                 Check(!File.Exists(EnginePid(root)), "A short recording started the engine (" + pill + "/" + phase + ").");
-                Check(harness.Traces.Contains("capture-terminal generation=1 terminal=Cancelled reason=TooShort"), "The short-recording reason was not traced.");
+                Check(harness.Traces.Contains("capture-terminal generation=1 terminal=Cancelled reason=TooShort pillFailure=None"),
+                    "The exact short-recording terminal was not traced (" + pill + "/" + phase + "): " + string.Join("; ", harness.Traces));
                 Wait(() => harness.Recordings.All(recording => !File.Exists(recording.WavePath)), "A short recording left its WAV.");
                 if (pill)
                 {

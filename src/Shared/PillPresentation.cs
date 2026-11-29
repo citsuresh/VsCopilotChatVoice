@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Globalization;
+using System.Text;
 
 namespace VsCopilotChatVoice.Pill;
 
@@ -15,15 +16,24 @@ internal enum PillState { Hidden, Starting, Listening, Transcribing, Committing,
 internal enum PillFailure
 {
     None, Silence, NoRecognizedText, Timeout, ModelInvalid, ModelMissing, DeviceLost, WorkerFailure,
-    RecordingBusy, ReadAloudActive, ChatResponding, OutputTooLarge, ClipboardFailed, TooShort,
+    RecordingBusy, ReadAloudActive, ChatResponding, OutputTooLarge, ClipboardFailed, TooShort, RecoveryPending,
+    // The start handshake failed (for example the chat took too long to prepare), so no recording began.
+    StartFailed,
+    // No usable Whisper engine and model are chosen in Settings, so dictation cannot start.
+    NotConfigured,
 }
 
 internal enum PillHint { None, ReleaseToStop, PressToStop }
 
 internal sealed class PillPresentation
 {
-    internal PillPresentation(PillState state, PillFailure failure, Guid requestId, double level, PillHint hint, long expiresAtMilliseconds)
+    internal PillPresentation(PillState state, PillFailure failure, Guid requestId, double level, PillHint hint, long expiresAtMilliseconds,
+        string? preview = null, bool limitReached = false, bool waitingForWindow = false, bool sending = false)
     {
+        Preview = preview ?? string.Empty;
+        Sending = sending;
+        LimitReached = limitReached;
+        WaitingForWindow = waitingForWindow;
         State = state;
         Failure = failure;
         RequestId = requestId;
@@ -40,6 +50,16 @@ internal sealed class PillPresentation
     internal PillHint Hint { get; }
     // Monotonic expiry of a notice; long.MaxValue for states that persist until the operation ends.
     internal long ExpiresAtMilliseconds { get; }
+    // The interim (live) transcript shown under the waveform while Listening, and kept while Transcribing. Empty otherwise.
+    // It is a preview only: the final pass is what gets inserted.
+    // Transcribing only: the recording ended because the user's maximum recording length was reached (the pill says so).
+    internal bool LimitReached { get; }
+    // Transcribing only: the text is ready but Visual Studio is not the foreground window, so insertion is waiting for the user to come back.
+    internal bool WaitingForWindow { get; }
+    // Committing only: the text is already in the chat box and the send is being pressed (the user chose "Send after inserting").
+    internal bool Sending { get; }
+    internal string Preview { get; }
+    internal bool HasPreview => Preview.Length != 0 && (State == PillState.Listening || State == PillState.Transcribing);
     internal bool IsVisible => State != PillState.Hidden;
     internal bool IsActive => State == PillState.Starting || State == PillState.Listening || State == PillState.Transcribing || State == PillState.Committing;
     internal bool IsNotice => State == PillState.Cancelled || State == PillState.Error || State == PillState.ClipboardFallback || State == PillState.TranscriptionComplete;
@@ -73,8 +93,8 @@ internal sealed class PillModel
 
     private bool Matches(Guid requestId, PillState state) => !shutdown && Current.RequestId == requestId && Current.State == state;
 
-    private void Set(PillState state, PillFailure failure, Guid id, double level, PillHint hint, long expires) =>
-        Current = new PillPresentation(state, failure, id, level, hint, expires);
+    private void Set(PillState state, PillFailure failure, Guid id, double level, PillHint hint, long expires, string? preview = null, bool limitReached = false, bool waitingForWindow = false, bool sending = false) =>
+        Current = new PillPresentation(state, failure, id, level, hint, expires, preview, limitReached, waitingForWindow, sending);
 
     internal bool Start(Guid requestId, PillHint hint, long now)
     {
@@ -104,14 +124,51 @@ internal sealed class PillModel
         if (!Matches(requestId, PillState.Listening)) return false;
         double clamped = double.IsNaN(level) || double.IsInfinity(level) ? 0 : Math.Min(1, Math.Max(0, level));
         if (clamped == Current.Level) return false;
-        Set(PillState.Listening, PillFailure.None, requestId, clamped, Current.Hint, long.MaxValue);
+        Set(PillState.Listening, PillFailure.None, requestId, clamped, Current.Hint, long.MaxValue, Current.Preview);
         return true;
     }
 
     internal bool Transcribing(Guid requestId)
     {
         if (!Matches(requestId, PillState.Listening)) return false;
-        Set(PillState.Transcribing, PillFailure.None, requestId, 0, PillHint.None, long.MaxValue);
+        // The last interim transcript stays visible while the final pass runs.
+        Set(PillState.Transcribing, PillFailure.None, requestId, 0, PillHint.None, long.MaxValue, Current.Preview);
+        return true;
+    }
+
+    // The text is in the chat box and the send is being pressed: only while Committing, once. Cleared when the request ends.
+    internal bool Sending(Guid requestId)
+    {
+        if (!Matches(requestId, PillState.Committing) || Current.Sending) return false;
+        Set(PillState.Committing, PillFailure.None, requestId, 0, PillHint.None, long.MaxValue, null, false, false, true);
+        return true;
+    }
+
+    // The recording stopped by itself at the maximum length: only while Transcribing, once.
+    internal bool LimitReached(Guid requestId)
+    {
+        if (!Matches(requestId, PillState.Transcribing) || Current.LimitReached) return false;
+        Set(PillState.Transcribing, PillFailure.None, requestId, 0, PillHint.None, long.MaxValue, Current.Preview, true, Current.WaitingForWindow);
+        return true;
+    }
+
+    // The transcript is ready but the chat window is not in front: say so until the user returns (Committing clears it). Once.
+    internal bool WaitingForWindow(Guid requestId)
+    {
+        if (!Matches(requestId, PillState.Transcribing) || Current.WaitingForWindow) return false;
+        Set(PillState.Transcribing, PillFailure.None, requestId, 0, PillHint.None, long.MaxValue, Current.Preview, Current.LimitReached, true);
+        return true;
+    }
+
+    // A newer interim transcript for the active recording. Only while Listening (a late one after Stop is ignored, so the
+    // preview never changes once the final pass has started). The text must already be normalized (PillPreviewText).
+    internal bool Preview(Guid requestId, string? text)
+    {
+        if (!Matches(requestId, PillState.Listening)) return false;
+        string value = text ?? string.Empty;
+        if (value.Length != 0 && !PillPreviewText.IsAcceptable(value)) return false;
+        if (string.Equals(value, Current.Preview, StringComparison.Ordinal)) return false;
+        Set(PillState.Listening, PillFailure.None, requestId, Current.Level, Current.Hint, long.MaxValue, value);
         return true;
     }
 
@@ -127,6 +184,12 @@ internal sealed class PillModel
         if (!Matches(requestId, PillState.Committing)) return false;
         Current = HiddenPresentation;
         return true;
+    }
+
+    internal bool Inserted(Guid requestId)
+    {
+        if (Matches(requestId, PillState.Transcribing)) Committing(requestId);
+        return Complete(requestId);
     }
 
     internal bool Cancel(Guid requestId, long now)
@@ -187,6 +250,73 @@ internal sealed class PillModel
     }
 }
 
+// Bounds and normalization for the interim transcript shown on the pill. Whitespace (including line breaks) collapses to single
+// spaces, control and format characters are dropped, and only the most recent text is kept (whole words where possible, led by an
+// ellipsis), so the pill always shows what was said last. The same limits are enforced again by the pill host protocol.
+internal static class PillPreviewText
+{
+    internal const int MaximumCharacters = 400;
+    internal const int MaximumUtf8Bytes = 1200;
+    internal const int MaximumBase64 = (MaximumUtf8Bytes + 2) / 3 * 4;
+    // "preview " + a "D" guid + " " + the base64 text.
+    internal const int MaximumLineLength = 8 + 36 + 1 + MaximumBase64;
+    private const int WordSearchCharacters = 40;
+    private const char Ellipsis = '\u2026';
+
+    internal static string Normalize(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        var builder = new StringBuilder(text!.Length);
+        bool space = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char c = text[i];
+            if (char.IsWhiteSpace(c)) { space = builder.Length != 0; continue; }
+            if (char.IsControl(c) || CharUnicodeInfo.GetUnicodeCategory(c) == UnicodeCategory.Format) continue;
+            if (char.IsHighSurrogate(c))
+            {
+                if (i + 1 >= text.Length || !char.IsLowSurrogate(text[i + 1])) continue;
+                if (space) builder.Append(' ');
+                space = false;
+                builder.Append(c).Append(text[++i]);
+                continue;
+            }
+            if (char.IsLowSurrogate(c)) continue;
+            if (space) builder.Append(' ');
+            space = false;
+            builder.Append(c);
+        }
+        string value = builder.ToString();
+        if (value.Length <= MaximumCharacters && Encoding.UTF8.GetByteCount(value) <= MaximumUtf8Bytes) return value;
+        int start = value.Length - (MaximumCharacters - 1);
+        if (start < 0) start = 0;
+        while (start < value.Length && Encoding.UTF8.GetByteCount(value.Substring(start)) > MaximumUtf8Bytes - 3) start++;
+        int boundary = value.IndexOf(' ', start);
+        if (boundary >= 0 && boundary - start <= WordSearchCharacters && boundary + 1 < value.Length) start = boundary + 1;
+        if (start < value.Length && char.IsLowSurrogate(value[start])) start++;
+        return Ellipsis + value.Substring(start);
+    }
+
+    // Builds the pill host preview line for a request from raw interim text (normalized here). False when there is nothing to show.
+    internal static bool TryBuildLine(Guid requestId, string? text, out string line)
+    {
+        line = "";
+        if (requestId == Guid.Empty) return false;
+        string normalized = Normalize(text);
+        if (normalized.Length == 0) return false;
+        line = "preview " + requestId.ToString("D") + " " + Convert.ToBase64String(Encoding.UTF8.GetBytes(normalized));
+        return line.Length <= MaximumLineLength;
+    }
+
+    // What the protocol and the model accept: already normalized, within both limits, with no control characters or broken pairs.
+    internal static bool IsAcceptable(string text)
+    {
+        if (text == null || text.Length == 0 || text.Length > MaximumCharacters) return false;
+        if (Encoding.UTF8.GetByteCount(text) > MaximumUtf8Bytes) return false;
+        return string.Equals(Normalize(text), text, StringComparison.Ordinal);
+    }
+}
+
 internal readonly struct PillRect
 {
     internal PillRect(int left, int top, int right, int bottom)
@@ -230,6 +360,12 @@ internal sealed class PillPlacementInput
     internal bool CoveredByAnotherWindow { get; set; }
     internal double DpiScale { get; set; } = 1.0;
     internal double PillWidthDip { get; set; }
+    // 0 (the default) means the pill must fit at PillWidthDip. A positive value lets a message pill shrink to the room the textbox has,
+    // down to this width, because a pill that is wider than a narrow chat panel would otherwise be hidden (and with it every message).
+    internal double PillMinimumWidthDip { get; set; }
+    // When the textbox is narrower than even the minimum width, true lets the pill overhang the textbox at the minimum width (centred on
+    // it, moved inside the visible area) instead of being hidden; false (the default) keeps the rule that it must fit.
+    internal bool PillMayOverhang { get; set; }
     internal double PillHeightDip { get; set; }
 }
 
@@ -286,8 +422,16 @@ internal static class PillPlacement
         long height = (long)Math.Ceiling(input.PillHeightDip * input.DpiScale);
         long gap = (long)Math.Round(GapDip * input.DpiScale);
         long top = bottomEdge - gap - height;
-        if (width > anchor.Width) return Hide(PillHideReason.NoRoom);
+        bool overhang = false;
+        if (width > anchor.Width)
+        {
+            long minimum = (long)Math.Ceiling((input.PillMinimumWidthDip > 0 ? Math.Min(input.PillMinimumWidthDip, input.PillWidthDip) : input.PillWidthDip) * input.DpiScale);
+            if (anchor.Width >= minimum) width = anchor.Width;
+            else if (input.PillMayOverhang) { width = minimum; overhang = true; }
+            else return Hide(PillHideReason.NoRoom);
+        }
         long left = anchor.Left + (anchor.Width - width) / 2;
+        if (overhang) left = Math.Max((long)input.VisibleArea.Left, Math.Min(left, (long)input.VisibleArea.Right - width));
         if (input.OutsideTextbox) top = (long)anchor.Top - gap - height;
         else if (top < anchor.Top || (input.DraftBottom.HasValue && top < input.DraftBottom.Value))
         {

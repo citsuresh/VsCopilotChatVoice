@@ -44,10 +44,107 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
         this.audioPolicyProvider = audioPolicyProvider;
     }
 
+    // A speech worker is a separate process and takes about a second to start. With the pool on, one idle worker is kept ready, so a reply
+    // starts speaking without that wait; each time one is handed out the next is started in the background. A retired or failed spare
+    // (for example after a recording paused read-aloud) is discarded and a new worker is launched as before. Off unless the package turns it on.
+    private static readonly object PoolLock = new object();
+    private static Task<SpeechWorkerHost>? spare;
+    private static string? spareKey;
+    internal static bool PoolEnabled { get; set; }
+    // Content-free diagnostics (timings and whether the ready spare was used) and the speech options used for the silent warm-up utterance.
+    internal static Action<string>? Log { get; set; }
+    internal static Func<SpeechOptionsSnapshot>? WarmUpOptions { get; set; }
+
+    // The first utterance in a new worker pays for starting the speech engine. A spare speaks one silent (volume 0) full stop right after it
+    // starts, so that cost is paid in the background and the first real reply starts promptly. Failure or a slow engine only skips the benefit.
+    private static async Task<SpeechWorkerHost> LaunchSpareAsync(string workerPath, bool silent)
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        SpeechWorkerHost host = await SpeechWorkerHost.LaunchAsync(workerPath, silent, TimeSpan.FromSeconds(15), CancellationToken.None).ConfigureAwait(false);
+        long launched = clock.ElapsedMilliseconds;
+        var done = new TaskCompletionSource<bool>();
+        Action<long> completed = generation => done.TrySetResult(true);
+        Action<string> faulted = reason => done.TrySetResult(false);
+        host.Completed += completed; host.Faulted += faulted;
+        try
+        {
+            SpeechOptionsSnapshot? chosen = WarmUpOptions?.Invoke();
+            var quiet = new SpeechOptionsSnapshot(chosen?.Voice ?? string.Empty, chosen?.Rate ?? 0, 0);
+            await host.SpeakWithOptionsAsync(".", quiet, CancellationToken.None).ConfigureAwait(false);
+            await Task.WhenAny(done.Task, Task.Delay(3000)).ConfigureAwait(false);
+        }
+        catch (Exception) { /* the warm-up is only an optimisation */ }
+        finally { host.Completed -= completed; host.Faulted -= faulted; }
+        Log?.Invoke("speech worker spare ready: launchMs=" + launched + " warmedUpMs=" + clock.ElapsedMilliseconds);
+        return host;
+    }
+
+    internal static void Prewarm(string workerPath, bool silent)
+    {
+        if (!PoolEnabled || string.IsNullOrEmpty(workerPath)) return;
+        string key = workerPath + "|" + silent;
+        lock (PoolLock)
+        {
+            if (spare != null && spareKey == key && !spare.IsFaulted && !spare.IsCanceled && (!spare.IsCompleted || spare.Result.IsUsable)) return;
+            DiscardSpareLocked();
+            spareKey = key;
+            spare = Task.Run(() => LaunchSpareAsync(workerPath, silent));
+            _ = spare.ContinueWith(task => { var ignored = task.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
+        }
+    }
+
+    internal static void DiscardSpare()
+    {
+        lock (PoolLock) DiscardSpareLocked();
+    }
+
+    private static void DiscardSpareLocked()
+    {
+        Task<SpeechWorkerHost>? old = spare;
+        spare = null; spareKey = null;
+        if (old == null) return;
+        _ = old.ContinueWith(task => { try { task.Result.Dispose(); } catch (Exception) { /* nothing left to release */ } },
+            CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+    }
+
+    private static Task<SpeechWorkerHost>? TakeSpare(string key)
+    {
+        lock (PoolLock)
+        {
+            if (spare == null || spareKey != key) return null;
+            Task<SpeechWorkerHost> taken = spare;
+            spare = null; spareKey = null;
+            return taken;
+        }
+    }
+
     public async Task<IReaderSpeechSession> LaunchAsync(CancellationToken cancellation)
     {
-        SpeechWorkerHost host = await Task.Run(() => SpeechWorkerHost.LaunchAsync(
-            workerPath, silent, TimeSpan.FromSeconds(15), cancellation)).ConfigureAwait(false);
+        SpeechWorkerHost? host = null;
+        if (PoolEnabled)
+        {
+            var wait = System.Diagnostics.Stopwatch.StartNew();
+            Task<SpeechWorkerHost>? taken = TakeSpare(workerPath + "|" + silent);
+            if (taken != null)
+            {
+                try
+                {
+                    SpeechWorkerHost candidate = await taken.ConfigureAwait(false);
+                    if (candidate.IsUsable) { host = candidate; Log?.Invoke("speech worker: used the ready spare (waited " + wait.ElapsedMilliseconds + " ms)"); }
+                    else { candidate.Dispose(); Log?.Invoke("speech worker: the spare was no longer usable"); }
+                }
+                catch (Exception) { Log?.Invoke("speech worker: the spare could not start"); }
+            }
+            else Log?.Invoke("speech worker: no spare was ready");
+        }
+        if (host == null)
+        {
+            var launch = System.Diagnostics.Stopwatch.StartNew();
+            host = await Task.Run(() => SpeechWorkerHost.LaunchAsync(workerPath, silent, TimeSpan.FromSeconds(15), cancellation)).ConfigureAwait(false);
+            if (PoolEnabled) Log?.Invoke("speech worker: launched a new one in " + launch.ElapsedMilliseconds + " ms");
+        }
+        if (cancellation.IsCancellationRequested) { host.Dispose(); cancellation.ThrowIfCancellationRequested(); }
+        if (PoolEnabled) Prewarm(workerPath, silent);
         return new Session(host, optionsProvider, audioPolicyProvider);
     }
 
@@ -79,6 +176,8 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
             {
                 BeginOrKeepAudio();
                 SpeechOptionsSnapshot? options = optionsProvider == null ? null : optionsProvider();
+                // During an online meeting the Reader keeps reading but mutes or ducks its own voice (per-utterance).
+                if (options != null) options = MeetingAudioPolicy.ForPlayback(options);
                 return options == null ? host.SpeakAsync(text, cancellation) : host.SpeakWithOptionsAsync(text, options, cancellation);
             }
             catch

@@ -136,7 +136,7 @@ internal interface IUiaSendInvoker
 internal sealed class UiaInsertionOptions
 {
     internal UiaInsertionOptions(bool enabled = false, bool allowNonEmptyDraft = false, bool sendAuthorized = false,
-        int readBackAttempts = 3, TimeSpan? readBackInterval = null, bool acceptBestEffortGuard = false)
+        int readBackAttempts = 3, TimeSpan? readBackInterval = null, bool acceptBestEffortGuard = false, bool allowBusyDraft = false)
     {
         if (readBackAttempts < 1 || readBackAttempts > 10) throw new ArgumentOutOfRangeException(nameof(readBackAttempts));
         TimeSpan interval = readBackInterval ?? TimeSpan.FromMilliseconds(50);
@@ -147,6 +147,7 @@ internal sealed class UiaInsertionOptions
         ReadBackAttempts = readBackAttempts;
         ReadBackInterval = interval;
         AcceptBestEffortGuard = acceptBestEffortGuard;
+        AllowBusyDraft = allowBusyDraft;
     }
 
     // Everything is off by default, including the adapter itself.
@@ -159,6 +160,8 @@ internal sealed class UiaInsertionOptions
     internal TimeSpan ReadBackInterval { get; }
     // Off by default: admits writers that only re-check before writing (see IUiaBestEffortGuardWriter).
     internal bool AcceptBestEffortGuard { get; }
+    // Off by default. When on, appending to the draft is allowed while the chat is responding; Send stays separately gated.
+    internal bool AllowBusyDraft { get; }
 }
 
 // Content-free account of the most recent operation.
@@ -241,6 +244,8 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         internal UiaMechanism Mechanism;
         internal CancellationToken Token;
         internal bool BestEffort;
+        // Fixed at Begin from the options: a draft insert may proceed while the chat is responding (never Send or Steer).
+        internal bool AllowBusy;
         internal bool AppendCalled;
         internal bool MutationAttempted;
         internal bool Verified;
@@ -287,7 +292,10 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
     // Send needs explicit authorization AND a send adapter that declares a boundary guard.
     internal bool SendEnabled => options.Enabled && options.SendAuthorized && sender != null && sender.EnforcesMutationBoundaryGuard;
 
-    internal UiaBeginResult Begin(Guid requestId, CommitOrigin origin, CancellationToken token = default)
+    // requireFocus=false lets a capture start while the composer lacks keyboard focus (the Mic click or the user's last click may
+    // leave it elsewhere). The origin window must still be the foreground window, and every later write path re-checks focus
+    // after the guarded focuser has re-focused the identified composer.
+    internal UiaBeginResult Begin(Guid requestId, CommitOrigin origin, CancellationToken token = default, bool requireFocus = true)
     {
         if (requestId == Guid.Empty) throw new ArgumentException("A request identity is required.", nameof(requestId));
         if (origin == null) throw new ArgumentNullException(nameof(origin));
@@ -304,7 +312,8 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
             UiaComposerObservation? obs;
             UiaRefusal fault = Observe(origin, out obs);
             if (fault != UiaRefusal.None) return Refuse("Begin", fault);
-            UiaRefusal reason = Check(obs, origin, null, true);
+            UiaRefusal reason = Check(obs, origin, null, requireFocus, options.AllowBusyDraft);
+            if (reason == UiaRefusal.None && !requireFocus && obs!.ForegroundWindow != obs.Window) reason = UiaRefusal.ForegroundChanged;
             if (reason != UiaRefusal.None) return Refuse("Begin", reason);
             string baseline = obs!.Text!;
             bool hasText = baseline.Length != 0;
@@ -325,7 +334,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
                     RequestId = requestId, Origin = origin, Binding = binding, InstanceId = obs.InstanceId,
                     ProcessId = obs.ProcessId, ProcessStartTicks = obs.ProcessStartTicks, Window = obs.Window,
                     PromptId = obs.PromptId, Revision = obs.Revision, Baseline = baseline, Mechanism = mechanism, Token = token,
-                    BestEffort = !writers[mechanism].EnforcesMutationBoundaryGuard
+                    BestEffort = !writers[mechanism].EnforcesMutationBoundaryGuard, AllowBusy = options.AllowBusyDraft
                 };
                 report = new UiaInsertionReport("Begin", UiaRefusal.None, mechanism, false, null, active.BestEffort);
             }
@@ -344,6 +353,9 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
             return true;
         }
     }
+
+    // True only for draft insertion into a responding chat; it does not authorize Send or Steer.
+    internal bool AllowBusyDraft => options.AllowBusyDraft;
 
     internal Guid ActiveRequestId
     {
@@ -374,7 +386,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         if (!origin.Equals(ctx.Origin)) return Unobserved(UiaRefusal.OriginMismatch);
         UiaRefusal fault = Observe(origin, out UiaComposerObservation? obs);
         if (fault != UiaRefusal.None) return Unobserved(fault);
-        UiaRefusal reason = Check(obs, origin, ctx, false);
+        UiaRefusal reason = Check(obs, origin, ctx, false, ctx.AllowBusy);
         if (IsIdentityRefusal(reason)) return Unobserved(reason);
         bool hasText = obs!.Text == null || obs.Text.Length != 0;
         UiaMechanism selected = Select(obs, out _);
@@ -415,7 +427,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
 
         UiaRefusal fault = Observe(ctx.Origin, out UiaComposerObservation? obs);
         if (fault != UiaRefusal.None) return Fail(request, fault, "Append", false, mechanism);
-        UiaRefusal reason = Check(obs, ctx.Origin, ctx, true);
+        UiaRefusal reason = Check(obs, ctx.Origin, ctx, true, ctx.AllowBusy);
         if (reason != UiaRefusal.None) return Fail(request, reason, "Append", false, mechanism);
         // No downgrade: the mechanism chosen at Begin must still be admissible and equal to the best one.
         if (Select(obs!, out UiaRefusal selection) != mechanism)
@@ -468,7 +480,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
             try { obs = observer.Observe(ctx.Origin); }
             catch (Exception) { last = UiaRefusal.ReadBackUnavailable; continue; }
             if (obs == null) { last = UiaRefusal.ReadBackUnavailable; continue; }
-            UiaRefusal state = IdentityAndState(obs, ctx.Origin, ctx);
+            UiaRefusal state = IdentityAndState(obs, ctx.Origin, ctx, ctx.AllowBusy);
             if (state == UiaRefusal.DraftUnreadable || state == UiaRefusal.DraftIncomplete)
             {
                 last = UiaRefusal.ReadBackUnavailable;
@@ -505,7 +517,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         if (!string.Equals(text, ctx.Transcript, StringComparison.Ordinal)) return false;
         UiaRefusal fault = Observe(origin, out UiaComposerObservation? obs);
         if (fault != UiaRefusal.None) return null;
-        if (IdentityAndState(obs!, origin, ctx) != UiaRefusal.None) return null;
+        if (IdentityAndState(obs!, origin, ctx, ctx.AllowBusy) != UiaRefusal.None) return null;
         return string.Equals(obs!.Text, ctx.ExpectedFull, StringComparison.Ordinal) && obs.Revision == ctx.NewRevision;
     }
 
@@ -533,8 +545,15 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         }
         try
         {
+            // The owner leaving or the request being cancelled before the press means nothing is sent (the text stays inserted).
+            if (ctx.Token.IsCancellationRequested)
+            {
+                SetReport("Send", UiaRefusal.Cancelled, ctx.Mechanism, false, null);
+                return SendStatus.Rejected;
+            }
             UiaRefusal fault = Observe(origin, out UiaComposerObservation? obs);
-            if (fault != UiaRefusal.None || IdentityAndState(obs, origin, ctx) != UiaRefusal.None || obs!.ForegroundWindow != ctx.Window ||
+            // A send is never covered by the busy allowance: the chat must be idle (Responding == false) at this exact moment.
+            if (fault != UiaRefusal.None || IdentityAndState(obs, origin, ctx, false) != UiaRefusal.None || obs!.ForegroundWindow != ctx.Window ||
                 obs.Focused != true || obs.Revision != ctx.NewRevision || !string.Equals(obs.Text, ctx.ExpectedFull, StringComparison.Ordinal))
             {
                 SetReport("Send", UiaRefusal.SendStateChanged, ctx.Mechanism, false, null);
@@ -582,9 +601,9 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
     }
 
     // Common guards. With a context, also compares to the frozen identity, Start revision and Start baseline.
-    private static UiaRefusal Check(UiaComposerObservation? obs, CommitOrigin origin, Context? ctx, bool requireFocus)
+    private static UiaRefusal Check(UiaComposerObservation? obs, CommitOrigin origin, Context? ctx, bool requireFocus, bool allowBusy)
     {
-        UiaRefusal state = IdentityAndState(obs, origin, ctx);
+        UiaRefusal state = IdentityAndState(obs, origin, ctx, allowBusy);
         if (state != UiaRefusal.None) return state;
         if (requireFocus)
         {
@@ -599,7 +618,7 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         return UiaRefusal.None;
     }
 
-    private static UiaRefusal IdentityAndState(UiaComposerObservation? obs, CommitOrigin origin, Context? ctx)
+    private static UiaRefusal IdentityAndState(UiaComposerObservation? obs, CommitOrigin origin, Context? ctx, bool allowBusy)
     {
         if (obs == null) return UiaRefusal.ObserverUnavailable;
         if (obs.Origin == null || !origin.Equals(obs.Origin)) return UiaRefusal.OriginMismatch;
@@ -615,7 +634,8 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
         }
         if (obs.PromptUnique != true) return UiaRefusal.PromptNotUnique;
         if (obs.Trusted != true) return UiaRefusal.NotTrusted;
-        if (obs.Responding != false) return UiaRefusal.ChatBusy;
+        // A responding (or unknown-state) chat still has an editable composer; only a draft append may ignore this, never a send.
+        if (obs.Responding != false && !allowBusy) return UiaRefusal.ChatBusy;
         if (obs.Enabled != true || obs.ReadOnly != false) return UiaRefusal.PromptReadOnly;
         if (obs.Text == null) return UiaRefusal.DraftUnreadable;
         if (!obs.TextComplete) return UiaRefusal.DraftIncomplete;
@@ -661,7 +681,10 @@ internal sealed class UiaDraftHelper : IExternalDraftHelper
                 : obs.ValuePatternSupported || obs.TextPatternSupported;
             if (!supported || !writers.TryGetValue(rank, out IUiaDraftWriter? writer)) continue;
             if (!writer.EnforcesMutationBoundaryGuard && !BestEffortAdmitted(writer)) { if (first == UiaRefusal.None) first = UiaRefusal.MutationGuardUnavailable; continue; }
-            if (rank != UiaMechanism.ValuePattern)
+            // The clipboard-paste writer (opt-in non-empty drafts) moves the caret to the end itself, immediately before the keys, and
+            // verifies it there, so a selection or a caret elsewhere at THIS earlier moment is not a reason to refuse the whole recording.
+            bool normalizedAtPaste = rank == UiaMechanism.TextPatternClipboard && options.AllowNonEmptyDraft;
+            if (rank != UiaMechanism.ValuePattern && !normalizedAtPaste)
             {
                 if (obs.HasSelection != false) { if (first == UiaRefusal.None) first = UiaRefusal.SelectionActive; continue; }
                 if (obs.CaretAtEnd != true) { if (first == UiaRefusal.None) first = UiaRefusal.CaretNotAtEnd; continue; }
@@ -744,7 +767,7 @@ internal sealed class UiaCommitTarget : ICommitTarget
         ExternalDraftRequest request;
         try { request = helper.NewRequest(text); }
         catch (ArgumentException) { return new DraftInsertResult(DraftInsertStatus.Failed); }
-        return ExternalDraftContract.Append(request, helper);
+        return ExternalDraftContract.Append(request, helper, helper.AllowBusyDraft);
     }
 
     public bool? VerifyAppended(CommitOrigin origin, string text) => helper.VerifyAppended(origin, text);

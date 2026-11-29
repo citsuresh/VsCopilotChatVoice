@@ -3,26 +3,527 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
-## Current status: manual copied-reply preview accepted in Exp
+## Current candidate: 0.5.82 (installed in Exp; manual acceptance largely done, 2026-11-29)
 
-Source candidate0.5.30 implements the approved explicit **Read copied reply (Preview)** workflow
+This candidate replaces the 0.5.44 state below. Everything runs in the experimental (Exp) instance only; nothing is installed in the
+main Visual Studio instance and nothing is pushed. Speech synthesis, microphone/computer-audio capture and transcription stay in
+external processes; the extension never searches for, downloads or bundles an engine, model or voice.
+
+### Read aloud (automatic reading of finished replies)
+
+| Behavior | Detail |
+| --- | --- |
+| In-process reply monitor | While read aloud is on, the extension watches the Copilot Chat transcript from inside Visual Studio (WPF automation peers, a look every 300 ms, only the tail of the chat is read). No helper script or separate watcher is used. A reply is handed to the Reader after three consecutive identical looks, and only if the monitor saw the chat respond since its baseline. |
+| What is never read | The reply already on screen when monitoring starts, replies of an older chat that is opened or switched to (the baseline is retaken until the transcript has been stable for about 1.5 s), and replies that appear without the chat responding (reloads). An identical repeated answer after a new question is read. Short replies without a footer are read. Code blocks are skipped ("Code block omitted."), tables become bullets. |
+| Reader window | Opens without taking focus when a reply is delivered. With nothing delivered yet it shows "Waiting for the next reply". Concise/Detailed tabs are gone (see Removed). The Voice, speed and volume strip is collapsed by default; changes apply from the current word within about half a second. |
+| Show the Reader window while reading | Settings option (on by default). Closing the Reader window unticks it and replies are then read in the background. Ticking it, or the View menu entry, shows the window again with the latest reply without re-reading it. Unticking while the Reader is open hides it and keeps reading. |
+| Pause rule | A new reply that arrives while a reading is paused ends the pause: the paused reading is dropped and the new reply is read. Stop clears the queue as before. |
+| Start-up speed | One speech worker is kept ready (started and warmed up with a silent utterance) while read aloud is on and no recording is running; the log shows `used the ready spare (waited 0 ms)`. Measured 0.05-0.15 s from the Reader showing to the voice starting (was about 2.2 s); about 0.4-0.5 s from the finished text to speech. |
+| Recording | Starting a recording stops reading and retires idle speech workers (by design); replies that arrive during a recording are held until it ends. |
+
+### Dictation
+
+| Behavior | Detail |
+| --- | --- |
+| Engine and model are user-chosen | Settings > Transcription: path box plus Browse for `whisper-cli.exe` (whisper.cpp) and a `ggml-*.bin` model, saved in the Global scope, with on-page instructions, validation (existing absolute `.exe`; model starts with the ggml signature; relative/UNC/quoted paths refused) and a warning when the engine file is not named `whisper-cli.exe`. Dictation is off ("Dictation is off. Choose ...", pill "Dictation is not set up") until both are valid. The controller reads the choice at every start (`--use-settings`). |
+| Recording key | In Toggle mode a Ctrl tap starts a recording on the clean RELEASE of Ctrl, and only if no other key or mouse event happened while it was down. Visual Studio handles shortcuts such as Ctrl+V itself, so only the other key's release may reach the chat; that also cancels the tap. Ctrl+V, Ctrl+C, Ctrl+X and the like no longer start a recording or stop a reading. Hold mode and the Mic button still start on the press. |
+| Ctrl and Mic interoperate (Toggle) | A recording started with either can be stopped by the other (a Ctrl tap or a Mic click). Hold mode keeps strict ownership. |
+| Live transcript | Passes use plain greedy decoding and a clip-length audio window and refresh after 0.4 s of new audio: about 0.5-0.8 s per pass (was 1.9-3.1 s); the first text appears about 2-3 s after speech starts. |
+| Shorter audio window (on by default) | For a final pass over a recording of up to 20 seconds, the engine's audio context is limited to the clip length plus 3 seconds (`-ac`), instead of its full 30 s window. Offline medians on `base.en`: 2.6 s clip 1.98 s -> 1.03 s; 8.1 s clip 3.31 s -> 2.28 s; about 20 s clips no gain. There is no Settings entry; `fastTranscription="false"` in the global settings file switches it off. |
+| Insertion | The chat input is found with a full-window read at the start and re-read from its chat panel only afterwards (cached for 4 minutes, full read on any failure); every read still re-checks the bound input's identity. If the clipboard holds a format that cannot be saved, the text is typed in 16-character chunks instead of pasted (clipboard untouched). Controller log lines now carry times and `insertion-typed-fallback ... chars= typeMs= verifyMs= verifyReads=`. |
+| Focus and foreground | If Visual Studio is not the front window (or the input lost focus) when the text is ready, insertion refuses and the text goes to the recovery control; the controller waits up to 60 s for Visual Studio to be foreground. The pill hides itself while another window covers it; the recording continues. |
+| Settings | New global-only keys: `transcriptionEngine`, `transcriptionModel`; new scoped keys: `livePreview`, `recordLimit` (10-300 s, default 120), `recordingSource` (Microphone or ComputerAudio), `showReader`. Older `concise` and `fastMargin` values are tolerated, ignored and dropped on the next save. |
+
+### Removed
+
+The Concise version is removed: the Prefer-Concise setting, the automatic first-sentence excerpt, the Reader's Concise/Detailed tabs and the saved reading mode (the old `reader-version.txt` is no longer imported). Ask Copilot for short replies in your prompt. Lower-level plumbing (the optional `concise` field of the reply message, version switching inside the playback controller, and the standalone Reader prototype with its tabs) is intentionally left in place and unused by the extension.
+
+### Measured on the user's machine (Exp, 2026-11-29)
+
+| Step | Result |
+| --- | --- |
+| Reply finished -> Reader shown | about 0.3 s after the third identical look |
+| Reader shown -> voice starting | 0.05-0.15 s (spare worker ready) |
+| Final transcription | about 0.35 s per second of speech (noisy 0.2-0.35); 3.3-6 s for 5-20 s of speech |
+| Insertion (typed fallback) | 2-4 s: about 0.15-0.9 s sending keystrokes plus one 1.2-2.5 s read to verify the draft |
+| Send step | about 0.5 s |
+
+### Verification and known gaps
+
+- Offline probes on the final build (isolated Debug output): settings 1227, input foundation 337, chat monitor 51, reply blocks 16, transcription 211,
+  transcription setup 22, UIA provider 2361, UIA adapter 635, paste 468, commit 203, recovery 334, native reader 962, native reader accessibility 77, capture wiring 614, plus the queue, playback, delivery and speaker routes.
+  Already failing before this work and unchanged: `--input-pill-probe`, `--gesture-probe`, `--speech-capabilities-probe` (a timing test) and `--input-read-aloud-probe` (cannot load a Visual Studio assembly in the test environment).
+  `--input-insertion-coordinator-probe`, `--voice-runner-probe` and `--input-pill-isolation-probe` fail only while an Exp with its controller is running and passed with Exp closed.
+- Not done: reading text while a reply is still streaming (append to a growing Reader), a "check the engine at setup" test, an extra full-window read just before inserting, a lighter verification read after typing (expected to save 1-1.5 s per insertion), Hold-mode chord safety, a persistent Whisper server for the live transcript (see `docs\ROADMAP.md`).
+- Computer audio as the recording source records whatever the PC plays (including other apps); use Microphone to dictate your own voice.
+- Only the Exp instance has been used. Nothing is committed or pushed.
+
+## Previous candidate: 0.5.44 (superseded by 0.5.82 above)
+
+The current batch includes the TTS presentation/accessibility repair from43 and the requested
+mode-dependent recording key. These changes are implemented and tested offline. Official44 Exp
+installation, all four payload hashes, responsive startup and scoped live UI checks pass;
+remaining microphone, audible and visual/accessibility acceptance is manual.
+
+| Control or setting | Implemented behavior in44 |
+| --- | --- |
+| Read-aloud/TTS | A themed **T + speech waves** icon, replacing the generic speaker glyph. The existing toggle now has a visible latched On background/border and a clear Off appearance. Mouse, keyboard and native accessibility toggles use Checked/Unchecked, saving once; passive refresh does not save. |
+| TTS On/Off | The existing saved policy is preserved. On permits automatic reading of admitted replies; Off stops speech, hides the reader and suppresses automatic reading/opening. Manual Reader Play remains separate. State failures are reported, with truthful disabled/rollback behavior. |
+| Mic recording mode | **Click-to-toggle (default)** or **Hold-to-talk**, applying to both Mic and the recording key. Toggle: click/tap once to start, then click/tap again to stop. Hold: press and hold to record, release to stop. |
+| Recording key | Replaces the misleading **Hold key** label. Left Ctrl (default) or Right Ctrl is the keyboard alternative to Mic while focus is in the attached Copilot Chat input. Tooltips and saved/error status use the new wording. Enter/Space on Mic do not record. |
+
+Recording mode saves immediately with Global/Solution/temporary Window inheritance and Reset.
+It applies to the next recording without restarting. An active operation retains its starting
+mode, input owner and generation through capture/transcription/retirement; switching the setting
+does not switch that operation or transfer it between mouse and keyboard. Esc/focus-loss/backend
+cancellation, duplicate/repeat and shortcut invalidation remain fenced. Native Ctrl shortcuts are
+not intercepted; a solitary Ctrl-down can provisionally start capture before a later chord cancels it.
+**Recording never invokes Send.**
+
+Changing which Ctrl key is used still requires a Visual Studio restart and Global/Solution scope;
+temporary Window scope cannot change key identity. The existing `holdKey` XML field and inheritance
+are retained for compatibility: renaming the UI does not migrate or rewrite profiles. Missing
+`micMode` still defaults to Toggle without rewriting settings. Speech synthesis, microphone capture
+and transcription remain external; no engine/model search, download or bundling is added.
+
+### Combined44 verification and remaining acceptance
+
+- Visual Studio MSBuild solution build passes with deployment disabled, isolated `.n44-o104` output
+  and `.n44-t104` TEMP/TMP. Ten focused serial routes pass **2,939 assertions**: foundation326,
+  gesture209, capture220, settings863, native capture-wiring610, offline wiring241, toolbar93,
+  speaker persistence77, automatic policy211 and speaker state89. Native-DLL tests include keyboard
+  Toggle/early stop, both directions of active mode switching, shortcut-safe stop taps, label/status
+  accessibility, scoped persistence and failed-save recovery. These use fakes/isolated preferences,
+  not a microphone, real draft edits or live hardware acceptance; this is not a full sweep.
+- The **739,186-byte44 VSIX** passes version, strict entry allowlist, four-payload hash agreement and
+  forbidden-reference checks. Scoped source/test whitespace review passes. Git reports its existing
+  LF/CRLF conversion warnings; files were not normalized.
+- **Authoritative automatic Copilot reply capture remains unproved.** Supplied completed flags and
+  UIA transcript polling are not native completion proof. The watcher remains off; TTS UI repair is
+  independent of this missing contract and does not claim to fix capture reliability.
+- The user's42 Mic test worked intermittently, but start/stop reliability and post-transcription
+  insertion delay remain unresolved and explicitly deferred. Do not treat that test as full acceptance.
+- The user approved the final44 Exp replacement/restart/control check and current test-draft/recovery
+  cleanup. Native TextPattern selection/Delete cleared only the approved2-character draft, with empty
+  read-back and verified focus/pointer handback; no Ctrl chord or Send was used.
+- Owned42 Exp12052 closed with exit0; controller33452 retired with exit1 and no remaining controller
+  or pill process. The closed42 log contains12 capture/metadata connection errors, not a clean runtime
+  pass. Existing diagnostics are retained; the deferred recording-reliability investigation is not resumed.
+- Official44 uninstall60716, install77276 and UpdateConfiguration42000 each exit0. All four payloads
+  in `18.0_063a2394Exp\Extensions\bg4rivth.qso` match the frozen44 VSIX. Seven protected shared
+  preference hashes remain unchanged; old private42 settings are untouched.
+- On recheck, Windows notification state5/guard clear allowed the approved44 startup. Exp93392,
+  HWND0x61934 and controller82708 are responsive/ready, with seven package entries and zero errors.
+  Diagnostics: `%TEMP%\vcv-session-20261128-102310`. Private `session files\dictation44-ui\settings`
+  and paired `reader-version.txt` are used; seven protected hashes are unchanged. Watcher off,
+  insertion enabled, never Send; no recording was requested by these checks.
+- **Guard observation, not a verified fullscreen/presentation:** Windows notification
+  state intermittently changes from5 to `QUNS_BUSY (2)`, which the helper labels FullScreenOrPresenting.
+  The observed foreground VS window is normal-sized, with no menu/drag flag; no actual presenting
+  application is established. Later clear checks allowed the empty chat and native-control tests,
+  including the temporary-scope/recreation checks below. Final foreground/focus handback to main VS
+  passed; the pointer was left alone after detected user input. Do not bypass the guard or alter
+  Remote Desktop. The earlier fullscreen diagnosis was overstated.
+- Live44 control checks pass: one uniquely attached Mic/TTS/Settings group; TTS actual mouse click
+  Off-to-On and native accessibility Toggle On-to-Off; private global speaker=false/revision2 confirms
+  exactly two saves across those actions and subsequent settings refresh/reopening. Recording key
+  label/help and inherited Left Ctrl remain correct. This-solution Hold save/close/reopen and Toggle
+  save/close/reopen pass without restarting; final Mic guidance is Click-to-toggle (default).
+- Real keyboard Space with verified TTS focus passes Off-to-On-to-Off. Private global.xml ends at
+  speaker=false/revision4: exactly two additional saves, no passive-refresh inflation. The focused
+  On/Off42x33 crops differ at1,295/1,386 pixels; excluding a2-pixel edge,1,053/1,102 interior pixels
+  differ. Original focused Off versus restored Off has zero differences. This verifies state-dependent
+  rendering and exact restoration, not semantic glyph recognition or contrast compliance.
+- Temporary Window-scope Hold overrides the saved solution Toggle immediately in native Mic guidance,
+  remains effective while the editor displays solution Toggle, and is retained when Window scope is
+  revisited. Recording key is disabled/inherited Left Ctrl there. Reset of **Window scope only** gives
+  the explicit inherited-values acknowledgement and restores Toggle; final editor scope is This solution.
+  Both private XML file hashes/count remain exactly unchanged throughout this temporary test.
+- Creating another empty chat restores exactly one visible/enabled Mic/TTS/Settings group, TTS Off and
+  effective Toggle, with no private XML change or extra save. Composer read-back remains empty.
+  All three controls are keyboard-focusable and within the Exp window at the current150% DPI; live UIA
+  exposes Rate -10..10, Volume0..100 and Font size10..28. No active Hold key label remains. These are
+  accessibility metadata/layout checks, not Narrator output or other-DPI/high-contrast acceptance.
+- Added read-only `scripts\agent\Compare-ScreenshotPixels.ps1` for reusable local exact-ARGB comparison.
+  Syntax, positive/negative isolated fixtures, exact crop counts and unchanged input hashes pass.
+  All owned screenshots/fixtures are cleaned up. The image provider still cannot display bytes;
+  recognizable T-plus-waves glyph, Narrator and contrast remain unproved. No product source/payload was
+  changed by these additional UI checks.
+- Extended existing `Test-VsPackageActivity.ps1` with optional `-AllowConcurrentWrite` for active logs,
+  preserving default behavior/output. Syntax, concurrent-writer/default-sharing fixtures, source/error
+  and XML refusal guards, handle disposal and unchanged-input checks pass; the live55-entry/zero-error
+  check also passes. Concurrent XML snapshots are non-atomic; partial XML fails explicitly, without retry.
+- A final Visual Studio native-project build passes with deployment disabled. The four installed
+  payload hashes still match the frozen44 package afterward; no reinstall or full offline sweep was run.
+- Last automated runtime check:55 package entries/zero errors; controller ready with no new capture
+  diagnostics and empty stderr. Its startup conhost/prewarmed PillHost remain, with no engine child.
+	Seven protected hashes unchanged. Automated final state: TTS Off/global revision4, solution Toggle/revision2,
+	no Window override, empty composer and settings open. At that point main VS was foreground, with no cursor session.
+- Manual Test1 feedback: the user sees the TTS icon and finds the current gray On highlight acceptable,
+  but reports the shared three-icon border barely visible in Dark theme. A familiar face/profile with
+  waves was discussed as an alternative, not approved as a replacement. Contrast acceptance stays open.
+  Current active fill/border use Windows ControlDark/Highlight resources; the group frame uses the VS
+  ToolWindowBorder resource. Planned, not implemented: stronger neutral theme-derived group contrast,
+  theme-consistent normal/hover/pressed/selected/focus/disabled styling for Mic/TTS/Settings, selected
+  hover/pressed combinations and a non-colour On cue. Preserve the24-DIP group alignment and gesture
+	behavior; recording/busy/error indications stay distinct. No visual-polish implementation or new installation yet.
+  The automated Off/revision4 snapshot above predates the user's manual clicks; current state is uninspected.
+- Manual Test2: the user confirms visible keyboard focus and Space TTS toggling work, but reports
+  Mic/TTS/Settings are reached only after other controls. The local correction gives the owned group
+  Local tab navigation and Mic0/TTS1/Settings2, binding its outer slot one-way to the adjacent native
+  entry through wrappers. Native indices/gesture behavior are not changed; disabled buttons are skipped.
+  Native Local groups remain atomic and None subtrees are excluded. Stable refresh updates the anchor
+  without recreating the toolbar; native index changes propagate without waiting for refresh.
+- The tab-order regression first fails against the uncorrected source. The corrected source passes
+  the Visual Studio native-project build and isolated `.tab-o105`/`.tab-t105` no-deploy solution build;
+  the final `--toolbar` route passes **147 assertions**, including real WPF forward/reverse candidates,
+  disabled skips, native-index preservation, live binding, native groups and recreation. The public
+  focus-preview probe cancels transfer and verifies the offscreen fixture remains inactive; no keys,
+  speech or user preferences are used. **This source correction is not installed in Exp or live-accepted.**
+  Frozen installed44 and its earlier verification receipts remain separate; no version bump, install,
+  restart, commit or push was performed. The user explicitly requested no new Exp installation yet.
+- Manual Test3: the user reports the Settings gear's keyboard Enter activation test passes.
+	**Manual Test4 fails:** the user reports an insertion summary popup but no text inserted, and recovery
+  appears behind VS. Read-only caption/controller/pill-window lookups find no currently exposed recovery
+  window, so it could not be raised; no Copy/Dismiss, recording retry, input, restart or deployment was
+  performed. The controller and Exp are still responsive. This does not prove the recovery was merely
+  behind VS or that its transcript remains retained. Diagnose guarded insertion/recovery presentation
+  locally, then repeat the same Mic test after a verified fix and separately approved Exp deployment.
+  Do not retry recording yet; independent non-recording tests may continue. The broader deferred
+  reliability/latency investigations remain parked; this newly reported insertion failure is not accepted.
+- Manual Test5 passes: This-solution Hold-to-talk remains selected after Settings close/reopen,
+	then Click-to-toggle is restored. Manual Test6 also passes: temporary Window Hold override,
+  unchanged solution Toggle, retained Window Hold and Window-only Reset inheritance. No recording/Ctrl
+	gesture was requested. Manual Test7 passes: Recording key is disabled/inherited in Window scope,
+  enabled with the same key in This-solution scope, and labelled Recording key rather than Hold key.
+	No key change/press was requested. Manual Test8 passes Font size keyboard adjustment, Settings
+  close/reopen persistence and original-value restoration; no recording or Ctrl.
+- Manual Test9 passes Settings Preview audible speech and Stop interruption. This is Settings audio
+	acceptance, not automatic reply capture/reading or the failed Mic insertion case. Manual Test10
+	passes the Rate+3/-3 Preview comparison and original-Rate restoration. Manual Test11 passes reduced
+	Preview Volume and original-volume restoration. Manual Test12 passes alternate enabled-voice Preview,
+  selection close/reopen and original selection/inheritance restoration. **Manual Test13 fails at step3:**
+  after toolbar TTS Off, reopened This-solution Settings still shows the checkbox On. Original checkbox
+  restoration is not yet confirmed; this is not a synchronization acceptance pass.
+- Manual Test14 passes This-solution New replies selection, close/reopen persistence and original
+	selection/inheritance restoration. Test15 passes Prefer Concise when supplied checkbox persistence
+  and original-state/inheritance restoration. These check settings, not live queue playback or paused
+	Reader version switching. Test16 of16 passes keyboard-only Settings Preview/Stop; this completes
+  the pre-redeployment controls round, not all acceptance. No settings edits, recording or Ctrl. Finish
+  the local repairs and scoped review before requesting combined Exp deployment. Failed Test4/Test13,
+  tab/theme retests and broader Reader/hardware acceptance remain separate, not completed by this round.
+- Additional Settings tab-order verification confirms two defects: Reset is the first tab stop despite
+  its bottom footer position, and the Speech row traverses Preview -> Stop -> Voice instead of the
+  displayed Voice -> Preview -> Stop order. Remaining field adjacency follows the visual section order.
+  Live read-only Settings labels/positions agree; the installed native DLL freshly matches frozen44.
+  `scripts\agent\Test-SettingsTabOrder.ps1` reuses the actual-DLL harness's isolated preference fixture
+  and cancelled public WPF focus-preview probe. Frozen44 and current source show **seven visual-order
+  mismatches** with all20 controls enabled; the default-disabled fixture shows **one** (Reset first),
+  correctly skipping unavailable Preview/Stop/duck sliders. Both directions are checked, with zero
+  save/error callbacks and inactive fixtures; no live keys, audio, clipboard or user preference changes.
+  The helper accepts DLL/harness paths, expected control order and fixture dimensions. These are
+  diagnostic failures, not tab-order acceptance passes. **Verification only: not fixed or deployed.**
+  Track the Settings tab repair separately from the local in-chat toolbar fix; preserve native disabled
+  skips, external process ownership and scope/inheritance when correcting it.
+- **0.5.45 is installed in Exp (2026-11-28)** with the Settings tab-order repair, toolbar border, topmost recovery
+  window, Test4 reason codes/diagnostics and the earlier Settings reopen/toolbar-group fixes. The isolated
+  `Test-SettingsTabOrder.ps1` run on that DLL reports **0** visual-order mismatches (all controls enabled and
+  default skips; previously 7 and 1). Live Test4/Test13/Test1 and manual Tab checks are still pending.
+- Live 0.5.45 retest (2026-11-28): **Test13 PASS** (reported by the user). The Settings Tab pass could not be
+  confirmed by eye: only Buttons showed keyboard focus, because the themed styles disable `FocusVisualStyle` and
+  only the Button template drew its own cue. Local, uninstalled fix: accent keyboard-focus cues for ComboBox,
+  CheckBox, Slider and a new TextBox style (`--settings-probe` **996**, reader accessibility 83, toolbar 147).
+  Rendering/contrast unverified; needs the next Exp replacement. **Test1 (Dark): the user judges the new group
+  border "visible enough"** (measured 1.75:1 from a screenshot; Light/state/High Contrast unchecked). The Voice
+  ComboBox is squeezed to a stub in a narrow Settings pane (observed, untouched). Test4 Mic remains pending.
+- **Test4 on 0.5.45 (2026-11-28): no insertion, recovery popup shown (and reachable).** New logs name the reason:
+  `insertion-origin-unavailable:MetadataNoTarget`, with the bridge reporting `visible session lists=0`. The Exp chat
+  was the blank "Agent" welcome view, and blank/history-only views have no supported live binding (ROADMAP). Earlier
+  `targets=1` runs used populated chats. Hypothesis, not proven: a chat with a live reply is required. Retest in
+  such a chat after the user resolves the pending recovery. The recovery text does not yet say a blank chat is unsupported.
+- **Test4 retest 2 (2026-11-28, populated chat):** the bridge now finds the chat (targets=1), confirming the
+  blank-chat cause of the earlier failures. Insertion still failed with `FocusLost` (the composer was not keyboard-
+  focused when recording started) and no recovery window remained: a late Exp-side focus-loss cancel made the controller
+  dispose the retained recovery, silently discarding the transcript (proven from code and the log trace). Local,
+  uninstalled fixes: the controller no longer cancels a request whose recovery is pending, and a capture may start
+  without composer keyboard focus (the origin window must still be foreground; the guarded focuser re-focuses the
+  composer at completion). Adapter probe 597 assertions and a new `cancel-with-recovery` capture case (red, then green).
+  Activating VS to paste from another foreground app is **not** implemented (it conflicts with the focus-loss cancel
+  contract). Two pre-existing probe failures on the unmodified 0.5.45 build are unexplained: coordinator `success`
+  (fake pill `PipeFailed`) and `--input-capture-probe` ("Foreign recorder did not release"). Retest needs a new Exp build.
+- **0.5.46 live Test4 (2026-11-28):** capture started without the earlier `FocusLost` refusal (option 1), and the
+  recovery popup stayed visible and topmost through Exp's late cancel (recovery retention works live). Insertion was
+  refused as `ChatBusy` because Copilot was still in its "Working" state after replying (bridge `responding:true`), so
+  the guard behaved correctly; Mic must wait until the response finishes or is stopped. Correction: the activity-log
+  line "Capture input connection failed: IOException" about 1.5 s after Transcribing is Exp logging the controller's
+  `Failed` terminal (`ChatInputWiring.cs:380-381`), not a broken pipe. A successful insertion is still unproven.
+- **Insert while Copilot is working (2026-11-28, local, uninstalled):** dictated text can now be appended to the draft while
+  the chat is responding or its state is unknown. It never sends or steers. The busy refusal was in four layers
+  (coordinator, UIA helper/provider, commit policy, external-draft contract); each is gated by one opt-in flag that
+  defaults off, so existing refusals and tests are unchanged, and only the insertion host enables it. Trust, identity,
+  revision, empty-draft, foreground and read-back guards are unchanged and asserted. Probes: adapter 634, commit 200,
+  helper 81, plus the full-stack coordinator busy cases. Next phases (approved design): opt-in scoped auto-send setting
+  (default Off), carrying it to the controller, a real UIA SendButton step, then tests and a new Exp build.
+- **"Send after inserting" (2026-11-28, approved design; implemented, installed only once 0.5.47 is):** an opt-in scoped
+  setting (Global/Solution/temporary Window, **default Off**, Reset/inheritance, tooltip with the limits). When on, the
+  dictated text is inserted and then sent **only if** the composer was empty, the chat is idle at that moment and the draft
+  equals the inserted text; the Send button is pressed once through UI Automation and never retried. If Copilot is working,
+  or you had typed something, the text is only inserted (a working chat is inserted into, never sent to, stopped or
+  steered). Exp sends the effective value in the Start frame (exact optional seventh field); the controller builds the
+  sender only when asked. The one new UIA press lives in `InsertionRuntime\UiaRealSender.cs`, pinned by source-scan tests;
+  `UiaChatProvider.InvokeSend` re-verifies everything in the same STA operation. A found-and-fixed bug: the helper's send
+  re-check had inherited the busy allowance. Probes: provider 2316, adapter 635, commit 203, settings 1059. Four
+  child-process probes fail identically on older binaries (coordinator `success`, pill, capture, gesture); not caused by
+  this work and unexplained. A speech slip in Agent mode can be sent unreviewed, hence opt-in; live check pending.
+- Local Settings tab-order repair (2026-11-28): `SettingsView` now adds the scrolling form before the
+  footer (root is a two-row Grid, Reset last) and adds Voice before Preview/Stop (two-column Grid),
+  so Tab/Shift+Tab follow scope, Voice -> Preview -> Stop, the sections in order, then Reset. Layout is
+  unchanged by design. New actual-DLL `VerifyTabOrderEditor` reproduced the failure before the fix
+  (Tab from scope missed the visual order), then passes in both directions with disabled Stop skipped:
+  `--settings-probe` **986 assertions**, isolated `.ts-o107`/`.ts-t107` no-deploy solution build,
+  no audio/preferences/live UI. **Not installed or live-accepted:** installed44 is unchanged; the
+  Test-SettingsTabOrder.ps1 rerun and live rendering check wait for the combined Exp replacement approval.
+- Local toolbar border and recovery-window visibility (2026-11-28, both uninstalled): the shared Mic/TTS/Settings
+  group border now binds to the theme neutral `CommandBarTextInactive` instead of the subtle `ToolWindowBorder`
+  (no hard-coded colour; contrast in Dark/Light/High Contrast is **not** verified offline). The controller
+  `RecoveryForm` is now `TopMost` (it was shown without activation and no owner, so it opened behind the
+  foreground VS); it keeps its taskbar entry and `ShowWithoutActivation`. This is presentation only: it does
+  **not** explain why Test4 inserted nothing, and no insertion/origin/draft/clipboard guard changed. Recovery
+  form a11y probe 26 assertions, toolbar 147 and settings 986 pass in the isolated `.ts-o107` no-deploy build.
+  Hover/pressed/focus remain VS `ToolBar` styles; the glyph alternative and a separate non-colour On cue are
+  not implemented. Retest Test1 visually and Test4 after the combined Exp approval.
+- Test4 diagnosis (2026-11-28, from retained content-free logs): both attempts stopped at origin resolution
+  before any UIA write, clipboard change or Send. The44 metadata bridge reported `targets=0` in all13 snapshots
+  (no rejected requests), while every earlier run on the same VS install (devenv.exe 18.13.12412.241, unchanged since 2026-11-18; the activity log labels it 18.0.12411.108) found one target; the controller
+  mislabelled zero targets as `MetadataAmbiguous`. Why no visible `ChatSessionList` bound to
+  `HarnessSessionViewModel` is **unproved**. Local, uninstalled: distinct `MetadataRefused:<code>`,
+  `MetadataNoTarget` and `MetadataAmbiguous` reasons, plus a content-free bridge line naming visible session-list
+  view-model types when none binds (contracts 138, bridge 209, input-recovery 324). Read that line on the retest.
+- Local Settings reopening repair: the retained pane previously skipped reloading when the solution
+  path was unchanged. It now flushes pending slider saves and reloads the selected scope on reopening,
+  including temporary Window values and inheritance, without passive saves or replay. A failed pending
+  save retains the edit and its error instead of being discarded or automatically retried. The new
+  actual-DLL regression reproduces the stale checkbox before the fix; afterward the isolated
+  `.ss-o106`/`.ss-t106` no-deploy solution build and `--settings-probe` pass **878 assertions** across
+  all three scopes. Visual Studio native-project build also passes. No audio, user preferences or live
+  UI in these tests. **Not installed/live-accepted:** include this in the later separately approved
+  combined Exp repair and repeat Test13; do not retry it on unchanged44. No recording, Ctrl or restart.
+- **Proposed, not implemented:** optional output-volume boost above the current100% speech-engine
+  setting. The external worker applies System.Speech Volume directly and advertises0..100; raising
+  the existing slider/protocol limit alone is invalid. Additional external audio gain/limiting would
+  require an output/playback-path change and preservation of word timing, pause/resume/Stop, audio
+  policy and cleanup. Keep current Volume0..100; any future separate boost must default Off, protect
+  against clipping/distortion and reject unsupported gain explicitly. This is a future proposal,
+  not an approved current fix, implementation or deployment. Check normal Windows/app mixer levels
+  before attributing quiet output to the speech-engine cap; no system audio settings were changed.
+- **Proposed, not implemented:** Ctrl + mouse wheel in the focused native Reader changes the existing
+  Font size, updates the reply immediately and synchronizes the corresponding Settings value/scope.
+  Reuse the existing10..28 range, one size step per notch and settled/coalesced saving; do not introduce
+  a separate zoom percentage or checkbox. After implementation, add a short hint below Font size:
+  "Focus Reader, then Ctrl + mouse wheel." Ordinary wheel scrolling remains unchanged; preserve
+  playback/position, Follow intent, paused versions and external speech/capture. Focus is required
+  before Ctrl so the gesture does not act as the chat recording key. Do not try this gesture yet;
+  it is planned only, with no source implementation, deployment or acceptance claim.
+- Next: deliberate Mic/recording-key Toggle/Hold gestures, audible TTS confirmation, glyph recognition,
+  Narrator/TextPattern freshness and other DPI/high-contrast checks, then record actual results here.
+  Intermittent Mic reliability/insertion latency remain deferred, not resumed by these UI checks. Installation/
+  startup approvals are consumed; no relaunch is needed. The same scoped control check remains approved;
+  no main installation, Send, commit or push. Deferred reliability/latency investigations remain parked.
+
+### Installed42 evidence (does not prove44 live behavior)
+
+42 implements request-scoped `inserted <guid>` pill dismissal only after verified insertion and
+final cancellation sealing. Transcription-only completion retains its3-second notice, other terminal
+durations and clipboard verification/restoration remain unchanged. No measured latency improvement
+is claimed. Its ten focused routes passed3,484 assertions and737,650-byte package guard passed.
+Official42 uninstall/install/configuration exited0 and all four installed payload hashes matched.
+Its one-run replacement/restart approvals are consumed.
+
+The desktop guard later cleared with Exp foreground; merely having Remote Desktop running was not
+a blocker. Installed42 private UI checks passed inherited Toggle default, Hold save/close/reopen,
+Toggle save/close/reopen and unchanged Left Ctrl selection; final composer read-back was empty.
+Observed settings-check capture diagnostics were Idle/FocusLost, not recording requests. Later
+user Mic tests and the final42 shutdown errors are recorded above.42 is now closed and replaced by44;
+the new44 runtime startup evidence is above. The existing launcher supports optional paired
+SettingsRoot/PreferencePath forwarded to Exp and its external controller; defaults remain unchanged.
+
+## Historical candidate:0.5.41 (one user-confirmed real Mic insertion; pill dwell issue)
+
+Live40 testing reached transcription but refused insertion with ClipboardUnsupportedFormats;
+a later plain-text attempt refused ClipboardFailed. Recovery Copy also refused image/rich-text
+clipboard data. Copying a word from Chat still included Rich Text Format and Xaml; only copying
+from Notepad let the user recover the retained transcript. This is not an acceptable user workflow.
+
+Candidate41 separates explicit recovery Copy from transient paste. Clicking Copy transcript
+deliberately replaces the clipboard with Unicode text only, without reading or reconstructing
+the previous image/rich/private formats. Owner/sequence, bounded lock retries, strict encoding
+and exact text acknowledgement remain. Failed/uncertain Copy retains the transcript and never
+automatically retries or rolls back another application's clipboard. The gated restoring smoke
+and automatic paste keep their original-data preservation contracts.
+
+Automatic paste now snapshots public HTML/RTF/Xaml byte formats unchanged, and accepts
+round-tripping 24/32-bit canonical RGB BITFIELDS bitmaps as well as BI_RGB. Private/OLE handles,
+unsupported compression/masks and the64-format/16-MiB bound still refuse. Native save/write/
+restore and recovery Copy now log content-free stage/reason diagnostics.
+
+Real testing reproduced a sequence advance from15094 to15097 when Windows closed a Unicode-only
+publication and synthesized text aliases, with the same native owner still alive. Native publication
+now closes to settle those formats, captures the owned post-close stamp, then reacquires with bounded
+strict sequence/owner checks before acknowledgement. A competing writer still causes refusal.
+The real paste adapter keeps its native owner alive through paste/restore and retires it on the UIA
+worker; provider disposal is idempotent.
+
+Isolated no-deploy solution and standalone insertion-helper builds pass. Four focused routes
+pass3,176 assertions: recovery/paste211, insertion/recovery302, UIA paste439 and provider2224.
+These are fake/generated-GDI tests, not live insertion proof. The logging changes initially
+tripped source-string isolation checks; ordinary delegate calls and the updated smoke wiring
+assertion preserve the existing no-Send checks. Real transient Save/write/restore now passes,
+including exact original snapshot comparison after owner disposal, and restoring recovery smoke
+passes on the current supported clipboard. No clipboard contents, keys, focus or audio were emitted
+by those checks. The first failed probe's retained original was explicitly restored only after
+verifying its exact owned marker, then the probe retired. No full41 sweep is claimed.
+
+The approved official Exp replacement completed: uninstall96320, install94908 and configuration85752
+each exited0; all four installed hashes match in Extensions\0q2snptu.izj. Exp80444 (HWND0x1511874)
+and controller43436 are responsive, using41 with insertion enabled, never Send and no auto-read watcher.
+Seven shared preference hashes stayed unchanged. Old Exp/controller and actual pill hosts retired;
+the previously saved pill PID37492 was an unrelated console host and was left alone.
+
+After the desktop safety state cleared, the real empty-composer smoke passed: TextPattern clipboard
+insertion, exact read-back, exact-marker removal and original clipboard restoration. An independent
+read confirmed the composer empty; foreground, focused control and pointer handback all passed.
+Receipt: .n41-live-insert.json (45,859 ms, best-effort/non-atomic, never Send).
+
+A synthetic transcript also passed the actual CaptureInsertionHost Prepare/Complete path against
+real Exp metadata, frozen origin/revision, production focus, paste and verification guards, followed
+by exact-marker cleanup and an independent empty read-back. Receipt: .n41-live-production.log.
+An initial extra test input-stamp admission guard cancelled before writing; the corrected fixture
+models an uncancelled request while leaving production guards unchanged. A later activation refusal
+was handled by verified foreground activation, never by bypassing the desktop guard. Its final
+handback restored foreground/pointer but could not verify the previously focused control.
+
+Real generated bitmap/PNG/RTF/Xaml transient save/write/exact restore also passed, with the user's
+original clipboard restored exactly. No clipboard preparation workaround was used. These are
+synthetic insertion/clipboard proofs, not microphone/transcription or edit/switch/cancel acceptance.
+The user subsequently confirmed one real Mic insertion; broader acceptance remains open. No Send
+occurred in those synthetic checks. Four real capture requests
+were cancelled during the synthetic-test windows. No Mic recording was deliberately requested,
+but audio capture cannot be excluded: injected Ctrl+V/Ctrl+A can reach the enabled Hold-key observer.
+The logs do not identify injected versus physical keys, so attribution is not individually proved.
+The reproducible production fixture is saved in scripts\agent\Invoke-SyntheticInsertionProbe.ps1;
+each run needs fresh approval, disabled capture/hotkey handling confirmed with -CaptureHotkeyDisabled,
+and a caller-owned UI lock/quiet/focused-empty-composer safety block. Its missing-confirmation refusal,
+PowerShell syntax and embedded C# compile pass; the new prerequisite and retention branch are not live-tested.
+
+The activity helper hit an active-file sharing conflict. Startup had seven package entries/zero errors;
+the latest shared-stream read has82 entries/two errors (TimeoutException then IOException).
+An explicit controller reconnect followed at16:57:19.884 UTC; subsequent cancellations were acknowledged,
+the last request returned Idle at17:05:12.788 UTC, and later observations remain Idle with both processes
+responsive. Those diagnostic reads did not observe successful capture; the later user report accepts
+one real Mic insertion. Main installation, commit and push remain untouched;
+replacement/restart approvals are consumed. No full sweep or authoritative native reply capture is claimed.
+
+## Previous candidate:0.5.40 (installed in Exp; live insertion failed)
+
+Live testing of installed Exp0.5.39 identified two different insertion refusals after successful
+transcription: a Mic mouse press transferred composer keyboard focus to the Mic button
+(`FocusLost`); Ctrl-key recording preserved focus but the existing image clipboard was refused
+(`ClipboardUnsupportedFormats`). The pill incorrectly described both as failed clipboard copies.
+
+Candidate40 handles owned Mic preview mouse events before WPF ButtonBase can take focus,
+without removing keyboard accessibility or weakening insertion guards. Failed insertion now
+shows the existing retained-transcript Copy/Dismiss recovery guidance, not a clipboard-copy
+failure; actual clipboard-copy failures remain distinct. The shared native paste backend now
+preserves reconstructable 24/32-bit bitmap, PNG and metadata formats, bounded to64 formats/16 MiB
+of snapshot data. Unsupported/private/rich-text formats refuse before mutation; clipboard
+sequence/owner and original-data guards remain in place. Uncertain restoration retains the
+original in memory and refuses another transient write rather than silently losing the snapshot.
+
+No-deploy IDE/isolated solution and standalone insertion-helper builds pass. Five focused routes
+pass **3,567 assertions**: Mic wiring430, insertion/recovery302, native recovery/paste178,
+UIA paste439 and provider2218. These use fakes/generated in-memory GDI, not the desktop clipboard,
+microphone or live chat. The initial test SDK resolution, misplaced test method and lease-count
+assertion issues were corrected; the latter distinguished disposed ports from opened locks,
+not a production resource leak. The730,482-byte40 package passes build-payload/version/hash
+verification. No40 full sweep or live clipboard/insertion acceptance is claimed.
+
+After the user confirmed recovery handled and approved one Exp-only update/restart, official
+uninstall/install/configuration each exited0. All four installed40 payload hashes match. Old
+Exp96424/controller90952/pill114532 retired; their attached exit codes were unavailable, not
+claimed zero. Seven shared preference entries remained unchanged after close and restart.
+New Exp70128 is responsive and external controller68464 uses the40 build, insertion enabled,
+never Send. No watcher was running before shutdown and none was started for this Mic retest.
+The Mic was not yet found in the new main-window UIA scope; open Copilot Chat before testing.
+Use an empty composer for Mic, then clear the test draft before testing the configured Ctrl key
+with an image clipboard. No new recording was initiated by the agent. Main installation,
+commit and push remain untouched; the replacement/restart approvals are consumed.
+
+## Previous implementation batch:0.5.31
+
+Source candidate0.5.31 addresses the previously observed stale native Reader UIA TextPattern
+after Concise/Detailed switching. A stable text-provider facade delegates every request to the
+current document's native WPF provider, including requests through an already-cached TextPattern.
+It preserves the same Reader control/peer, document ranges, saved choices and playback ownership;
+document changes invalidate accessibility children and notify existing text listeners.
+
+**Candidate 0.5.32 (2026-11-25, uncommitted):** after review, every document change now starts a new
+generation of text providers, so a revisited Concise/Detailed document never reuses an adaptor bound to a retired
+TextSelection (selection-change notifications). Installed in Exp only; source-level fix, not live-reproduced.
+Offline evidence: isolated no-deploy build passes; native Reader 1,170, accessibility 83, playback 232 and settings 690
+assertions pass; the full 60-route sweep passes 16,315 assertions (one earlier settings-probe run hit a transient
+temp-file lock and passed on three reruns). Six process-spawning routes failed in the Claude tool shell only because
+its console code page (65001) makes .NET Framework parents write a UTF-8 byte-order mark to child stdin; they pass
+with a BOM-free input encoding (`[Console]::InputEncoding = [Text.Encoding]::GetEncoding(437)`). Live acceptance
+(real-VS TextPattern, Narrator, DPI) has not been run.
+
+**Meeting-aware Reader audio (0.5.36, new, unaccepted):** while another application (Teams, Zoom, a browser call)
+holds the microphone, the Reader keeps reading and highlighting but mutes its own voice (default) or ducks it, chosen in
+Settings > Online meetings (During a meeting: Mute / Duck to percentage / Ignore meetings; Meeting duck percentage, default
+25%). Detection is a HEURISTIC: Windows' privacy ConsentStore marks an app as using the microphone; Visual Studio, VoiceType
+and this extension are excluded; only application names are read, never window titles or call content; any failure means
+no meeting. The policy is applied per paragraph when it starts, so a meeting that begins mid-paragraph takes effect at the next
+paragraph. Browser calls count, and so does any other non-excluded app holding the microphone; a meeting with no app using
+the microphone is not detected. Offline: settings probe 730 assertions (including mode/percentage inheritance, validation,
+persistence and the pure mute/duck/off and detector decisions). Not yet checked live or audibly. The matching read-aloud skill
+change (enable tts / enable auto tts) lives in the Visual-Studio-Copilot-Skills repo, uncommitted.
+
+**Automatic reading and mic launch (new, unaccepted):** `scripts\agent\Watch-ChatRepliesAuto.ps1` observes the Exp chat
+through UI Automation and delivers each NEW reply (Detailed-only, code blocks omitted) to the native Reader inbox. Its
+completion detection is a HEURISTIC (footer present, chat idle, hash settled), not authoritative native proof, and can
+deliver early or miss a reply. `scripts\agent\Start-ExpVoiceSession.ps1` starts Exp with the Reader/explicit-reply/metadata
+gates, optionally the watcher (`-AutoRead`) and, only with `-EnableMic`, the external capture controller (whisper engine
+and model used in place, guarded draft insertion, never Send). Nothing records until the in-chat Mic button/hold key is
+used. Offline: the watcher's block conversion self-test passes (12 checks). Live behaviour is unverified.
+
+Most remaining checklist items are final acceptance, not missing code. Automatic native reply
+capture still lacks a verified source, policy Send still lacks the required guarded mutation
+boundary, and the automatic pill watcher remains explicitly deferred. Do not silently weaken
+those contracts or mark them complete to finish the checklist.
+
+## Accepted historical milestone: manual copied-reply preview in Exp30
+
+The following receipt describes30, not the currently installed39. Exp30 subsequently closed
+with exit0 and seven unchanged shared preference hashes; its process/window IDs are retired.
+
+Installed candidate0.5.30 implements the approved explicit **Read copied reply (Preview)** workflow
 in the native Reader, with speech still external. The no-deploy solution build passes; focused
 actual-DLL native Reader checks pass1,164 assertions and the standalone Reader route passes320
 assertions/seven progress mappings with speech suppressed. The approved official Exp-only30
 replacement/configuration completed with exit0 at each step; the719,730-byte/eight-entry package
 passes its strict guard and all four installed payload hashes match. Owned Exp39876 is open and
-responsive with this solution and isolated preferences. Windows reports FullScreenOrPresenting,
+with this solution and isolated preferences at that milestone. Windows reported FullScreenOrPresenting,
 so automated input stopped before the copied-reply command. The user subsequently confirmed
 audible copied-reply playback, closing while speaking and silent reopening with the highlight
 exactly at its retained position. This accepts the scoped manual workflow, not automatic native
 capture or broader release gates; no new Send was requested. The final live read found seven
 complete package entries/zero errors, no direct speech worker and unchanged seven shared/three
-private preference hashes. Exp remains open; final closed-log/shutdown verification is separate.
+private preference hashes. Later lifecycle monitoring confirmed graceful Exp30 exit as noted above.
 It retains28's Alt-free shortcuts. Main installation remains untouched.
 Previous Exp29 closed after its bounded public-service diagnostic returned no active session:
 exit0,120 package entries/zero errors, no surviving direct children and seven shared/three private
-preference hashes unchanged. All four installed29 payload hashes match. Candidate27 remains the
-last full-sweep candidate; no full-suite rerun was performed for29/30.
+Candidate27 was the
+last full-sweep candidate at that milestone; no full-suite rerun was performed for29/30.
+The later32 full-sweep receipt is recorded above.
 The approved dashboard refresh includes the manual30 acceptance in the existing Phase 6 row:
 92/113 complete (81%),16 in progress, two blocked and three open. No checklist item was added,
 removed or promoted; automatic native capture remains incomplete. The previous reviewed local
@@ -38,9 +539,9 @@ or push.
 ### Accepted delivery milestone: manual copied reply in Reader
 
 The explicit copied-reply path now reaches Reader and external speech without fixture delivery,
-with user-accepted playback and retained silent reopening. Use one focused build/check per change
-and one approved Exp acceptance run per milestone;
-reserve the full offline sweep for integration/release checkpoints.
+with user-accepted playback and retained silent reopening. The current implementation batch uses
+compilation checks only; regression, Exp and hardware/manual acceptance are deferred to the final
+testing phase. Do not repeat already accepted checks between implementation changes.
 
 ### Manual copied-reply preview (0.5.30, scoped live acceptance passed)
 
@@ -1052,9 +1553,19 @@ window, so a host must hide it when the owner is covered or minimized (owner-bas
 
 ### Feature progress dashboard
 
+Current44 tracking adds separate entries for the mode-dependent Recording key, TTS control repair,
+deferred recording start/stop reliability, deferred insertion latency, and final combined Exp/README
+acceptance. Implemented/fake-tested controls remain in progress until their live gate passes.
+At the user's request, deferred recording reliability and insertion latency are tracked as blocked,
+with the reason stated explicitly; this does not resume those investigations. Authoritative automatic
+reply capture is not promoted. Dashboard regeneration is pre-approved: automatically refresh both
+derived views and the checklist progress header whenever checklist status/evidence changes, without
+asking for per-run permission. This approval is dashboard-only; installation, other mutating scripts,
+hardware testing, commit and push retain their separate approval rules.
+
 `docs\FEATURE_CHECKLIST.md` stays the single source of truth. `scripts\agent\New-FeatureDashboard.ps1` reads it and writes
 two derived views: `docs\feature-dashboard.html` (summary tiles, progress ring, overall and per-phase bars, per-phase status
-badges, light/dark aware, no scripts or network) and `docs\FEATURE_DASHBOARD.md` (the same content for Visual Studio's Markdown
+badges, light/dark aware, local auto-refresh and no network) and `docs\FEATURE_DASHBOARD.md` (the same content for Visual Studio's Markdown
 preview: coloured emoji bars, a status icon per phase and every item listed, open first; plain Markdown cannot carry real
 colour). Items marked `- [~]` in the checklist are "in progress": the overall header lists them and they show in blue (blue
 bar segment and blue emoji) without counting as done. In the HTML, in-progress items, dots, bar segments and the "In progress"
@@ -1076,7 +1587,7 @@ contracts unchanged and supplies `RecoveryClipboardBackend` plus a Win32 `Native
 port. No recovery/Capture/NAudio/controller/pill/runner/model code is added to the VSIX or Reader;
 VSIX0.5.16 and default capture/offline behavior remain unchanged.
 
-**User-confirmed semantics:** recovery Copy is persistent. Original-content restoration is for
+**Historical slice8 semantics (superseded for explicit Copy by candidate41 above):** recovery Copy is persistent. Original-content restoration is for
 smoke tests and failed writes, not a timed recovery lease. Successful Copy deliberately replaces
 the previous text, allowing the unchanged policy to release retained recovery text. Its10-second
 notice is not a clipboard expiry. This supersedes the initial slice8 request's restoration/lifetime

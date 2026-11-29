@@ -108,6 +108,30 @@ internal static class InputHelperRegressionTests
         helper = new Helper { State = Binding(backend: ExternalDraftBackend.LegacyUiaUnsupported) };
         Check(ExternalDraftContract.Append(request, helper).Status == DraftInsertStatus.Failed && helper.Appends == 0,
             "Changed capability reached append.");
+
+        // Busy allowance (draft append only): a responding or unknown-state chat is appended to, and nothing else is relaxed.
+        foreach (bool? busy in new bool?[] { true, null })
+        {
+            var busyRequest = new ExternalDraftRequest(Guid.NewGuid(), Binding(responding: busy), Text);
+            helper = new Helper { State = Binding(responding: busy) };
+            Check(ExternalDraftContract.Append(busyRequest, helper).Status == DraftInsertStatus.Busy && helper.Appends == 0,
+                "Default contract appended to a busy chat.");
+            helper = new Helper { State = Binding(responding: busy) };
+            result = ExternalDraftContract.Append(busyRequest, helper, allowBusy: true);
+            Check(result.Status == DraftInsertStatus.Inserted && helper.Appends == 1, "The busy allowance refused a correlated append.");
+        }
+        foreach (ExternalDraftBinding state in unavailable)
+        {
+            helper = new Helper { State = state };
+            Check(ExternalDraftContract.Append(request, helper, allowBusy: true).Status == DraftInsertStatus.Unreachable && helper.Appends == 0,
+                "The busy allowance relaxed identity or trust.");
+        }
+        foreach (long revision in new long[] { 4, 6 })
+        {
+            helper = new Helper { State = Binding(revision: revision, responding: true) };
+            Check(ExternalDraftContract.Append(request, helper, allowBusy: true).Status == DraftInsertStatus.RevisionMismatch && helper.Appends == 0,
+                "The busy allowance relaxed the revision guard.");
+        }
     }
 
     private static void Acknowledgements()

@@ -16,6 +16,9 @@
     <Compile Include="..\Shared\GuardedCommitPolicy.cs" Link="Shared\GuardedCommitPolicy.cs" />
     <Compile Include="..\Shared\SingleThreadGuard.cs" Link="Shared\SingleThreadGuard.cs" />
     <Compile Include="..\Shared\ExternalDraftContract.cs" Link="Shared\ExternalDraftContract.cs" />
+    <Compile Include="..\VsCopilotChatVoice.InputController\ClipboardSnapshot.cs" Link="Clipboard\ClipboardSnapshot.cs" />
+    <Compile Include="..\VsCopilotChatVoice.InputController\NativeRecoveryClipboard.cs" Link="Clipboard\NativeRecoveryClipboard.cs" />
+    <Compile Include="..\VsCopilotChatVoice.InputController\RecoveryPasteClipboard.cs" Link="Clipboard\RecoveryPasteClipboard.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaDraftAdapter.cs" Link="Insertion\UiaDraftAdapter.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaPlatform.cs" Link="Insertion\UiaPlatform.cs" />
     <Compile Include="..\VsCopilotChatVoice.InputController\Insertion\UiaStaWorker.cs" Link="Insertion\UiaStaWorker.cs" />

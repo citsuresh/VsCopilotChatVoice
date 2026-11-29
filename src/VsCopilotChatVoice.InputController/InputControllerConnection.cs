@@ -60,7 +60,7 @@ internal sealed class InputControllerConnection : IDisposable
     internal async Task<InputMessage> ReadAsync(CancellationToken cancel)
     {
         InputMessage command = await InputControllerProtocol.ReadAsync(pipe, cancel).ConfigureAwait(false);
-        if (command.Peer != owner || command.Session != session || (command.WindowHandle.HasValue && !windowMetadata) ||
+        if (command.Peer != owner || command.Session != session || ((command.WindowHandle.HasValue || command.AutoSend || command.LivePreview || command.RecordSeconds != 0 || command.ComputerAudio) && !windowMetadata) ||
             (command.Kind != InputMessageKind.Start && command.Kind != InputMessageKind.Stop && command.Kind != InputMessageKind.Cancel))
             throw new InvalidDataException("Input controller command or origin is invalid.");
         return command;

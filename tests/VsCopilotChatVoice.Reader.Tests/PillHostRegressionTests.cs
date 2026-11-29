@@ -124,7 +124,8 @@ internal static class PillHostRegressionTests
         Check(starting.Height == 44 && starting.Bottom <= 300, "The pill sits inside the textbox");
 
         Check(!rig.Controller.Start(Guid.NewGuid(), PillHint.None, 1001) && rig.Surface.Applied.Count == 1, "A refused second start draws nothing");
-        Check(!rig.Controller.Tick(1100) && rig.Controller.Current.State == PillState.Starting && rig.Surface.Applied.Count == 1, "Starting is not sampled");
+        // Starting is not level-sampled, but it animates the dot wave: every tick redraws it and advances the animation.
+        Check(rig.Controller.Tick(1100) && rig.Controller.Current.State == PillState.Starting && rig.Surface.Applied.Count == 2 && rig.Surface.Last.Advance, "Starting animates on every tick");
         Check(rig.LevelReads == 0, "The level source is not read before Ready");
 
         Check(rig.Controller.Ready(a), "Ready is accepted");
@@ -202,7 +203,12 @@ internal static class PillHostRegressionTests
         Check(moved.Left == first.Left + 200 && moved.Top == first.Top + 100, "The pill follows the textbox");
 
         rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 400, 400), DraftKnown = true, VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
-        Check(rig.Controller.Refresh() && !rig.Surface.Last.Placement.Visible && rig.Surface.Last.Placement.Reason == PillHideReason.NoRoom, "A textbox too narrow for the pill reports NoRoom so the surface hides it");
+        // A narrow textbox no longer hides the pill: the waveform shrinks to it (down to 100 dip) and below that overhangs it inside the window.
+        Check(rig.Controller.Refresh() && rig.Surface.Last.Placement.Visible && rig.Surface.Last.Placement.Bounds.Width == 100, "A narrow textbox shrinks the pill instead of hiding it");
+        rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 350, 400), DraftKnown = true, VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
+        Check(rig.Controller.Refresh() && rig.Surface.Last.Placement.Visible && rig.Surface.Last.Placement.Bounds.Width == 100 && rig.Surface.Last.Placement.Bounds.Left == 275, "A very narrow textbox is overhung, centred");
+        rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 350, 400), DraftKnown = true, VisibleArea = new PillRect(0, 0, 80, 1080), DpiScale = 1.0 };
+        Check(rig.Controller.Refresh() && !rig.Surface.Last.Placement.Visible, "A window too small for even the minimum pill still hides it");
 
         rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 1000, 400), VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
         Check(rig.Controller.Refresh() && rig.Surface.Last.Placement.Reason == PillHideReason.DraftUnknown, "An unmeasured draft reports DraftUnknown so the surface hides it");
@@ -245,7 +251,8 @@ internal static class PillHostRegressionTests
         Check(rig.Controller.Refresh() && rig.Surface.Applied.Count == drawn + 1 && rig.Surface.Last.Placement.Visible, "The pill returns when the rectangle is uncovered");
 
         int asked = rig.CoverageAsked.Count;
-        rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 400, 400), DraftKnown = true, VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
+        // (A narrow textbox no longer hides the pill, so an unmeasured draft is used for a placement that already hides it.)
+        rig.Input = new PillPlacementInput { Anchor = new PillRect(300, 200, 400, 400), VisibleArea = new PillRect(0, 0, 1920, 1080), DpiScale = 1.0 };
         rig.Controller.Refresh();
         Check(rig.CoverageAsked.Count == asked && !rig.Surface.Last.Placement.Visible, "A placement that already hides the pill is not hit-tested");
 

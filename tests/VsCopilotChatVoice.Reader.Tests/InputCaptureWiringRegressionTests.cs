@@ -11,9 +11,11 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Threading;
 using VsCopilotChatVoice.Input;
 using VsCopilotChatVoice.Ipc;
+using VsCopilotChatVoice.Transcription;
 
 internal static class InputCaptureWiringRegressionTests
 {
@@ -159,9 +161,12 @@ internal static class InputCaptureWiringRegressionTests
                 client.SendAsync(InputMessageKind.Start, 1).GetAwaiter().GetResult();
                 if (scenario == "stall-start")
                 {
-                    Wait(() => running.IsCompleted, "Capture start deadline unbounded.", 9000);
-                    Check(failures.Any(error => error is TimeoutException) && clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000,
-                        "Capture start acknowledgement lost the five-second deadline.");
+                    // Start is answered only after the controller prepares the chat, so it waits StartAnswerSeconds (25 s, just above the
+                    // controller's own 20 s UI Automation limit) instead of the five seconds other commands get; still strictly bounded.
+                    Wait(() => running.IsCompleted, "Capture start deadline unbounded.", (InputControllerClient.StartAnswerSeconds + 4) * 1000);
+                    Check(failures.Any(error => error is TimeoutException) && clock.ElapsedMilliseconds >= (InputControllerClient.StartAnswerSeconds - 1) * 1000 &&
+                        clock.ElapsedMilliseconds < (InputControllerClient.StartAnswerSeconds + 3) * 1000,
+                        "Capture start acknowledgement lost its bounded start deadline.");
                     continue;
                 }
                 if (scenario == "wrong-session")
@@ -215,11 +220,14 @@ internal static class InputCaptureWiringRegressionTests
                 client.SendAsync(InputMessageKind.Start, 1).GetAwaiter().GetResult();
                 if (scenario.Contains("wrong-") || scenario == "levels-unadvertised" || scenario == "levels-deadline")
                 {
-                    Wait(() => running.IsCompleted, "Invalid/unacknowledged amplitude stream did not retire.", 9000);
+                    // The Start acknowledgement deadline is InputControllerClient.StartAnswerSeconds; the other fences retire much sooner.
+                    Wait(() => running.IsCompleted, "Invalid/unacknowledged amplitude stream did not retire.",
+                        scenario == "levels-deadline" ? (InputControllerClient.StartAnswerSeconds + 4) * 1000 : 9000);
                     Check(failures.Any(error => scenario == "levels-deadline" ? error is TimeoutException : error is InvalidDataException),
                         "Amplitude bypassed capability, peer/session, or command deadline fences.");
-                    if (scenario == "levels-deadline") Check(clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000,
-                        "Amplitude activity extended the five-second Start acknowledgement deadline.");
+                    if (scenario == "levels-deadline") Check(clock.ElapsedMilliseconds >= (InputControllerClient.StartAnswerSeconds - 1) * 1000 &&
+                        clock.ElapsedMilliseconds < (InputControllerClient.StartAnswerSeconds + 3) * 1000,
+                        "Amplitude activity extended the Start acknowledgement deadline.");
                     Check(!messages.Any(message => message.Kind == InputMessageKind.Level), "Invalid amplitude reached presentation.");
                     continue;
                 }
@@ -239,6 +247,44 @@ internal static class InputCaptureWiringRegressionTests
     private sealed class HarnessToolPicker : Button { }
     private sealed class ChatSessionList : Border { }
     private sealed class WpfTextViewHost : TextBox { }
+
+    private static void MicMouseFocusRouting(string path)
+    {
+        Assembly assembly = Assembly.LoadFrom(Path.GetFullPath(path));
+        Type toolbarType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatToolbarIntegration", true)!;
+        Type wiringType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatInputWiring", true)!;
+        Type keyType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureKey", true)!;
+        var reports = new ConcurrentQueue<string>();
+        var errors = new ConcurrentQueue<Exception>();
+        object toolbar = Activator.CreateInstance(toolbarType, Flags, null,
+            new object[] { new Action<FrameworkElement>(element => { }), new Action<string>(reports.Enqueue), new Action<Exception>(errors.Enqueue) }, null)!;
+        object? wiring = null;
+        try
+        {
+            Call(toolbar, "CreateToolbar");
+            ((DispatcherTimer)Field(toolbar, "timer")).Stop();
+            wiring = Activator.CreateInstance(wiringType, Flags, null, new object[] { toolbar, Enum.Parse(keyType, "LeftCtrl"),
+                new Action<string>(reports.Enqueue), new Action<Exception>(errors.Enqueue), true }, null)!;
+            ((DispatcherTimer)Field(wiring, "timer")).Stop();
+            Button mic = (Button)Property(toolbar, "MicrophoneButton")!;
+            mic.IsEnabled = true;
+            IInputElement? focused = Keyboard.FocusedElement;
+            var down = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseDownEvent };
+            mic.RaiseEvent(down);
+            Check(down.Handled, "Mic press allowed ButtonBase to take composer keyboard focus.");
+            Check(ReferenceEquals(Keyboard.FocusedElement, focused) && mic.Focusable,
+                "Mic press changed keyboard focus or removed keyboard accessibility.");
+            Check(!mic.IsMouseCaptured && errors.Any(error => error is InvalidOperationException && error.Message.Contains("mouse capture failed")) &&
+                !reports.Any(report => report.Contains("action=RequestCapture")),
+                "An unattached mic started capture instead of reporting its unavailable mouse capture.");
+            var up = new MouseButtonEventArgs(Mouse.PrimaryDevice, Environment.TickCount, MouseButton.Left)
+            { RoutedEvent = Mouse.PreviewMouseUpEvent };
+            mic.RaiseEvent(up);
+            Check(!up.Handled, "Mic consumed a release that did not belong to its gesture.");
+        }
+        finally { if (wiring != null) ((IDisposable)wiring).Dispose(); ((IDisposable)toolbar).Dispose(); }
+    }
 
     internal static int MetadataExtension(string path)
     {
@@ -262,16 +308,35 @@ internal static class InputCaptureWiringRegressionTests
         Application application = Application.Current ?? new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         Type toolbarType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatToolbarIntegration", true)!;
         Type keyType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureKey", true)!;
-        MethodInfo guidance = wiringType.GetMethod("HoldGuidance", BindingFlags.NonPublic | BindingFlags.Static)!;
-        string left = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "LeftCtrl"), true })!, right = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "RightCtrl"), true })!;
+        Type gestureModeType = assembly.GetType("VsCopilotChatVoice.Gestures.GestureMode", true)!;
+        MethodInfo guidance = wiringType.GetMethod("RecordingKeyGuidance", BindingFlags.NonPublic | BindingFlags.Static)!;
+        object holdMode = Enum.Parse(gestureModeType, "Hold");
+        string left = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "LeftCtrl"), true, holdMode })!, right = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, "RightCtrl"), true, holdMode })!;
         Check(left.Contains("Left Ctrl") && !left.Contains("Right Ctrl") && right.Contains("Right Ctrl") && !right.Contains("Left Ctrl"), "Guidance did not name the configured Ctrl key.");
         Check(left.Contains("Copilot Chat input") && left.Contains("Enter or Space") && left.Contains("does not record"), "Guidance did not state the focus requirement and that Enter/Space do not record.");
         foreach (string keyName in new[] { "LeftCtrl", "RightCtrl" })
+        foreach (string modeName in new[] { "Hold", "Toggle" })
         {
-            string offline = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, keyName), false })!;
+            object mode = Enum.Parse(gestureModeType, modeName);
+            string offline = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, keyName), false, mode })!;
             Check(offline.Contains("offline input lifecycle without using a microphone") && !offline.Contains("input to record"), "Offline guidance implied real microphone recording.");
+            string capture = (string)guidance.Invoke(null, new object[] { Enum.Parse(keyType, keyName), true, mode })!;
+            Check(capture.Contains(modeName == "Toggle" ? "tap the " : "hold the ") &&
+                capture.Contains(modeName == "Toggle" ? "tap it again to stop" : "release it to stop"), "Recording-key guidance disagreed with its selected mode.");
         }
-        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "early", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session", "levels", "levels-cancel", "levels-failed", "levels-disconnect", "levels-teardown" })
+        Type runtime = assembly.GetType("VsCopilotChatVoice.VisualStudio.VoiceRuntimeSettings", true)!;
+        Type modeType = assembly.GetType("VsCopilotChatVoice.Settings.MicRecordingMode", true)!;
+        FieldInfo runtimeMode = runtime.GetField("micMode", BindingFlags.Static | BindingFlags.NonPublic)!;
+        // Dictation is off until an engine and model are chosen; these scenarios exercise the wiring with a chosen, valid setup.
+        Type setupStateType = assembly.GetType("VsCopilotChatVoice.Transcription.TranscriptionSetupState", true)!;
+        Type setupStatusType = assembly.GetType("VsCopilotChatVoice.Transcription.TranscriptionSetupStatus", true)!;
+        FieldInfo transcriptionField = runtime.GetField("transcription", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object notSetUp = transcriptionField.GetValue(null)!;
+        object readySetup = Activator.CreateInstance(setupStateType, Flags, null, new object[] { Enum.Parse(setupStatusType, "Ready"), "Dictation is ready." }, null)!;
+        Check((bool)setupStateType.GetProperty("Ready", Flags)!.GetValue(notSetUp)! == false, "Dictation was ready before any engine and model were chosen.");
+        transcriptionField.SetValue(null, readySetup);
+        object originalMode = runtimeMode.GetValue(null)!;
+        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "keyboard-toggle", "keyboard-toggle-early", "keyboard-toggle-mode-change", "keyboard-hold-mode-change", "early", "toggle", "toggle-early", "toggle-mode-change", "hold-mode-change", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session", "levels", "levels-cancel", "levels-failed", "levels-disconnect", "levels-teardown" })
         {
             using Process child = Start(scenario);
             var picker = new HarnessToolPicker(); var input = new WpfTextViewHost { Text = "" };
@@ -288,10 +353,14 @@ internal static class InputCaptureWiringRegressionTests
                 window.Show(); Pump();
                 Call(toolbar, "Refresh", new object[] { new[] { window } });
                 ((DispatcherTimer)Field(toolbar, "timer")).Stop();
+                bool keyboard = scenario.StartsWith("keyboard", StringComparison.Ordinal);
+                bool toggle = scenario.StartsWith("toggle", StringComparison.Ordinal) || scenario.StartsWith("keyboard-toggle", StringComparison.Ordinal);
+                runtimeMode.SetValue(null, Enum.Parse(modeType, toggle ? "Toggle" : "Hold"));
                 wiring = Activator.CreateInstance(wiringType, Flags, null, new object[] { toolbar, Enum.Parse(keyType, "LeftCtrl"),
                     new Action<string>(reports.Enqueue), new Action<Exception>(errors.Enqueue), true }, null)!;
                 ((DispatcherTimer)Field(wiring, "timer")).Stop();
                 object model = Field(wiring, "coordinator"), observer = Field(wiring, "observer");
+                Check(Property(model, "RecordingMode")!.ToString() == (toggle ? "Toggle" : "Hold"), "Wiring did not consume the current runtime recording mode.");
                 Button mic = (Button)Property(toolbar, "MicrophoneButton")!;
                 string State() => Property(model, "State")!.ToString()!;
                 void FeedbackReset(string reason) => Check((double)Field(wiring, "microphoneLevel") == 0 &&
@@ -310,13 +379,47 @@ internal static class InputCaptureWiringRegressionTests
                 Check(State() == "Idle" && reports.Count(report => report.StartsWith("Capture input: decision=")) == decisions,
                     "Enter/Space (Click) on the mic started or changed a capture.");
                 object key = Enum.Parse(keyType, "LeftCtrl");
-                if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
+                if (keyboard) Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
                 else Call(observer, "InputMouseDown");
+                if (keyboard && toggle)
+                {
+                    // Toggle from the keyboard starts on the clean release of Ctrl, so a Ctrl+V chord never starts a recording.
+                    Check(State() == "Idle" && !reports.Any(report => report.Contains("action=RequestCapture")), "Toggle Ctrl started a recording on press instead of on release.");
+                    Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
+                }
+                if (toggle || scenario.EndsWith("hold-mode-change", StringComparison.Ordinal))
+                {
+                    Check(State() == "Starting" && ((Border)Field(toolbar, "microphoneRecording")).Visibility == Visibility.Visible &&
+                        mic.BorderThickness == new Thickness(1) && mic.Background != System.Windows.Media.Brushes.Transparent &&
+                        AutomationProperties.GetName(mic).Contains("recording active"), "Starting Mic did not remain visibly/accessibly pressed.");
+                    if (toggle)
+                    {
+                        if (!keyboard) Call(observer, "InputMouseUp", true);
+                        Check(State() == "Starting" && !reports.Any(report => report.Contains("action=FinalizeCapture")), "First Toggle release stopped before Ready.");
+                    }
+                    if (scenario.EndsWith("mode-change", StringComparison.Ordinal))
+                    {
+                        runtimeMode.SetValue(null, Enum.Parse(modeType, toggle ? "Hold" : "Toggle"));
+                        runtime.GetMethod("SetAudio", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
+                            new[] { runtime.GetProperty("Audio", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null) });
+                        Check(Property(model, "RecordingMode")!.ToString() == (toggle ? "Hold" : "Toggle") &&
+                            Property(model, "EffectiveMode")!.ToString() == (toggle ? "Toggle" : "Hold") &&
+                            AutomationProperties.GetHelpText(mic).Contains("Next recording:"), "Live setting change silently switched an active gesture or omitted next-mode guidance.");
+                    }
+                    if (scenario == "keyboard-toggle-early")
+                    {
+                        Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
+                        Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
+                    }
+                    else if (scenario == "toggle-early") { Call(observer, "InputMouseDown"); Call(observer, "InputMouseUp", true); }
+                }
                 if (scenario == "early") Call(observer, "InputMouseUp", false);
-                bool immediate = new[] { "early", "fail-start", "fail-listening", "cancel-listening", "ceiling", "bad-complete", "wrong-session" }.Contains(scenario);
+                bool immediate = new[] { "early", "toggle-early", "keyboard-toggle-early", "fail-start", "fail-listening", "cancel-listening", "ceiling", "bad-complete", "wrong-session" }.Contains(scenario);
                 if (!immediate)
                 {
                     Wait(() => State() == "Listening", "Capture DLL did not reach Listening.", dispatcher: true);
+                    if (toggle) Check(((Border)Field(toolbar, "microphoneRecording")).Visibility == Visibility.Visible &&
+                        AutomationProperties.GetHelpText(mic).Contains(keyboard ? "tap the recording key again to stop." : "Click Mic again to stop."), "First Toggle release did not keep Listening visibly latched with correct stop guidance.");
                     if (scenario.StartsWith("levels"))
                     {
                         Wait(() => (double)Field(wiring, "microphoneLevel") == 0.65, "Actual-DLL native mic did not receive capture amplitude.", dispatcher: true);
@@ -337,8 +440,23 @@ internal static class InputCaptureWiringRegressionTests
                         }
                     }
                     if (scenario == "future") Check(errors.IsEmpty && !AutomationProperties.GetName(mic).Contains("failed"), "Future failure retired the active generation.");
-                    if (scenario == "keyboard") Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
-                    else if (scenario != "levels-cancel") Call(observer, "InputMouseUp", true);
+                    if (keyboard)
+                    {
+                        if (toggle)
+                        {
+                            Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
+                            Call(wiring, "Apply", Call(model, "KeyDown", Enum.Parse(keyType, "Other"), true, true, false, false)!);
+                            Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
+                            Check(State() == "Listening" && !reports.Any(report => report.Contains("action=FinalizeCapture")), "A Ctrl shortcut stopped an established keyboard Toggle recording.");
+                            Call(wiring, "Apply", Call(model, "KeyDown", key, true, true, false, false)!);
+                        }
+                        Call(wiring, "Apply", Call(model, "KeyUp", key, false)!);
+                    }
+                    else if (scenario != "levels-cancel")
+                    {
+                        if (toggle) Call(observer, "InputMouseDown");
+                        Call(observer, "InputMouseUp", true);
+                    }
                     FeedbackReset("Stop/cancel did not immediately reset microphone feedback.");
                     if (scenario == "cancel-transcribing" || scenario == "cancel-complete")
                     {
@@ -366,7 +484,7 @@ internal static class InputCaptureWiringRegressionTests
                     Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Failed operation accepted a result.");
                 }
                 else Check(errors.IsEmpty, "Valid capture terminal reported a failure.");
-                if (scenario == "success" || scenario == "keyboard" || scenario == "early" || scenario == "ceiling" || scenario == "future" || scenario == "levels")
+                if (scenario == "success" || keyboard || scenario == "early" || toggle || scenario == "hold-mode-change" || scenario == "ceiling" || scenario == "future" || scenario == "levels")
                     Check(reports.Count(report => report.Contains("action=AcceptResult")) == 1, "Capture completion was not accepted exactly once.");
                 if (scenario == "cancel-listening" || scenario == "cancel-transcribing" || scenario == "cancel-complete" || scenario == "levels-cancel")
                     Check(!reports.Any(report => report.Contains("action=AcceptResult")), "Cancelled generation accepted a result.");
@@ -382,18 +500,25 @@ internal static class InputCaptureWiringRegressionTests
                     Wait(() => State() == "Idle", "Retried operation did not cancel.", dispatcher: true);
                 }
             }
-            finally { if (wiring != null) ((IDisposable)wiring).Dispose(); ((IDisposable)toolbar).Dispose(); window.Close(); Finish(child); }
+            finally
+            {
+                try { if (wiring != null) ((IDisposable)wiring).Dispose(); ((IDisposable)toolbar).Dispose(); window.Close(); Finish(child); }
+                finally { runtimeMode.SetValue(null, originalMode); }
+            }
         }
     }
 
     internal static int Run(string extension)
     {
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
         try
         {
-            Client(); LevelsClient(); Extension(extension);
+            Client(); LevelsClient(); MicMouseFocusRouting(extension); Extension(extension);
             Console.WriteLine("PASS: capture-backend frontend wiring, " + assertions + " assertions; fake status-only controllers, no microphone or delivery");
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally { AppDomain.CurrentDomain.AssemblyResolve -= resolve; }
     }
 }

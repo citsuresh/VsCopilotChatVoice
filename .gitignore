@@ -5,3 +5,14 @@ TestResults/
 *.user
 *.suo
 *.binlog
+
+# Isolated build output, private test settings and run folders kept at the repository root (.n<version>-o<n>, .n<version>-t<n>, .n56-run120 ...)
+/.n*/
+/.n*.log
+/.tab-*/
+/.ss-*/
+/.ts-*/
+/.*.log
+/.*.json
+/.p6f-*/
+/.speech-capability-tests-*/

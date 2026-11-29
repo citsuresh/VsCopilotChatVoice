@@ -26,10 +26,15 @@ internal sealed class CtrlGestureDetector
 {
     private enum Press { None, Start, Stop }
     private readonly GestureMode mode;
+    private GestureMode activeMode;
     private readonly GestureKey control;
     private Press press;
     private bool controlDown;
     private bool finishWhenReady;
+    // Click-to-record (Toggle) from the keyboard starts on the RELEASE of a Ctrl pressed alone, not on the press: at press time a Ctrl+V,
+    // Ctrl+C or any other chord looks exactly like the start of a recording, and starting one stops the read-aloud and flashes the pill.
+    // True from a clean Ctrl press until it is released, another key or the mouse is used, or focus is lost.
+    private bool tapPending;
     private long sequence;
 
     internal CtrlGestureDetector(GestureMode mode = GestureMode.Hold, GestureKey control = GestureKey.RightCtrl)
@@ -37,30 +42,40 @@ internal sealed class CtrlGestureDetector
         if (mode != GestureMode.Hold && mode != GestureMode.Toggle) throw new ArgumentOutOfRangeException(nameof(mode));
         if (control != GestureKey.RightCtrl && control != GestureKey.LeftCtrl) throw new ArgumentOutOfRangeException(nameof(control));
         this.mode = mode;
+        activeMode = mode;
         this.control = control;
     }
 
     internal GestureState State { get; private set; }
     internal long Generation { get; private set; }
+    internal GestureMode ActiveMode => activeMode;
 
     private GestureDecision Decision(GestureAction action, string reason) => new GestureDecision(action, Generation, reason);
 
-    internal GestureDecision KeyDown(GestureKey key, bool repeat = false, bool otherInputsHeld = false)
+    // tapOnRelease: a Toggle recording from the keyboard waits for the clean release of the Ctrl key (see tapPending). The mouse (the Mic
+    // button) and the Hold mode keep starting on the press.
+    internal GestureDecision KeyDown(GestureKey key, bool repeat = false, bool otherInputsHeld = false,
+        GestureMode? startMode = null, bool tapOnRelease = false)
     {
+        if (startMode.HasValue && startMode != GestureMode.Hold && startMode != GestureMode.Toggle)
+            throw new ArgumentOutOfRangeException(nameof(startMode));
         if (key == GestureKey.Escape) return Cancel("Escape");
-        if (key != control) return InvalidatePress("OtherInput");
+        if (key != control) { tapPending = false; return InvalidatePress("OtherInput"); }
         if (repeat || controlDown) return Decision(GestureAction.None, "RepeatIgnored");
         controlDown = true;
         if (otherInputsHeld) return Decision(GestureAction.None, "HeldInputIgnored");
         if (State == GestureState.Idle)
         {
+            // A gesture owns its mode until retirement; a settings change applies only to the next recording.
+            activeMode = startMode ?? mode;
+            if (tapOnRelease && activeMode == GestureMode.Toggle) { tapPending = true; return Decision(GestureAction.None, "TapPending"); }
             Generation = checked(++sequence);
             State = GestureState.Starting;
             press = Press.Start;
             finishWhenReady = false;
             return Decision(GestureAction.RequestCapture, "SolitaryDown");
         }
-        if (mode == GestureMode.Toggle && (State == GestureState.Starting || State == GestureState.Listening) &&
+        if (activeMode == GestureMode.Toggle && (State == GestureState.Starting || State == GestureState.Listening) &&
             !finishWhenReady)
         {
             press = Press.Stop;
@@ -72,13 +87,26 @@ internal sealed class CtrlGestureDetector
     internal GestureDecision KeyUp(GestureKey key, bool otherInputsHeld = false)
     {
         if (key == GestureKey.Escape) return Cancel("EscapeRelease");
-        if (key != control) return InvalidatePress("OtherRelease");
+        // Visual Studio handles shortcuts such as Ctrl+V itself, so the key-down of the second key may never reach the chat while its key-up does:
+        // any other key event while Ctrl is held cancels a pending tap.
+        if (key != control) { tapPending = false; return InvalidatePress("OtherRelease"); }
         controlDown = false;
-        if (otherInputsHeld) return InvalidatePress("HeldInputAtRelease");
+        if (otherInputsHeld) { tapPending = false; return InvalidatePress("HeldInputAtRelease"); }
+        if (tapPending)
+        {
+            // A clean tap: Ctrl went down alone and came up with nothing else pressed in between. Start the recording now.
+            tapPending = false;
+            if (State != GestureState.Idle) return Decision(GestureAction.None, "ReleaseIgnored");
+            Generation = checked(++sequence);
+            State = GestureState.Starting;
+            press = Press.None;
+            finishWhenReady = false;
+            return Decision(GestureAction.RequestCapture, "TapRelease");
+        }
         Press released = press;
         press = Press.None;
         if (released == Press.None) return Decision(GestureAction.None, "ReleaseIgnored");
-        if (mode == GestureMode.Toggle && released == Press.Start)
+        if (activeMode == GestureMode.Toggle && released == Press.Start)
             return Decision(GestureAction.None, "ToggleConfirmed");
         if (State == GestureState.Starting)
         {
@@ -93,7 +121,7 @@ internal sealed class CtrlGestureDetector
         return Decision(GestureAction.None, "ReleaseIgnored");
     }
 
-    internal GestureDecision MouseDown() => InvalidatePress("MouseInput");
+    internal GestureDecision MouseDown() { tapPending = false; return InvalidatePress("MouseInput"); }
 
     private GestureDecision InvalidatePress(string reason)
     {
@@ -106,6 +134,14 @@ internal sealed class CtrlGestureDetector
     internal GestureDecision FocusLost()
     {
         controlDown = false;
+        tapPending = false;
+        // Once the recording has stopped and the words are being transcribed, losing focus must not throw them away: the insertion
+        // re-checks that the chat is foreground and unchanged and otherwise keeps the text for the recovery window.
+        if (State == GestureState.Transcribing) return Decision(GestureAction.None, "FocusLostWhileTranscribing");
+        // Click-to-record (Toggle) does not depend on seeing a key release, so losing focus must not discard what the user is saying:
+        // only Esc or the mic cancels. Hold-to-talk still cancels, because the release of the held key can no longer be seen.
+        if (activeMode == GestureMode.Toggle && (State == GestureState.Starting || State == GestureState.Listening || State == GestureState.Stopping))
+            return Decision(GestureAction.None, "FocusLostIgnored");
         return Cancel("FocusLost");
     }
 
@@ -113,6 +149,7 @@ internal sealed class CtrlGestureDetector
     {
         if (string.IsNullOrEmpty(reason)) throw new ArgumentException("Cancellation requires a reason.", nameof(reason));
         press = Press.None;
+        tapPending = false;
         finishWhenReady = false;
         if (State == GestureState.Idle || State == GestureState.Cancelling)
             return Decision(GestureAction.None, reason);

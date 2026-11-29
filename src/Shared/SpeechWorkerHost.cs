@@ -75,6 +75,9 @@ internal sealed class SpeechWorkerHost : IDisposable
     }
 
     public bool IsActive { get { lock (sync) return active && !disposed && !faulted; } }
+
+    // False once this worker has been retired, disposed or has failed: it can no longer be given work.
+    internal bool IsUsable { get { lock (sync) return !disposed && !faulted; } }
     public bool IsPaused { get { lock (sync) return active && paused && !disposed && !faulted; } }
 
     public long CurrentGeneration { get { lock (sync) return generation; } }

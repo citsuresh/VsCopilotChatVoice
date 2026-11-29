@@ -37,9 +37,6 @@ internal static class NativeReaderRegressionTests
     private static int assertions;
     private const string Detailed = "[{\"id\":\"a\",\"kind\":\"paragraph\",\"text\":\"Alpha beta gamma. Next sentence.\"}," +
         "{\"id\":\"b\",\"kind\":\"step\",\"text\":\"First line. Next line.\",\"number\":2}]";
-    private const string Concise = "[{\"id\":\"b\",\"kind\":\"step\",\"text\":\"Brief step.\",\"number\":2}," +
-        "{\"id\":\"a\",\"kind\":\"paragraph\",\"text\":\"  Brief alpha.\"}]";
-
     internal static int Run(string assemblyPath)
     {
         SynchronizationContext original = SynchronizationContext.Current;
@@ -61,7 +58,6 @@ internal static class NativeReaderRegressionTests
             Check(!assembly.GetReferencedAssemblies().Any(a => a.Name == "System.Speech" || a.Name == "VsCopilotChatVoice.Reader"), "Native UI references synthesis or Reader executable.");
             SelectionRequestsAndControlEscape();
             Accessibility();
-            ReentrantVersionSelection();
             ReentrantNotifications();
             Gates();
             ExplicitDeliveredContent();
@@ -72,10 +68,10 @@ internal static class NativeReaderRegressionTests
             NativeReplyPlaybackImmediateRetirement();
             NativeReplyPlaybackCompletionBeforeDeferredStop();
             NativeReplyPlaybackRapidSpeakerOffOn();
-            NativeReplyPlaybackStoppedVersionPlay();
+            NativeReplyPlaybackStoppedReplay();
             NativeReplyPlaybackManualAttachment();
             NativeReplyPlaybackManualSpeakerOffTransport();
-            NativeReplyPlaybackPauseResumeAndVersion();
+            NativeReplyPlaybackPauseResumeAndQueue();
             NativeReplyPlaybackUserStopAndClose();
             NativeReplyPlaybackCaptureHold();
             NativeReplyPlaybackOwnerRetirement();
@@ -83,16 +79,16 @@ internal static class NativeReaderRegressionTests
             NativeReplyPlaybackActiveDispatcherShutdown();
             NativeReplyPlaybackStartingDispatcherShutdown();
             NativeReplyPlaybackStalePresentationAndErrors();
-            Preferences();
             PresentationAndNavigation();
             ThemeAndNarrowLayout();
-            VersionSwitchAndErrors();
+            OperationalErrors();
             PendingStatePresentation();
             KeyboardAndFollow();
             FrameAndLifetime();
             DispatcherAndShutdown();
             SettingsPreviewWaitsForSpeech();
             SettingsUsesThemedControls();
+            ReaderVoiceControls();
             Console.WriteLine("PASS: actual-DLL native reader synthetic checks, " + assertions + " assertions (native Exp gates unverified)");
             return 0;
         }
@@ -125,7 +121,6 @@ internal static class NativeReaderRegressionTests
             ((IList)Get(Read("a\rb\nc\r\nd"), "Detailed")).Count == 4, "Copied text line endings were not normalized.");
         Check((string)Get(Read(text), "ReplyId") != (string)Get(reply, "ReplyId"), "Two explicit imports shared a reply identity.");
         string path = Path.Combine(directory, "copied-version.txt");
-        File.WriteAllText(path, "Concise");
         var backend = new FakeBackend();
         var observed = new ConcurrentBag<Task>();
         object view = viewType.GetMethod("CreateDelivered", Static).Invoke(null,
@@ -138,9 +133,7 @@ internal static class NativeReaderRegressionTests
             string displayed = new TextRange(reader.Document.ContentStart, reader.Document.ContentEnd).Text;
             Check(displayed.Contains("Literal ** marker <tag> & code.") && displayed.Contains("Second line \uD83D\uDE00."),
                 "Copied literal markers, XML-looking text or Unicode were interpreted/lost.");
-            Check(File.ReadAllText(path) == "Concise" && !(bool)Get(Owner(view), "IsConcise") &&
-                Field<TextBlock>(view, "preferenceNotice").Text.Contains("unchanged"),
-                "Missing copied Concise content overwrote the remembered choice or lacked a warning.");
+            Check(!File.Exists(path), "Copied reply wrote a remembered reading-mode preference.");
             Void(view, "SetFrameAvailable", true, null);
             Check(backend.Launches.Count == 0 && Phase(view) == "Stopped", "Importing copied text automatically started speech.");
             Await(Call(view, "TogglePlaybackAsync"));
@@ -155,8 +148,8 @@ internal static class NativeReaderRegressionTests
                 int launches = backend.Launches.Count;
                 Await(pane.Present(reply, token => Task.FromResult(true)));
                 Check(ReferenceEquals(pane.Host.Content, view) && Phase(view) == "Stopped" && Segment(view) == 1 &&
-                    backend.Launches.Count == launches && File.ReadAllText(path) == "Concise",
-                    "Reopening copied text lost position/preferences or restarted speech.");
+                    backend.Launches.Count == launches,
+                    "Reopening copied text lost position or restarted speech.");
             }
             Await(Call(view, "RetirePlaybackAsync"));
             Check(backend.Latest.Disposals == 1, "Copied view retirement lost its owned external session cleanup.");
@@ -193,7 +186,6 @@ internal static class NativeReaderRegressionTests
             PresentationOrchestration(reply, inboxType.GetMethod("Latest", Members).Invoke(inbox, new[] { targets }));
             var backend = new FakeBackend();
             string path = Path.Combine(directory, "delivered-version.txt");
-            File.WriteAllText(path, "Concise");
             var observed = new ConcurrentBag<Task>();
             object view = viewType.GetMethod("CreateDelivered", Static).Invoke(null,
                 new object[] { backend.Proxy, path, reply, new Action(() => { }), new Action<Task>(observed.Add) });
@@ -221,13 +213,12 @@ internal static class NativeReaderRegressionTests
                 }
                 Void(view, "SetFrameAvailable", true, null);
                 Check(AutomationProperties.GetName((DependencyObject)view).Contains("Explicitly delivered"), "Delivered view still claims it is a prepared fixture.");
-                Check(Phase(view) == "Stopped" && (bool)Get(Owner(view), "IsConcise"), "Delivered view autoplayed or lost saved Concise.");
-                Check(new TextRange(Field<RichTextBox>(view, "reader").Document.ContentStart,
-                    Field<RichTextBox>(view, "reader").Document.ContentEnd).Text.Contains("Brief delivered reply"), "Delivered view did not display supplied Concise.");
-                Await(Call(view, "ChooseVersionAsync", false));
-                Check(Phase(view) == "Paused" && File.ReadAllText(path).Trim() == "Detailed", "Delivered version switching lost paused persistence.");
-                Check(new TextRange(Field<RichTextBox>(view, "reader").Document.ContentStart,
-                    Field<RichTextBox>(view, "reader").Document.ContentEnd).Text.Contains("Detailed delivered test reply"), "Delivered Detailed text was fabricated or lost.");
+                Check(Phase(view) == "Stopped" && !(bool)Get(Owner(view), "IsConcise"), "Delivered view autoplayed or did not use the Detailed reply.");
+                string shown = new TextRange(Field<RichTextBox>(view, "reader").Document.ContentStart,
+                    Field<RichTextBox>(view, "reader").Document.ContentEnd).Text;
+                Check(shown.Contains("Detailed delivered test reply") && !shown.Contains("Brief delivered reply"),
+                    "Delivered view did not display only the supplied Detailed text.");
+                Check(!File.Exists(path), "Delivered view wrote a reading-mode preference.");
             }
             finally { ((IDisposable)view).Dispose(); foreach (Task task in observed) Await(task); }
         }
@@ -434,7 +425,7 @@ internal static class NativeReaderRegressionTests
         }
     }
 
-    private static void NativeReplyPlaybackStoppedVersionPlay()
+    private static void NativeReplyPlaybackStoppedReplay()
     {
         foreach (bool complete in new[] { false, true })
         using (var f = new PlaybackFixture())
@@ -443,14 +434,12 @@ internal static class NativeReaderRegressionTests
             if (complete) f.Finish(); else Await(Call(f.View, "StopFromUserAsync"));
             PumpUntil(() => f.PolicyPhase == "Stopped");
             object retainedView = f.View;
-            Await(Call(retainedView, "ChooseVersionAsync", true)); Settle();
-            Check(f.PolicyPhase == "Stopped" && Phase(retainedView) == "Paused" && f.Backend.Launches.Count == 1 &&
-                File.ReadAllText(f.PreferencePath).Trim() == "Concise", "Version choice after Stop/completion started speech or changed the stopped policy.");
+            Check(f.PolicyPhase == "Stopped" && f.Backend.Launches.Count == 1, "Stop/completion started speech or changed the stopped policy.");
             f.Presenter = (reply, token) => Task.FromResult(retainedView);
             Await(Call(retainedView, "TogglePlaybackAsync")); f.Playing(2);
             Check(ReferenceEquals(f.View, retainedView) && ReferenceEquals(f.Presented[1], a) &&
-                f.Backend.Launches.Count == 2 && f.Backend.Latest.Last.Text == "Brief reply A." && f.Errors.Count == 0,
-                "Play after stopped/finished version switching used an inapplicable Resume instead of explicit latest replay.");
+                f.Backend.Launches.Count == (complete ? 1 : 2) && f.Backend.Latest.Speeches.Count == (complete ? 2 : 1) && f.Backend.Latest.Last.Text == "Detailed reply A." && f.Errors.Count == 0,
+                "Play after stopped/finished used an inapplicable Resume instead of explicit latest replay.");
         }
     }
 
@@ -476,13 +465,10 @@ internal static class NativeReaderRegressionTests
             Check(f.PolicyPhase == "Stopped" && Phase(manual) == "Stopped" && f.Presented.Count == 1 &&
                 f.Backend.Launches.Count == 1 && !(bool)f.Invoke("IsDisplaying", a) && (bool)f.Invoke("IsDisplaying", b),
                 "Manual Receive(false)/attachment autoplayed or retained the wrong displayed identity.");
-            Await(Call(manual, "ChooseVersionAsync", true)); Settle();
-            Check(Phase(manual) == "Paused" && f.PolicyPhase == "Stopped" && f.Backend.Launches.Count == 1,
-                "Manual version choice autoplayed or claimed an active policy reply.");
             f.Presenter = (reply, token) => Task.FromResult(manual);
             Await(Call(manual, "TogglePlaybackAsync")); f.Playing(2);
-            Check(ReferenceEquals(f.Presented[1], b) && f.Backend.Latest.Last.Text == "Brief reply B.",
-                "Manually attached version could not explicitly play its canonical reply.");
+            Check(ReferenceEquals(f.Presented[1], b) && f.Backend.Latest.Last.Text == "Detailed reply B.",
+                "Manually attached view could not explicitly play its canonical reply.");
             f.Backend.Latest.CancelReady.SetResult(true);
             f.Finish(); f.Presenter = null; object c = f.Deliver("C"); f.Playing(3);
             Check(ReferenceEquals(f.Presented[2], c) && (bool)f.Invoke("IsDisplaying", c) && f.Backend.Launches.Count == 3 && f.Errors.Count == 0,
@@ -494,12 +480,12 @@ internal static class NativeReaderRegressionTests
     {
         using (var f = new PlaybackFixture())
         {
-            f.Preferences(false); File.WriteAllText(f.PreferencePath, "Concise");
+            f.Preferences(false);
             object a = f.Capture("A"); f.Receive(a, false); object manual = f.CreateView(a);
             f.Invoke("AttachManualView", manual, a);
             Await(Call(manual, "TogglePlaybackAsync"));
             Check(Phase(manual) == "Speaking" && f.PolicyPhase == "Stopped" && f.Backend.Launches.Count == 1 &&
-                f.Backend.Latest.Last.Text == "Brief reply A." && f.Errors.Count == 0,
+                f.Backend.Latest.Last.Text == "Detailed reply A." && f.Errors.Count == 0,
                 "Speaker Off blocked explicit manual Play or fabricated an automatic policy generation.");
             FakeSession session = f.Backend.Latest;
             Await(Call(manual, "TogglePlaybackAsync"));
@@ -515,18 +501,19 @@ internal static class NativeReaderRegressionTests
                 "A Speaker Off arrival automatically replaced manually playing speech.");
             session.Finish(); PumpUntil(() => Phase(manual) == "Finished"); Settle();
             Check(f.PolicyPhase == "Stopped" && f.Errors.Count == 0 && f.Presented.Count == 0 && f.Backend.Launches.Count == 1 &&
-                (bool)Get(Owner(manual), "IsConcise") && File.ReadAllText(f.PreferencePath).Trim() == "Concise",
-                "Speaker Off manual completion fabricated a policy signal, replayed history or lost the isolated preference.");
+                !(bool)Get(Owner(manual), "IsConcise") && !File.Exists(f.PreferencePath),
+                "Speaker Off manual completion fabricated a policy signal, replayed history or wrote a preference.");
         }
     }
 
-    private static void NativeReplyPlaybackPauseResumeAndVersion()
+    private static void NativeReplyPlaybackPauseResumeAndQueue()
     {
         using (var f = new PlaybackFixture())
         {
             f.Preferences(true); f.Deliver("A"); f.Playing(1); FakeSession session = f.Backend.Latest;
-            session.HoldPause = true; Task pause = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => session.Pauses == 1);
+            // B is queued behind the playing reply first: a reply that arrives AFTER a user pause now ends the pause and is read.
             f.Deliver("B");
+            session.HoldPause = true; Task pause = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => session.Pauses == 1);
             Check(!pause.IsCompleted && f.PolicyPhase == "Pausing" && f.Presented.Count == 1, "Pause was acknowledged before transport.");
             session.PauseReady.SetResult(true); Await(pause); PumpUntil(() => f.PolicyPhase == "Paused");
             session.HoldResume = true; Task resume = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => session.Resumes == 1);
@@ -534,14 +521,15 @@ internal static class NativeReaderRegressionTests
                 "Resume restarted speech or acknowledged before transport.");
             session.ResumeReady.SetResult(true); Await(resume); f.Playing(1);
             Check(session.PauseGeneration == session.ResumeGeneration && f.Backend.Launches.Count == 1, "Resume lost its existing speech generation.");
-            Await(Call(f.View, "ChooseVersionAsync", true)); PumpUntil(() => f.PolicyPhase == "Paused");
+            session.HoldPause = false; session.HoldResume = false;
+            Await(Call(f.View, "TogglePlaybackAsync")); PumpUntil(() => f.PolicyPhase == "Paused");
             f.Preferences(true); f.Invoke("Tick"); Settle();
-            Check(Phase(f.View) == "Paused" && f.Presented.Count == 1 && f.Backend.Launches.Count == 1 &&
-                File.ReadAllText(f.PreferencePath).Trim() == "Concise", "Version switch or preference refresh replayed a paused reply.");
+            Check(Phase(f.View) == "Paused" && f.Presented.Count == 1 && f.Backend.Launches.Count == 1,
+                "Preference refresh replayed a paused reply.");
             Await(Call(f.View, "TogglePlaybackAsync")); f.Playing(1);
-            Check(f.Backend.Launches.Count == 2 && f.Backend.Latest.Last.Text == "Brief reply A.", "Explicit Play did not resume the chosen paused version.");
+            Check(f.Backend.Launches.Count == 1 && f.Backend.Latest.Last.Text == "Detailed reply A.", "Explicit Play did not resume the paused reply.");
             f.Finish(); f.Playing(2);
-            Check(f.Backend.Latest.Last.Text == "Brief reply B." && f.Errors.Count == 0, "Queued reply lost the isolated saved version.");
+            Check(f.Backend.Latest.Last.Text == "Detailed reply B." && f.Errors.Count == 0, "Queued reply did not play its Detailed text.");
         }
     }
 
@@ -890,14 +878,13 @@ internal static class NativeReaderRegressionTests
         using (var f = new Fixture())
         using (var pane = new PaneFixture(f, reply))
         {
-            f.Seek(1, 8); f.Choose(true);
+            f.Seek(1, 8); f.Start(); f.Start();
             long operation = (long)Get(Owner(f.View), "Operation");
             int checks = 0;
             Await(pane.Present(reply, token => { checks++; return Task.FromResult(true); }));
             Check(checks == 1 && ReferenceEquals(pane.Host.Content, f.View), "Retained reopening skipped validation or replaced its view.");
             Check((long)Get(Owner(f.View), "Operation") == operation && Phase(f.View) == "Paused" &&
-                (bool)Get(Owner(f.View), "IsConcise") && Segment(f.View) == 0 && File.ReadAllText(f.Path) == "Concise" &&
-                f.Backend.Launches.Count == 0, "Retained reopening stopped/autoplayed or lost paused version/section preferences.");
+                Segment(f.View) == 1 && f.Backend.Launches.Count == 1, "Retained reopening stopped/autoplayed or lost paused section.");
             Reject(() => Await(pane.Present(reply, token => Task.FromResult(false))), typeof(OperationCanceledException), "Retained stale-origin reopening");
             Check(ReferenceEquals(pane.Host.Content, f.View) && (long)Get(Owner(f.View), "Operation") == operation,
                 "Stale-origin retained reopening mutated the current reader.");
@@ -928,7 +915,7 @@ internal static class NativeReaderRegressionTests
                 "Retained reopening failed to supersede pending replacement or added another Stop/launch.");
         }
 
-        foreach (string action in new[] { "hide", "version", "play", "dispose" })
+        foreach (string action in new[] { "hide", "play", "dispose" })
         using (var f = new Fixture(backend: new FakeBackend { Configure = session => session.HoldCancel = true }))
         using (var pane = new PaneFixture(f, reply))
         {
@@ -939,7 +926,6 @@ internal static class NativeReaderRegressionTests
                 if (entered || Phase(f.View) != "Stopped") return;
                 entered = true;
                 if (action == "hide") mutation = Call(f.View, "HideAsync", true);
-                else if (action == "version") mutation = Call(f.View, "ChooseVersionAsync", true);
                 else if (action == "play") mutation = Call(f.View, "TogglePlaybackAsync");
                 else ((IDisposable)f.View).Dispose();
             };
@@ -957,9 +943,8 @@ internal static class NativeReaderRegressionTests
                 Await(mutation);
                 Check(ReferenceEquals(pane.Host.Content, f.View) && old.Cancels == 1 && old.Disposals == 1,
                     "Replacement overwrote reentrant " + action + " or lost exact old-session cleanup.");
-                Check(Phase(f.View) == (action == "version" ? "Paused" : action == "play" ? "Speaking" : action == "dispose" ? "Disposed" : "Stopped"),
+                Check(Phase(f.View) == (action == "play" ? "Speaking" : action == "dispose" ? "Disposed" : "Stopped"),
                     "Replacement discarded the newer " + action + " state.");
-                if (action == "version") Check(File.ReadAllText(f.Path) == "Concise", "Replacement lost the newer saved version.");
                 if (action == "hide") Check(f.Hides == 1, "Replacement lost the newer dismissal.");
             }
             finally { changed.GetRemoveMethod(true).Invoke(owner, new object[] { handler }); old.CancelReady.TrySetResult(true); }
@@ -1014,14 +999,13 @@ internal static class NativeReaderRegressionTests
         internal readonly ConcurrentBag<Task> Observed = new ConcurrentBag<Task>();
         internal readonly string Path;
         internal int Hides;
-        internal Fixture(string choice = null, string concise = Concise, string path = null, FakeBackend backend = null,
+        internal Fixture(string path = null, FakeBackend backend = null,
             string detailed = Detailed, bool frame = true)
         {
             Backend = backend ?? new FakeBackend();
             Path = path ?? System.IO.Path.Combine(directory, Guid.NewGuid().ToString("N") + ".txt");
-            if (choice != null) File.WriteAllText(Path, choice);
             View = Activator.CreateInstance(viewType, Members, null,
-                new object[] { Backend.Proxy, Path, detailed, concise, new Action(() => Hides++), new Action<Task>(Observed.Add) }, null);
+                new object[] { Backend.Proxy, Path, detailed, null, new Action(() => Hides++), new Action<Task>(Observed.Add) }, null);
             Void(View, "SetFrameAvailable", frame, frame ? null : "test frame refusal");
         }
         internal RichTextBox Reader => Field<RichTextBox>(View, "reader");
@@ -1030,22 +1014,114 @@ internal static class NativeReaderRegressionTests
         internal Button Play => Field<Button>(View, "play");
         internal FakeSession Session => Backend.Latest;
         internal void Start() => Await(Call(View, "TogglePlaybackAsync"));
-        internal void Choose(bool concise) => Await(Call(View, "ChooseVersionAsync", concise));
         internal void Seek(int segment, int offset) => Await(Call(View, "SeekAsync", Position(segment, offset)));
         internal void Click(ButtonBase button)
         {
-            if (button is RadioButton choice) NativeRadioClick(choice);
-            else button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Settle();
         }
         public void Dispose() { ((IDisposable)View).Dispose(); Settle(); }
     }
 
+    // The Reader's voice, speed and volume controls: absent without the package seam, present with it, merged and debounced, saved through
+    // the seam only, restored when a save is refused, and never taking the reader's keyboard shortcuts from a focused slider or dropdown.
+    private static void ReaderVoiceControls()
+    {
+        Type bridge = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReaderVoiceBridge", true);
+        PropertyInfo apply = bridge.GetProperty("Apply", Static), voices = bridge.GetProperty("Voices", Static), worker = bridge.GetProperty("WorkerPath", Static);
+        Check(apply.GetValue(null) == null && voices.GetValue(null) == null && worker.GetValue(null) == null, "The voice bridge was not empty to begin with.");
+        try
+        {
+            // Without the package seam the Reader is exactly as before.
+            using (var plain = new Fixture())
+                Check(viewType.GetField("voiceStrip", Members).GetValue(plain.View) == null, "The voice controls appeared without the package seam.");
+
+            var calls = new List<Tuple<string, int?, int?>>();
+            Func<string, int?, int?, bool> save = (voice, rate, volume) => { calls.Add(Tuple.Create(voice, rate, volume)); return true; };
+            apply.SetValue(null, save);
+            voices.SetValue(null, (IReadOnlyList<string>)new[] { "Microsoft David", "Microsoft Zira" });
+            using (var fixture = new Fixture())
+            {
+                var strip = Field<Expander>(fixture.View, "voiceStrip");
+                var box = Field<ComboBox>(fixture.View, "voiceBox");
+                var rate = Field<Slider>(fixture.View, "rateSlider");
+                var volume = Field<Slider>(fixture.View, "volumeSlider");
+                Check(strip != null && !strip.IsExpanded && AutomationProperties.GetAutomationId(strip) == "NativeReaderVoiceStrip", "The voice strip is missing or starts expanded (it starts collapsed).");
+                Check(AutomationProperties.GetAutomationId(box) == "NativeReaderVoice" && AutomationProperties.GetName(box) == "Voice" &&
+                    AutomationProperties.GetAutomationId(rate) == "NativeReaderSpeed" && AutomationProperties.GetName(rate) == "Speed" &&
+                    AutomationProperties.GetAutomationId(volume) == "NativeReaderVolume" && AutomationProperties.GetName(volume) == "Volume", "The voice controls lack stable automation ids and names.");
+                Check(rate.Minimum == -10 && rate.Maximum == 10 && volume.Minimum == 0 && volume.Maximum == 100, "The slider ranges are not the Settings ranges.");
+                // They show the effective settings (default voice, normal speed, full volume) and the listed voices.
+                Check(box.Items.Count == 3 && (string)box.Items[0] == "Default voice" && (string)box.Items[1] == "Microsoft David" && box.SelectedIndex == 0, "The voice list is wrong.");
+                Check(rate.Value == 0 && volume.Value == 100 && Field<TextBlock>(fixture.View, "rateValue").Text == "normal" && Field<TextBlock>(fixture.View, "volumeValue").Text == "100%", "The controls do not show the effective settings.");
+                Check(calls.Count == 0, "Showing the controls saved something.");
+
+                // A quick series is merged into one save, after the debounce, with only what changed.
+                rate.Value = 2; volume.Value = 50;
+                Check(calls.Count == 0 && Field<TextBlock>(fixture.View, "rateValue").Text == "+2 faster" && Field<TextBlock>(fixture.View, "volumeValue").Text == "50%", "A change saved before the debounce, or the value text is wrong.");
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == 1 && calls[0].Item1 == null && calls[0].Item2 == 2 && calls[0].Item3 == 50, "The merged change was not saved once with only the changed values.");
+                // The seam did not change the runtime settings, so the controls show what is really in effect again.
+                Check(rate.Value == 0 && volume.Value == 100, "The controls did not return to the effective settings.");
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == 1, "An empty flush saved again.");
+
+                rate.Value = -3;
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == 2 && calls[1].Item1 == null && calls[1].Item2 == -3 && calls[1].Item3 == null && Field<TextBlock>(fixture.View, "rateValue").Text == "normal", "A speed change was not saved alone.");
+
+                // Choosing a voice, and choosing the default voice (an empty name clears the override).
+                box.SelectedIndex = 2;
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == 3 && calls[2].Item1 == "Microsoft Zira" && calls[2].Item2 == null && calls[2].Item3 == null, "A voice choice was not saved by name.");
+                // (The fake save does not change the effective voice, so the box snapped back to the default: switch away and back before the save.)
+                box.SelectedIndex = 1; box.SelectedIndex = 0;
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == 4 && calls[3].Item1 == "", "The default voice was not saved as an empty name.");
+
+                // A refused save is reported, and the controls return to what is in effect.
+                apply.SetValue(null, (Func<string, int?, int?, bool>)((v, r, vol) => false));
+                rate.Value = 5;
+                Void(fixture.View, "FlushVoiceChange");
+                Check(Field<TextBlock>(fixture.View, "preferenceNotice").Text.Contains("could not be saved") && rate.Value == 0, "A refused save was not reported or restored.");
+                Field<TextBlock>(fixture.View, "preferenceNotice").Text = "";
+                apply.SetValue(null, (Func<string, int?, int?, bool>)((v, r, vol) => throw new InvalidOperationException("scope unavailable")));
+                volume.Value = 20;
+                Void(fixture.View, "FlushVoiceChange");
+                Check(Field<TextBlock>(fixture.View, "preferenceNotice").Text.Contains("were not saved: scope unavailable") && volume.Value == 100, "A failing save was not reported or restored.");
+
+                // A focused slider or dropdown keeps its own keys; the reader's sentence and playback shortcuts do not fire from them.
+                foreach (Control focused in new Control[] { rate, volume, box })
+                    foreach (Key key in new[] { Key.Left, Key.Right, Key.Up, Key.Down, Key.Space, Key.Home, Key.End })
+                        Check(!(bool)viewType.GetMethod("TryHandleKey", Members).Invoke(fixture.View, new object[] { key, focused, false, false, ModifierKeys.None }),
+                            "A reader shortcut fired from a focused " + focused.GetType().Name + " on " + key + ".");
+
+                // Closing the Reader drops a pending save.
+                apply.SetValue(null, save);
+                int before = calls.Count;
+                rate.Value = 4;
+                ((IDisposable)fixture.View).Dispose();
+                Void(fixture.View, "FlushVoiceChange");
+                Check(calls.Count == before, "A pending change was saved after the Reader closed.");
+            }
+
+            // A voice that is saved but not installed still shows, so the control never claims another voice.
+            voices.SetValue(null, (IReadOnlyList<string>)new[] { "Microsoft David" });
+            using (var fixture = new Fixture())
+            {
+                var box = Field<ComboBox>(fixture.View, "voiceBox");
+                Void(fixture.View, "SyncVoiceControls");
+                Check(box.Items.Count == 2 && box.SelectedIndex == 0, "The voice list changed unexpectedly.");
+            }
+        }
+        finally
+        {
+            apply.SetValue(null, null); voices.SetValue(null, null); worker.SetValue(null, null);
+        }
+    }
+
     private static AutomationPeer Peer(UIElement element) => UIElementAutomationPeer.CreatePeerForElement(element) ??
         throw new InvalidOperationException("The native WPF control did not create an automation peer.");
-    private static ISelectionItemProvider Selection(RadioButton choice) =>
-        (ISelectionItemProvider)Peer(choice).GetPattern(PatternInterface.SelectionItem);
-    private static void NativeRadioClick(RadioButton choice) => choice.GetType().GetMethod("OnClick", Members).Invoke(choice, null);
     private static void AccessibleText(TextBlock element, string id, string description)
     {
         Check(Peer(element).GetName() == element.Text, description + " accessibility Name is not the displayed text.");
@@ -1055,190 +1131,14 @@ internal static class NativeReaderRegressionTests
 
     private static void SelectionRequestsAndControlEscape()
     {
-        var retained = new List<bool>();
-        foreach (bool originalConcise in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session;
-            if (File.Exists(f.Path)) File.Delete(f.Path);
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            candidate.Checked += (s, e) => { if (entered) return; entered = true; Selection(original).Select(); };
-            NativeRadioClick(candidate); Settle();
-            string saved = File.Exists(f.Path) ? File.ReadAllText(f.Path) : "<none>";
-            bool correct = entered && (bool)Get(Owner(f.View), "IsConcise") == originalConcise &&
-                (long)Get(Owner(f.View), "Version") == 1 && Phase(f.View) == "Speaking" && old.Cancels == 0 &&
-                saved == (originalConcise ? "Concise" : "Detailed");
-            retained.Add(correct);
-            if (!correct) Console.Error.WriteLine("REPRO: native " + candidate.Content + " Checked -> actual peer " + original.Content +
-                ": version=" + Get(Owner(f.View), "Version") + ", model=" + Get(Owner(f.View), "IsConcise") +
-                ", phase=" + Phase(f.View) + ", cancels=" + old.Cancels + ", saved=" + saved + ".");
-        }
-        bool escapeCorrect = true;
-        foreach (string field in new[] { "play", "conciseChoice" })
         using (var f = new Fixture())
         {
             f.Seek(1, 8); f.Start(); FakeSession old = f.Session;
-            bool handled = HandleKey(f.View, Key.Escape, Field<Control>(f.View, field)); Settle();
-            bool correct = handled && f.Hides == 1 && Phase(f.View) == "Stopped" && Segment(f.View) == 1 && Offset(f.View) == 8 &&
-                old.Cancels == 1 && old.Disposals == 1;
-            escapeCorrect &= correct;
-            if (!correct) Console.Error.WriteLine("REPRO: owned " + field + " Esc handled=" + handled + ", hides=" + f.Hides +
-                ", phase=" + Phase(f.View) + ", cancels=" + old.Cancels + ".");
+            bool handled = HandleKey(f.View, Key.Escape, f.Play); Settle();
+            Check(handled && f.Hides == 1 && Phase(f.View) == "Stopped" && Segment(f.View) == 1 && Offset(f.View) == 8 &&
+                old.Cancels == 1 && old.Disposals == 1, "Focused owned button Esc did not stop/hide while retaining position.");
         }
-        foreach (bool correct in retained) Check(correct, "Older native Click superseded a newer matching-model peer choice/save.");
-        Check(escapeCorrect, "Focused owned button/radio Esc did not stop/hide while retaining position.");
-        SelectionRequestEdges();
         ControlEscapeScope();
-    }
-
-    private static void SelectionRequestEdges()
-    {
-        foreach (bool originalConcise in new[] { false, true })
-        foreach (int thirdClick in new[] { 0, 1, 2 })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session; int observed = f.Observed.Count;
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            candidate.Checked += (s, e) =>
-            {
-                if (entered) return; entered = true;
-                Selection(original).Select(); Selection(candidate).Select();
-                if (thirdClick != 0) NativeRadioClick(thirdClick == 1 ? original : candidate);
-            };
-            NativeRadioClick(candidate); Settle();
-            bool finalConcise = thirdClick == 1 ? originalConcise : !originalConcise;
-            Check(entered && (bool)Get(Owner(f.View), "IsConcise") == finalConcise &&
-                (long)Get(Owner(f.View), "Version") == (thirdClick == 1 ? 3 : 2),
-                "Original OnToggle suppressed its later genuine peer Checked or overwrote a third nested native Click.");
-            Check(File.ReadAllText(f.Path) == (finalConcise ? "Concise" : "Detailed") &&
-                original.IsChecked == (thirdClick == 1) && candidate.IsChecked == (thirdClick != 1),
-                "Two-peer/third-native sequence disagrees between model, radio and newest saved intent: originalConcise=" + originalConcise +
-                ", thirdClick=" + thirdClick + ", model=" + Get(Owner(f.View), "IsConcise") + ", originalChecked=" + original.IsChecked +
-                ", candidateChecked=" + candidate.IsChecked + ", saved='" + File.ReadAllText(f.Path) + "', notice='" + f.Notice.Text + "'.");
-            Check(f.Observed.Count == observed + (thirdClick == 0 ? 2 : 3),
-                "Older native Click double-saved after two genuine peers/third nested native Click.");
-            Check(Phase(f.View) == "Paused" && old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                "Two-peer/third-native sequence duplicated retirement or started speech.");
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        foreach (bool returnToOriginal in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session; int observed = f.Observed.Count;
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            candidate.Checked += (s, e) =>
-            {
-                if (entered) return; entered = true;
-                Selection(original).Select(); Selection(candidate).Select(); Selection(original).Select();
-                if (!returnToOriginal) Selection(candidate).Select();
-            };
-            NativeRadioClick(candidate); Settle();
-            bool finalConcise = returnToOriginal ? originalConcise : !originalConcise;
-            Check(entered && (bool)Get(Owner(f.View), "IsConcise") == finalConcise &&
-                (long)Get(Owner(f.View), "Version") == (returnToOriginal ? 3 : 4),
-                "Native OnToggle swallowed a nested same-radio peer round trip or replayed older Click.");
-            Check(File.ReadAllText(f.Path) == (finalConcise ? "Concise" : "Detailed") &&
-                original.IsChecked == returnToOriginal && candidate.IsChecked == !returnToOriginal,
-                "Nested peer round trip lost its newest checked state/preference.");
-            Check(f.Observed.Count == observed + (returnToOriginal ? 3 : 4),
-                "Own paired Checked or superseded Click duplicated selection/save work after a round trip.");
-            Check(Phase(f.View) == "Paused" && old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                "Peer round trip restarted speech or duplicated worker retirement.");
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session; int observed = f.Observed.Count;
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            candidate.Checked += (s, e) => { if (entered) return; entered = true; NativeRadioClick(original); };
-            NativeRadioClick(candidate); Settle();
-            Check(entered && (bool)Get(Owner(f.View), "IsConcise") == originalConcise && (long)Get(Owner(f.View), "Version") == 1,
-                "Older Click overwrote a newer native matching-mode Click from Checked.");
-            Check(File.ReadAllText(f.Path) == (originalConcise ? "Concise" : "Detailed") && f.Observed.Count == observed + 1,
-                "Nested native Click did not save exactly once or its own Checked was duplicated.");
-            Check(Phase(f.View) == "Speaking" && old.Cancels == 0 && f.Backend.Launches.Count == 1,
-                "Matching-mode nested native Click restarted/retired speech.");
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session; int observed = f.Observed.Count;
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            candidate.Click += (s, e) => Selection(original).Select();
-            NativeRadioClick(candidate); Settle();
-            Check((bool)Get(Owner(f.View), "IsConcise") == originalConcise && (long)Get(Owner(f.View), "Version") == 3 &&
-                File.ReadAllText(f.Path) == (originalConcise ? "Concise" : "Detailed"),
-                "Newer peer request from later native Click was overwritten.");
-            Check(f.Observed.Count == observed + 2 && Phase(f.View) == "Paused" && old.Cancels == 1 && old.Disposals == 1 &&
-                f.Backend.Launches.Count == 1, "Later Click peer request duplicated operations or restarted speech.");
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        foreach (bool checkedCallback in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session; int observed = f.Observed.Count;
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice"),
-                candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            (checkedCallback ? candidate : original).AddHandler(checkedCallback ? ToggleButton.CheckedEvent : ToggleButton.UncheckedEvent,
-                new RoutedEventHandler((s, e) => { if (entered) return; entered = true; Selection(original).Select(); }));
-            Await((Task)ownerType.GetMethod("SwitchVersionAsync", Members).Invoke(Owner(f.View), new object[] { !originalConcise })); Settle();
-            Check(entered && (bool)Get(Owner(f.View), "IsConcise") == originalConcise && (long)Get(Owner(f.View), "Version") == 3,
-                "Model-write origin suppressed a genuine nested peer from Checked/Unchecked.");
-            Check(File.ReadAllText(f.Path) == (originalConcise ? "Concise" : "Detailed") && original.IsChecked == true && candidate.IsChecked == false,
-                "Nested peer from model synchronization lost its latest choice/save.");
-            Check(f.Observed.Count == observed + 1 && old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                "Model synchronization or its nested peer duplicated operations/worker cleanup.");
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : "Detailed"))
-        {
-            f.Start(); Void(f.View, "SetFollowing", false);
-            RadioButton original = Field<RadioButton>(f.View, originalConcise ? "conciseChoice" : "detailedChoice");
-            using (var hook = new BringIntoViewOnce(Field<Run>(f.View, "highlighted"), () =>
-            {
-                using (var locked = new FileStream(f.Path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-                { original.IsChecked = false; Selection(original).Select(); }
-            }))
-            {
-                f.Choose(originalConcise); Settle();
-                Check(hook.Entered && f.Notice.Text.Contains("Could not save") && f.Notice.Visibility == Visibility.Visible &&
-                    Peer(f.Notice).GetName() == f.Notice.Text,
-                    "Older same-version save retried/cleared a newer matching-mode peer's expected save failure.");
-                Check((long)Get(Owner(f.View), "Version") == 1 && Phase(f.View) == "Speaking" &&
-                    File.ReadAllText(f.Path) == (originalConcise ? "Concise" : "Detailed") && f.Observed.All(task => !task.IsFaulted),
-                    "Matching-mode peer persistence changed playback/version or swallowed an unexpected error.");
-            }
-        }
-        foreach (bool originalConcise in new[] { false, true })
-        using (var f = new Fixture(choice: originalConcise ? "Concise" : null))
-        {
-            f.Start(); FakeSession old = f.Session;
-            if (File.Exists(f.Path)) File.Delete(f.Path);
-            RadioButton candidate = Field<RadioButton>(f.View, originalConcise ? "detailedChoice" : "conciseChoice");
-            bool entered = false;
-            candidate.Checked += (s, e) => { if (entered) return; entered = true; f.Dispose(); };
-            NativeRadioClick(candidate); Settle();
-            Check(entered && Phase(f.View) == "Disposed" && (bool)Get(Owner(f.View), "IsConcise") == originalConcise && !File.Exists(f.Path),
-                "Native Click committed its pending choice after Checked synchronously disposed the view.");
-            Check(old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1 && f.Observed.All(task => !task.IsFaulted),
-                "Disposed pending Click duplicated cleanup, launched speech or faulted observed UI work.");
-        }
-        using (var f = new Fixture())
-        {
-            Field<RadioButton>(f.View, "conciseChoice").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Settle();
-            Check(!(bool)Get(Owner(f.View), "IsConcise") && !File.Exists(f.Path) && f.Observed.Count == 0,
-                "Bare synthetic radio Click bypassed actual native OnClick request tagging.");
-        }
     }
 
     private static void ControlEscapeScope()
@@ -1288,24 +1188,14 @@ internal static class NativeReaderRegressionTests
     {
         // Execute both original repros before either assertion can terminate the route. No native UIA action
         // or toolkit selection-container inference: this is the actual WPF peer on the actual DLL's view.
-        bool statusMatches, selectionApplied;
+        bool statusMatches;
         using (var f = new Fixture())
         {
             string actualName = Peer(f.Status).GetName();
             statusMatches = actualName == f.Status.Text;
             if (!statusMatches) Console.Error.WriteLine("REPRO: status peer Name='" + actualName + "'; displayed='" + f.Status.Text + "'.");
         }
-        using (var f = new Fixture())
-        {
-            RadioButton choice = Field<RadioButton>(f.View, "conciseChoice");
-            Selection(choice).Select(); Settle();
-            selectionApplied = choice.IsChecked == true && (bool)Get(Owner(f.View), "IsConcise") &&
-                File.Exists(f.Path) && File.ReadAllText(f.Path) == "Concise";
-            if (!selectionApplied) Console.Error.WriteLine("REPRO: WPF SelectionItem.Select checked=" + choice.IsChecked +
-                ", modelConcise=" + Get(Owner(f.View), "IsConcise") + ", preferenceSaved=" + File.Exists(f.Path) + ".");
-        }
         Check(statusMatches, "Status AutomationPeer.GetName hides the actual displayed phase/section.");
-        Check(selectionApplied, "WPF SelectionItemProvider.Select did not apply/save the chosen reply version.");
 
         using (var f = new Fixture(backend: new FakeBackend { HoldLaunch = true, Configure = s => { s.HoldPause = true; s.HoldResume = true; } }))
         {
@@ -1335,21 +1225,6 @@ internal static class NativeReaderRegressionTests
             f.Session.Finish(); Settle();
             Check(status.GetName().Contains("Finished"), "Natural completion is hidden from the status peer.");
         }
-        using (var f = new Fixture(choice: "invalid preference"))
-        {
-            Check(f.Notice.Visibility == Visibility.Visible && f.Notice.Text.Contains("Could not load"), "Load warning fixture is not visible.");
-            AccessibleText(f.Notice, "NativeReaderPreferenceNotice", "Load warning");
-            f.Choose(true);
-            Check(f.Notice.Visibility == Visibility.Collapsed && Peer(f.Notice).GetName() == "",
-                "Cleared load warning retains stale accessible text: text='" + f.Notice.Text + "', peer='" + Peer(f.Notice).GetName() +
-                "', nameProperty='" + AutomationProperties.GetName(f.Notice) + "', visibility=" + f.Notice.Visibility + ".");
-        }
-        using (var f = new Fixture(path: directory))
-        {
-            f.Choose(true);
-            Check(f.Notice.Visibility == Visibility.Visible && f.Notice.Text.Contains("Could not save"), "Save warning fixture is not visible.");
-            AccessibleText(f.Notice, "NativeReaderPreferenceNotice", "Save warning");
-        }
         using (var f = new Fixture(frame: false))
         {
             TextBlock notice = Field<TextBlock>(f.View, "frameNotice");
@@ -1371,208 +1246,6 @@ internal static class NativeReaderRegressionTests
             f.Click(f.Play); PumpUntil(() => f.Observed.Any(t => t.IsFaulted));
             Check(f.Status.Text.Contains("operation failed"), "Unexpected status error was not produced.");
             AccessibleText(f.Status, "NativeReaderStatus", "Unexpected error");
-        }
-        using (var f = new Fixture())
-        {
-            RadioButton concise = Field<RadioButton>(f.View, "conciseChoice"), detailed = Field<RadioButton>(f.View, "detailedChoice");
-            Check(Peer(concise).GetAutomationControlType() == AutomationControlType.RadioButton, "Version choice no longer exposes the native radio automation role.");
-            int observed = f.Observed.Count;
-            Selection(concise).Select(); Settle();
-            Check((bool)Get(Owner(f.View), "IsConcise") && File.ReadAllText(f.Path) == "Concise" && Phase(f.View) == "Paused",
-                "Accessibility selection did not apply/save Concise while paused.");
-            Check(f.Observed.Count == observed + 1 && f.Backend.Launches.Count == 0, "Accessibility selection duplicated operations or started speech.");
-            observed = f.Observed.Count;
-            NativeRadioClick(detailed); Settle();
-            Check(!(bool)Get(Owner(f.View), "IsConcise") && File.ReadAllText(f.Path) == "Detailed", "Native radio OnClick did not apply/save Detailed.");
-            Check(f.Observed.Count == observed + 1 && (long)Get(Owner(f.View), "Version") == 3, "Checked/Click double-invoked a native version change.");
-            Selection(concise).Select(); Settle();
-            Check((bool)Get(Owner(f.View), "IsConcise") && (long)Get(Owner(f.View), "Version") == 4 && f.Backend.Launches.Count == 0,
-                "Later accessibility selection was suppressed or automatically spoken after Click.");
-        }
-        using (var f = new Fixture())
-        {
-            f.Start(); FakeSession old = f.Session;
-            Selection(Field<RadioButton>(f.View, "conciseChoice")).Select(); Settle();
-            Check(Phase(f.View) == "Paused" && Segment(f.View) == 1 && Offset(f.View) == 2 && File.ReadAllText(f.Path) == "Concise",
-                "Accessibility selection while speaking did not save/pause/map the current section.");
-            Check(old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                "Accessibility selection while speaking restarted speech or failed exact worker retirement.");
-        }
-        using (var f = new Fixture(choice: "Concise", concise: null))
-        {
-            RadioButton detailed = Field<RadioButton>(f.View, "detailedChoice"); int observed = f.Observed.Count;
-            Reject(() => Selection(Field<RadioButton>(f.View, "conciseChoice")).Select(), typeof(ElementNotEnabledException),
-                "Unavailable Concise accessibility selection");
-            Check(detailed.IsChecked == true && File.ReadAllText(f.Path) == "Concise", "Missing-Concise fallback fixture changed saved intent.");
-            NativeRadioClick(detailed); Settle();
-            Check(File.ReadAllText(f.Path) == "Detailed" && f.Notice.Visibility == Visibility.Collapsed,
-                "Already-selected Detailed native Click did not explicitly save fallback choice: saved=" + File.ReadAllText(f.Path) +
-                ", notice=" + f.Notice.Text + ", observed=" + f.Observed.Count + ", faults=" +
-                string.Join(";", f.Observed.Where(t => t.IsFaulted).Select(t => t.Exception.ToString())) + ".");
-            Check(f.Observed.Count == observed + 1 && f.Backend.Launches.Count == 0, "Already-selected fallback Click was duplicated or spoken.");
-        }
-    }
-
-    private static void ReentrantVersionSelection()
-    {
-        foreach (bool click in new[] { false, true })
-        using (var f = new Fixture())
-        {
-            f.Start(); FakeSession old = f.Session;
-            RadioButton choice = Field<RadioButton>(f.View, "conciseChoice");
-            Action<long, int> lateProgress = old.Progress; Action<long> lateCompletion = old.Completed;
-            long generation = old.Last.Generation; bool appliedDuring = false;
-            using (var hook = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () =>
-            {
-                if (click) NativeRadioClick(choice); else Selection(choice).Select();
-                appliedDuring = (bool)Get(Owner(f.View), "IsConcise") && Phase(f.View) == "Paused" &&
-                    File.Exists(f.Path) && File.ReadAllText(f.Path) == "Concise";
-            }))
-            {
-                old.ProgressAt(6); Settle();
-                Check(hook.Entered, "Version selection did not exercise the actual highlighted Run bring-into-view callback.");
-                Check(appliedDuring, "Reentrant " + (click ? "native OnClick" : "WPF SelectionItem.Select") +
-                    " was dropped/deferred: checked=" + choice.IsChecked + ", modelConcise=" + Get(Owner(f.View), "IsConcise") +
-                    ", phase=" + Phase(f.View) + ", cancels=" + old.Cancels + ".");
-                Check(choice.IsChecked == true && (long)Get(Owner(f.View), "Version") == 2,
-                    "Reentrant version selection duplicated the change or left the radio out of sync.");
-                Check(Segment(f.View) == 1 && Offset(f.View) == 2 && Peer(f.Status).GetName().Contains("Paused — Concise"),
-                    "Reentrant selection lost the section mapping or accessible paused state.");
-                Check(old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                    "Reentrant version selection did not retire exactly the old worker without autoplay.");
-                lateProgress(generation, 11); lateCompletion(generation); Settle();
-                Check(Phase(f.View) == "Paused" && Segment(f.View) == 1 && Offset(f.View) == 2 && f.Backend.Launches.Count == 1,
-                    "Retired progress/completion revived playback after reentrant accessible selection.");
-                Check(f.Observed.All(task => !task.IsFaulted), "Reentrant version selection produced an unexpected observed failure.");
-            }
-        }
-
-        foreach (bool outerClick in new[] { false, true })
-        foreach (bool innerClick in new[] { false, true })
-        using (var f = new Fixture())
-        {
-            f.Start(); FakeSession old = f.Session;
-            RadioButton concise = Field<RadioButton>(f.View, "conciseChoice"), detailed = Field<RadioButton>(f.View, "detailedChoice");
-            Run brief = Field<FlowDocument>(f.View, "conciseDocument").Blocks.Cast<Paragraph>().Last().Inlines.OfType<Run>().Single(r => r.Text == "Brief");
-            using (var inner = new BringIntoViewOnce(brief, () =>
-            { if (innerClick) NativeRadioClick(detailed); else Selection(detailed).Select(); }))
-            using (var outer = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () =>
-            { if (outerClick) NativeRadioClick(concise); else Selection(concise).Select(); }))
-            {
-                old.ProgressAt(6); Settle();
-                Check(outer.Entered && inner.Entered, "Nested actual peer/OnClick choice did not reenter both versions' Follow callbacks.");
-                Check(!(bool)Get(Owner(f.View), "IsConcise") && detailed.IsChecked == true && concise.IsChecked == false &&
-                    (long)Get(Owner(f.View), "Version") == 3, "Nested genuine choice was dropped or Checked/Click double-invoked it.");
-                Check(File.ReadAllText(f.Path) == "Detailed", "Older reentrant choice overwrote the newer accessible preference.");
-                Check(Phase(f.View) == "Paused" && Segment(f.View) == 0 && Offset(f.View) == 0 &&
-                    old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                    "Nested accessible choice lost paused position/lifetime or restarted speech.");
-            }
-        }
-
-        foreach (bool innerClick in new[] { false, true })
-        using (var f = new Fixture())
-        {
-            f.Start(); FakeSession old = f.Session;
-            RadioButton concise = Field<RadioButton>(f.View, "conciseChoice"), detailed = Field<RadioButton>(f.View, "detailedChoice");
-            Run brief = Field<FlowDocument>(f.View, "conciseDocument").Blocks.Cast<Paragraph>().Last().Inlines.OfType<Run>().Single(r => r.Text == "Brief");
-            using (var latest = new BringIntoViewOnce(DisplayWord(f, 0, "Alpha"), () => Selection(concise).Select()))
-            using (var inner = new BringIntoViewOnce(brief, () =>
-            { if (innerClick) NativeRadioClick(detailed); else Selection(detailed).Select(); }))
-            using (var outer = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () => NativeRadioClick(concise)))
-            {
-                old.ProgressAt(6); Settle();
-                Check(outer.Entered && inner.Entered && latest.Entered,
-                    "Same-radio peer selection did not reenter the outer native Click's presentation.");
-                Check((bool)Get(Owner(f.View), "IsConcise") && concise.IsChecked == true && detailed.IsChecked == false &&
-                    (long)Get(Owner(f.View), "Version") == 4, "Outer native Click suppression swallowed the latest same-radio peer choice.");
-                Check(File.ReadAllText(f.Path) == "Concise", "Older nested native Click/peer choice overwrote the latest preference.");
-                Check(Phase(f.View) == "Paused" && Segment(f.View) == 1 && Offset(f.View) == 2 &&
-                    old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                    "Same-radio reentrant selection restarted speech or lost exact cleanup/section mapping.");
-            }
-        }
-
-        foreach (string action in new[] { "close", "stop", "dispose" })
-        using (var f = new Fixture())
-        {
-            f.Start(); FakeSession old = f.Session; Task mutation = Task.CompletedTask;
-            Run brief = Field<FlowDocument>(f.View, "conciseDocument").Blocks.Cast<Paragraph>().Last().Inlines.OfType<Run>().Single(r => r.Text == "Brief");
-            using (var inner = new BringIntoViewOnce(brief, () => mutation = Mutate(f, action)))
-            using (var outer = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () =>
-                Selection(Field<RadioButton>(f.View, "conciseChoice")).Select()))
-            {
-                old.ProgressAt(6); Settle(); Await(mutation);
-                Check(outer.Entered && inner.Entered && (bool)Get(Owner(f.View), "IsConcise"),
-                    "Accessible choice did not reach nested " + action + " presentation.");
-                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : "Stopped"),
-                    "Accessible choice overwrote nested " + action + " lifetime.");
-                Check(action == "dispose" ? !File.Exists(f.Path) : File.ReadAllText(f.Path) == "Concise",
-                    "Accessible choice lost valid stopped intent or wrote preferences after disposal.");
-                Check(old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1,
-                    "Nested accessible lifetime action duplicated cleanup or launched speech.");
-            }
-        }
-
-        using (var f = new Fixture(choice: "Concise", concise: null))
-        {
-            f.Start(); FakeSession old = f.Session; RadioButton detailed = Field<RadioButton>(f.View, "detailedChoice");
-            int clicks = 0; detailed.Click += (s, e) => clicks++;
-            using (var hook = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () => NativeRadioClick(detailed)))
-            {
-                old.ProgressAt(6); Settle();
-                Check(hook.Entered && clicks == 1 && File.ReadAllText(f.Path) == "Detailed" && f.Notice.Visibility == Visibility.Collapsed,
-                    "Already-selected Detailed native Click during Follow did not explicitly save fallback intent exactly once.");
-                Check((long)Get(Owner(f.View), "Version") == 1 && Phase(f.View) == "Speaking" && old.Cancels == 0 &&
-                    f.Backend.Launches.Count == 1, "Already-selected fallback Click changed version or restarted/retired current speech.");
-            }
-        }
-        using (var f = new Fixture(path: directory))
-        {
-            f.Start();
-            using (var hook = new BringIntoViewOnce(DisplayWord(f, 0, "beta"), () =>
-                Selection(Field<RadioButton>(f.View, "conciseChoice")).Select()))
-            {
-                f.Session.ProgressAt(6); Settle();
-                Check(hook.Entered && (bool)Get(Owner(f.View), "IsConcise") && Phase(f.View) == "Paused",
-                    "Expected preference failure dropped the reentrant accessible choice.");
-                Check(f.Notice.Visibility == Visibility.Visible && f.Notice.Text.Contains("Could not save") && Peer(f.Notice).GetName() == f.Notice.Text,
-                    "Reentrant selection's expected save failure is not visibly/accessibly reported.");
-                Check(f.Observed.All(task => !task.IsFaulted) && f.Backend.Launches.Count == 1,
-                    "Expected reentrant save failure faulted UI work or restarted speech.");
-            }
-        }
-        using (var f = new Fixture())
-        {
-            f.Start(); RadioButton choice = Field<RadioButton>(f.View, "conciseChoice");
-            using (var hook = new BringIntoViewOnce(DisplayWord(f, 0, "Alpha"), () =>
-            {
-                Reject(() => Selection(choice).Select(), typeof(ElementNotEnabledException), "Shutdown refresh accessible version selection");
-                NativeRadioClick(choice); choice.RaiseEvent(new RoutedEventArgs(ToggleButton.CheckedEvent));
-            }))
-            {
-                f.Dispose();
-                Check(hook.Entered && Phase(f.View) == "Disposed" && !(bool)Get(Owner(f.View), "IsConcise"),
-                    "Shutdown Follow submitted a choice to the already-retired controller.");
-                Check(!File.Exists(f.Path) && f.Backend.Launches.Count == 1,
-                    "Shutdown choice wrote preferences or launched speech.");
-                Check(f.Observed.All(task => !task.IsFaulted), "Shutdown refresh choice produced an unexpected task failure.");
-            }
-        }
-        using (var f = new Fixture())
-        {
-            Check(f.Observed.Count == 0 && !File.Exists(f.Path), "Initial model-to-radio synchronization emitted an explicit choice/save.");
-            foreach (bool concise in new[] { true, false })
-            {
-                Await((Task)ownerType.GetMethod("SwitchVersionAsync", Members).Invoke(Owner(f.View), new object[] { concise }));
-                Check(Field<RadioButton>(f.View, concise ? "conciseChoice" : "detailedChoice").IsChecked == true &&
-                    f.Observed.Count == 0 && !File.Exists(f.Path), "Model-driven Checked synchronization emitted a user operation/preference write.");
-            }
-            RadioButton choice = Field<RadioButton>(f.View, "conciseChoice"); f.Dispose(); int observed = f.Observed.Count;
-            NativeRadioClick(choice); choice.RaiseEvent(new RoutedEventArgs(ToggleButton.CheckedEvent)); Settle();
-            Check(Phase(f.View) == "Disposed" && !(bool)Get(Owner(f.View), "IsConcise") && !File.Exists(f.Path) && f.Observed.Count == observed,
-                "Late native Click/Checked after disposal submitted work or wrote preferences.");
-            Reject(() => Selection(choice).Select(), typeof(ElementNotEnabledException), "Disposed accessible version selection");
         }
     }
 
@@ -1599,7 +1272,6 @@ internal static class NativeReaderRegressionTests
             case "close": Void(f.View, "FrameClosed"); return Task.CompletedTask;
             case "stop": return Call(f.View, "StopAsync");
             case "dispose": ((IDisposable)f.View).Dispose(); return Task.CompletedTask;
-            case "version": return Call(f.View, "ChooseVersionAsync", true);
             case "seek": return Call(f.View, "SeekAsync", Position(segment, offset));
             default: throw new ArgumentOutOfRangeException(nameof(action));
         }
@@ -1609,7 +1281,7 @@ internal static class NativeReaderRegressionTests
     {
         // Exact independent repro: the progress highlight synchronously closes the view while completion
         // for that same prompt is already in the mailbox. No fake Changed notification or delayed close.
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture())
         {
             f.Start(); Task mutation = Task.CompletedTask; string during = null;
@@ -1618,19 +1290,18 @@ internal static class NativeReaderRegressionTests
             {
                 f.Session.ProgressAt(6); f.Session.Finish(); Settle(); Await(mutation); Settle();
                 Check(hook.Entered, "Progress/completion did not synchronously raise the highlighted Run bring-into-view event.");
-                string expected = action == "dispose" ? "Disposed" : action == "version" ? "Paused" : action == "seek" ? "Speaking" : "Stopped";
+                string expected = action == "dispose" ? "Disposed" : action == "seek" ? "Speaking" : "Stopped";
                 Check(Phase(f.View) == expected, "Reentrant " + action + " during highlight/completion was overwritten: during=" + during +
                     ", after=" + Phase(f.View) + ", launches=" + f.Backend.Launches.Count + ".");
                 Check(f.Backend.Launches.Count == (action == "seek" ? 2 : 1), "Retired completion launched speech after reentrant " + action + ".");
-                Check(action == "version" ? (bool)Get(Owner(f.View), "IsConcise") && Segment(f.View) == 1 && Offset(f.View) == 2 :
-                    action == "seek" ? Segment(f.View) == 1 && Offset(f.View) == 8 : Segment(f.View) == 0 && Offset(f.View) == 6,
+                Check(action == "seek" ? Segment(f.View) == 1 && Offset(f.View) == 8 : Segment(f.View) == 0 && Offset(f.View) == 6,
                     "Retired completion changed the selected section/word after reentrant " + action + ".");
                 Check(f.Backend.Launches[0].Session.Cancels == 1 && f.Backend.Launches[0].Session.Disposals == 1,
                     "Reentrant " + action + " did not retire exactly the old speech session.");
             }
         }
 
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture())
         {
             f.Start(); Task mutation = Task.CompletedTask;
@@ -1638,16 +1309,15 @@ internal static class NativeReaderRegressionTests
             {
                 Task seek = Call(f.View, "SeekAsync", Position(1, 8)); Await(seek); Await(mutation); Settle();
                 Check(hook.Entered, "Automatic seek restart did not exercise synchronous presentation reentry.");
-                string expected = action == "dispose" ? "Disposed" : action == "version" ? "Paused" : "Stopped";
+                string expected = action == "dispose" ? "Disposed" : "Stopped";
                 Check(Phase(f.View) == expected && f.Backend.Launches.Count == 1, "Old Seek restarted speech after reentrant " + action + ".");
-                Check(action == "version" ? Segment(f.View) == 0 && (bool)Get(Owner(f.View), "IsConcise") :
-                    action == "seek" ? Segment(f.View) == 0 && Offset(f.View) == 11 : Segment(f.View) == 1 && Offset(f.View) == 8,
+                Check(action == "seek" ? Segment(f.View) == 0 && Offset(f.View) == 11 : Segment(f.View) == 1 && Offset(f.View) == 8,
                     "Old Seek overwrote newer reentrant selection for " + action + ".");
             }
         }
 
         foreach (bool resume in new[] { false, true })
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture())
         {
             f.Start(); if (resume) Await(Call(f.View, "TogglePlaybackAsync"));
@@ -1658,12 +1328,12 @@ internal static class NativeReaderRegressionTests
                 Await(Call(f.View, "TogglePlaybackAsync")); Await(mutation); Settle();
                 Check(hook.Entered, "Pending " + (resume ? "Resume" : "Pause") + " did not synchronously reenter presentation.");
                 Check((resume ? old.Resumes : old.Pauses) == commands, "State command was sent to a retired prompt after reentrant " + action + ".");
-                string expected = action == "dispose" ? "Disposed" : action == "version" || action == "seek" && !resume ? "Paused" : "Stopped";
+                string expected = action == "dispose" ? "Disposed" : action == "seek" && !resume ? "Paused" : "Stopped";
                 Check(Phase(f.View) == expected && f.Backend.Launches.Count == 1, "Pending state command overwrote the reentrant " + action + " transition.");
             }
         }
 
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture(backend: new FakeBackend { Configure = s => s.HoldSpeak = true }))
         {
             Task start = Call(f.View, "TogglePlaybackAsync"); PumpUntil(() => f.Backend.Launches.Count == 1 && f.Session.Speeches.Count == 1);
@@ -1680,13 +1350,13 @@ internal static class NativeReaderRegressionTests
                 Await(mutation); Settle();
                 Check(hook.Entered && (bool)prompt.GetType().GetField("closed", Members).GetValue(prompt), "Accepted start did not exercise prompt retirement during Notify.");
                 Check(!(bool)prompt.GetType().GetField("ready", Members).GetValue(prompt), "Accepted stale start called Ready after presentation retired its prompt.");
-                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : action == "version" ? "Paused" : action == "seek" ? "Speaking" : "Stopped"),
+                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : action == "seek" ? "Speaking" : "Stopped"),
                     "Accepted start overwrote reentrant " + action + ".");
             }
         }
 
         // BackgroundWork is also synchronous. Retiring completion must fence its continuation after observers.
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture())
         {
             f.Start(); object owner = Owner(f.View); bool entered = false; Task mutation = Task.CompletedTask;
@@ -1701,7 +1371,7 @@ internal static class NativeReaderRegressionTests
             {
                 f.Session.Finish(); Settle(); Await(mutation); Settle();
                 Check(entered, "Completion did not exercise synchronous BackgroundWork reentry.");
-                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : action == "version" ? "Paused" : action == "seek" ? "Speaking" : "Stopped"),
+                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : action == "seek" ? "Speaking" : "Stopped"),
                     "Completion transition ignored reentrant " + action + " from its background-task observer.");
                 Check(f.Backend.Launches.Count == (action == "seek" ? 2 : 1), "Background observer retirement leaked or restarted stale speech.");
             }
@@ -1724,7 +1394,7 @@ internal static class NativeReaderRegressionTests
             }
         }
 
-        foreach (string action in new[] { "close", "stop", "dispose", "version", "seek" })
+        foreach (string action in new[] { "close", "stop", "dispose", "seek" })
         using (var f = new Fixture())
         {
             Task mutation = Task.CompletedTask;
@@ -1732,7 +1402,7 @@ internal static class NativeReaderRegressionTests
             {
                 Await(Call(f.View, "TogglePlaybackAsync")); Await(mutation); Settle();
                 Check(hook.Entered && f.Backend.Launches.Count == 0, "Starting notification launched a worker after reentrant " + action + ".");
-                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : action == "version" ? "Paused" : "Stopped"),
+                Check(Phase(f.View) == (action == "dispose" ? "Disposed" : "Stopped"),
                     "Starting notification overwrote reentrant " + action + ".");
                 if (action == "close" || action == "stop")
                 {
@@ -1742,30 +1412,6 @@ internal static class NativeReaderRegressionTests
             }
         }
 
-        // View methods also resume after controller Notify/Follow. Preserve the newer version preference
-        // and closed/disposed presentation rather than saving or navigating an older action afterwards.
-        using (var f = new Fixture())
-        {
-            f.Start(); Task nested = Task.CompletedTask;
-            Run conciseWord = Field<FlowDocument>(f.View, "conciseDocument").Blocks.Cast<Paragraph>().Last().Inlines.OfType<Run>().Single(r => r.Text == "Brief");
-            using (var hook = new BringIntoViewOnce(conciseWord, () => nested = Call(f.View, "ChooseVersionAsync", false)))
-            {
-                Await(Call(f.View, "ChooseVersionAsync", true)); Await(nested); Settle();
-                Check(hook.Entered && !(bool)Get(Owner(f.View), "IsConcise") && Phase(f.View) == "Paused", "Nested explicit version choice was not retained.");
-                Check(File.ReadAllText(f.Path) == "Detailed", "Outer version continuation overwrote the newer explicit saved choice.");
-            }
-        }
-        using (var f = new Fixture())
-        {
-            f.Start();
-            Run conciseWord = Field<FlowDocument>(f.View, "conciseDocument").Blocks.Cast<Paragraph>().Last().Inlines.OfType<Run>().Single(r => r.Text == "Brief");
-            using (var hook = new BringIntoViewOnce(conciseWord, () => ((IDisposable)f.View).Dispose()))
-            {
-                Await(Call(f.View, "ChooseVersionAsync", true)); Settle();
-                Check(hook.Entered && Phase(f.View) == "Disposed", "Version presentation did not exercise synchronous disposal.");
-                Check(!File.Exists(f.Path), "Disposed version continuation wrote preferences after shutdown.");
-            }
-        }
         using (var f = new Fixture())
         {
             f.Seek(0, 6); Void(f.View, "SetFollowing", false);
@@ -1807,68 +1453,28 @@ internal static class NativeReaderRegressionTests
         Check((string)path.Invoke(null, new object[] { new[] { "/RootSuffix", "Exp" }, "0", isolated }) == normal, "Disabled gate honored a preview override.");
         Check((string)path.Invoke(null, new object[] { new[] { "/RootSuffix", "Exp" }, "1", " " }) == normal, "Empty override changed shared preference location.");
         string preparedDetailed = (string)previewType.GetField("DetailedFixture", Static).GetRawConstantValue();
-        string preparedConcise = (string)previewType.GetField("ConciseFixture", Static).GetRawConstantValue();
-        using (var f = new Fixture(detailed: preparedDetailed, concise: preparedConcise))
+        using (var f = new Fixture(detailed: preparedDetailed))
         {
             Check(f.Reader.Document.Blocks.Count >= 5, "Prepared fixture is too short for bounded native acceptance.");
             Check(new TextRange(f.Reader.Document.ContentStart, f.Reader.Document.ContentEnd).Text.Contains("prepared fixture"), "Detailed fixture lost its explicit prepared label.");
-            f.Choose(true);
-            Check(new TextRange(f.Reader.Document.ContentStart, f.Reader.Document.ContentEnd).Text.Contains("Prepared fixture"), "Concise fixture is not explicitly labelled.");
-            Check(f.Backend.Launches.Count == 0, "Fixture/version initialization started speech.");
-        }
-    }
-
-    private static void Preferences()
-    {
-        using (var f = new Fixture())
-        {
-            Check(Phase(f.View) == "Stopped" && !File.Exists(f.Path), "Missing preference was saved or started playback.");
-            Check(!((bool)Get(Owner(f.View), "IsConcise")) && f.Backend.Launches.Count == 0, "Default initialization did not stay Detailed/silent.");
-            f.Choose(true);
-            Check(File.ReadAllText(f.Path) == "Concise", "Explicit choice was not saved immediately.");
-            Check(Phase(f.View) == "Paused", "Version selection did not stay paused.");
-            f.Choose(false);
-            Check(File.ReadAllText(f.Path) == "Detailed", "Detailed choice did not save immediately.");
-        }
-        using (var f = new Fixture(choice: "Concise"))
-        {
-            Check((bool)Get(Owner(f.View), "IsConcise"), "Saved Concise was not loaded before playback.");
-            Check(f.Backend.Launches.Count == 0 && Phase(f.View) == "Stopped", "Loaded choice launched audio.");
-            Check(Field<RadioButton>(f.View, "conciseChoice").IsChecked == true, "Loaded choice UI is inconsistent.");
-        }
-        using (var f = new Fixture(choice: "Concise", concise: null))
-        {
-            Check(!(bool)Get(Owner(f.View), "IsConcise"), "Missing Concise did not display Detailed.");
-            Check(File.ReadAllText(f.Path) == "Concise", "Missing version overwrote the saved choice.");
-            Check(f.Notice.Text.Contains("unchanged") && f.Notice.Visibility == Visibility.Visible, "Missing version notice was not visible.");
-            Check(!Field<RadioButton>(f.View, "conciseChoice").IsEnabled, "Missing variant control remained enabled.");
-            f.Click(Field<RadioButton>(f.View, "detailedChoice"));
-            Check(File.ReadAllText(f.Path) == "Detailed", "Explicit already-checked Detailed did not replace unavailable saved choice: saved='" +
-                File.ReadAllText(f.Path) + "', notice='" + f.Notice.Text + "', observed=" + f.Observed.Count + ", faults=" +
-                string.Join(";", f.Observed.Where(task => task.IsFaulted).Select(task => task.Exception.ToString())) + ".");
-            Check(f.Notice.Visibility == Visibility.Collapsed, "Successful explicit choice retained obsolete warning.");
-        }
-        using (var f = new Fixture(choice: "invalid preference"))
-        {
-            Check(f.Notice.Text.Contains("Could not load") && f.Notice.Visibility == Visibility.Visible, "Invalid preference was silently reset.");
-            Check(File.ReadAllText(f.Path) == "invalid preference" && !(bool)Get(Owner(f.View), "IsConcise"), "Invalid preference was overwritten or selected Concise.");
-        }
-        string locked = Path.Combine(directory, "locked.txt");
-        File.WriteAllText(locked, "Concise");
-        using (File.Open(locked, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
-        using (var f = new Fixture(path: locked))
-            Check(f.Notice.Text.Contains("Could not load"), "Load IO failure was hidden.");
-        using (var f = new Fixture(path: directory))
-        {
-            Check(f.Notice.Text.Contains("Could not load"), "Access-denied/directory preference load was hidden.");
-            f.Choose(true);
-            Check(f.Notice.Text.Contains("Could not save") && f.Notice.Visibility == Visibility.Visible, "Save failure was hidden.");
-            Check((bool)Get(Owner(f.View), "IsConcise") && Phase(f.View) == "Paused", "Save failure discarded current explicit choice or started speech.");
+            Check(f.Backend.Launches.Count == 0, "Fixture initialization started speech.");
         }
     }
 
     private static Rect BoundsIn(FrameworkElement root, FrameworkElement element) =>
         element.TransformToAncestor(root).TransformBounds(new Rect(element.RenderSize));
+
+    private static bool HasNamed<T>(FrameworkElement root, string id) where T : FrameworkElement
+    {
+        var stack = new Stack<DependencyObject>(); stack.Push(root);
+        while (stack.Count > 0)
+        {
+            DependencyObject node = stack.Pop();
+            if (node is T found && AutomationProperties.GetAutomationId(found) == id) return true;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(node); i++) stack.Push(VisualTreeHelper.GetChild(node, i));
+        }
+        return false;
+    }
 
     private static T Named<T>(FrameworkElement root, string id) where T : FrameworkElement
     {
@@ -1887,8 +1493,8 @@ internal static class NativeReaderRegressionTests
         var view = (FrameworkElement)f.View;
         view.Measure(new Size(520, 400)); view.Arrange(new Rect(0, 0, 520, 400)); view.UpdateLayout();
         Rect reader = BoundsIn(view, f.Reader);
-        Rect concise = BoundsIn(view, Named<RadioButton>(view, "NativeReaderConcise"));
-        Rect detailed = BoundsIn(view, Named<RadioButton>(view, "NativeReaderDetailed"));
+        Check(!HasNamed<RadioButton>(view, "NativeReaderConcise") && !HasNamed<RadioButton>(view, "NativeReaderDetailed"),
+            "Removed Concise/Detailed version choices reappeared in the reader.");
         Rect follow = BoundsIn(view, Named<Button>(view, "NativeReaderFollow"));
         Rect previous = BoundsIn(view, Named<Button>(view, "NativeReaderPreviousSentence"));
         Rect play = BoundsIn(view, f.Play);
@@ -1905,8 +1511,7 @@ internal static class NativeReaderRegressionTests
         settingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Check(opened == 1, "Reader Settings button did not ask the host to open Settings.");
         Rect down = BoundsIn(view, Named<Button>(view, "NativeReaderNextParagraph"));
-        Check(concise.Bottom <= reader.Top && detailed.Left > concise.Left && concise.Left < 40, "Version strip is not top-left above the text.");
-        Check(follow.Right > 460 && follow.Bottom <= concise.Top + 1, "Follow is not in the header's right corner.");
+        Check(follow.Right > 460 && follow.Bottom <= reader.Top + 1, "Follow is not in the header's right corner.");
         Check(previous.Left < play.Left && play.Left < next.Left && play.Top >= reader.Bottom - 1, "Previous/Play/Next are not below the text in order.");
         Check(Math.Abs((play.Left + play.Right) / 2 - 260) < 6, "Sentence transport is not centered at the bottom.");
         Check(stop.Left > next.Right + 20 && stop.Right > 460 && Math.Abs((stop.Top + stop.Bottom) / 2 - (play.Top + play.Bottom) / 2) < 6, "Stop is not right-aligned on the transport row.");
@@ -1966,21 +1571,8 @@ internal static class NativeReaderRegressionTests
         }
     }
 
-    private static void VersionSwitchAndErrors()
+    private static void OperationalErrors()
     {
-        using (var f = new Fixture())
-        {
-            f.Seek(1, 8); f.Start();
-            FakeSession old = f.Session; Action<long, int> late = old.Progress;
-            f.Choose(true);
-            Check(Phase(f.View) == "Paused" && Segment(f.View) == 0 && Offset(f.View) == 0, "Reordered version switch did not pause/map section identity.");
-            Check(old.Cancels == 1 && old.Disposals == 1 && f.Backend.Launches.Count == 1, "Switch retained old prompt or auto-started Concise.");
-            Check(f.Reader.Document == Field<FlowDocument>(f.View, "conciseDocument") && AutomationProperties.GetName(f.Play) == "Resume", "Switched document/control state is inconsistent.");
-            late(old.Last.Generation, 12); Settle();
-            Check(Offset(f.View) == 0 && Phase(f.View) == "Paused", "Stale progress revived switched version.");
-            f.Choose(false);
-            Check(Segment(f.View) == 1 && Phase(f.View) == "Paused", "Return version mapping used ordinal instead of identity.");
-        }
         using (var f = new Fixture(backend: new FakeBackend { HoldLaunch = true }))
         {
             Task play = Call(f.View, "TogglePlaybackAsync");
@@ -2026,8 +1618,6 @@ internal static class NativeReaderRegressionTests
             Check(Field<Button>(view, "stop").Foreground == Brushes.Gray, "Disabled control did not use dynamic system gray text.");
             Check(((TextBlock)Field<Button>(view, "play").Content).Foreground == Brushes.DarkBlue,
                 "Button glyph did not inherit the owning theme text brush: " + ((TextBlock)Field<Button>(view, "play").Content).Foreground);
-            Check(((TextBlock)Field<RadioButton>(view, "conciseChoice").Content).Foreground == Brushes.DarkBlue,
-                "Radio label did not inherit the owning theme text brush: " + ((TextBlock)Field<RadioButton>(view, "conciseChoice").Content).Foreground);
             view.Resources[text] = Brushes.DarkGreen;
             Void(view, "ApplyTheme", false);
             Check(marker.Foreground == Brushes.DarkGreen, "Live resource change left hard-coded marker colors.");
@@ -2126,7 +1716,6 @@ internal static class NativeReaderRegressionTests
             Check(Segment(view) == 1 && Offset(view) == 25, "End did not select the last word of the reply.");
             Check(HandleKey(view, Key.Home, f.Reader), "Focused Home was refused."); Settle();
             Check(Segment(view) == 0 && Offset(view) == 0, "Home did not select reply start.");
-            Check(!HandleKey(view, Key.Escape, Field<RadioButton>(view, "conciseChoice"), handled: true), "Handled radio Esc was invoked again.");
             f.Reader.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, 120) { RoutedEvent = Mouse.PreviewMouseWheelEvent });
             Check(!(bool)Get(view, "Following") && f.Status.Text.Contains("suspended"), "Manual wheel did not suspend Follow.");
             f.Start(); f.Session.ProgressAt(6); Settle();
@@ -2319,7 +1908,7 @@ internal static class NativeReaderRegressionTests
             {
                 var d = Dispatcher.CurrentDispatcher;
                 view = Activator.CreateInstance(viewType, Members, null, new object[] { backend.Proxy,
-                    Path.Combine(directory, "shutdown.txt"), Detailed, Concise, new Action(() => { }), new Action<Task>(t => { }) }, null);
+                    Path.Combine(directory, "shutdown.txt"), Detailed, null, new Action(() => { }), new Action<Task>(t => { }) }, null);
                 Void(view, "SetFrameAvailable", true, null);
                 startup = Call(view, "TogglePlaybackAsync");
                 ((IDisposable)view).Dispose();

@@ -9,77 +9,21 @@ using VsCopilotChatVoice.Gestures;
 
 namespace VsCopilotChatVoice.InputController;
 
-internal enum RecoveryClipboardReason
-{
-    None, Busy, SequenceChanged, OwnerChanged, UnsupportedFormat, SnapshotTooLarge, ReadFailed,
-    WriteFailed, ReadBackMismatch, RestoreFailed, CloseFailed, Uncertain, SmokeGateRequired, InvalidText
-}
-
-internal sealed class ClipboardRefusalException : Exception
-{
-    internal ClipboardRefusalException(RecoveryClipboardReason reason) : base(reason.ToString()) => Reason = reason;
-    internal RecoveryClipboardReason Reason { get; }
-}
-
-internal readonly struct ClipboardStamp
-{
-    internal ClipboardStamp(uint sequence, IntPtr owner) { Sequence = sequence; Owner = owner; }
-    internal uint Sequence { get; }
-    internal IntPtr Owner { get; }
-}
-
-internal sealed class ClipboardSnapshot
-{
-    internal const int MaximumFormats = 64, MaximumBytes = 16 * 1024 * 1024;
-    private readonly Dictionary<uint, byte[]> data;
-    internal ClipboardSnapshot(IDictionary<uint, byte[]> values)
-    {
-        if (values == null) throw new ArgumentNullException(nameof(values));
-        if (values.Any(pair => pair.Key == 0 || pair.Value == null || pair.Value.Length == 0))
-            throw new ClipboardRefusalException(RecoveryClipboardReason.UnsupportedFormat);
-        if (values.Count > MaximumFormats || values.Values.Sum(value => (long)value.Length) > MaximumBytes)
-            throw new ClipboardRefusalException(RecoveryClipboardReason.SnapshotTooLarge);
-        data = values.ToDictionary(pair => pair.Key, pair => (byte[])pair.Value.Clone());
-    }
-    internal Dictionary<uint, byte[]> Copy() => data.ToDictionary(pair => pair.Key, pair => (byte[])pair.Value.Clone());
-    internal ClipboardSnapshot WithText(string text)
-    {
-        Dictionary<uint, byte[]> copy = Copy();
-        copy.Remove(1); copy.Remove(7); copy.Remove(13); copy.Remove(16);
-        copy[13] = new UnicodeEncoding(false, false, true).GetBytes(text + "\0");
-        return new ClipboardSnapshot(copy);
-    }
-    internal bool Matches(ClipboardSnapshot other)
-    {
-        Dictionary<uint, byte[]> expected = Copy(), copy = other.Copy();
-        if (expected.ContainsKey(13) && copy.ContainsKey(13))
-            foreach (uint format in new uint[] { 1, 7, 16 }) { expected.Remove(format); copy.Remove(format); }
-        return expected.Count == copy.Count && expected.All(pair => copy.TryGetValue(pair.Key, out byte[] value) && pair.Value.SequenceEqual(value));
-    }
-}
-
-internal interface IRecoveryClipboardPort : IDisposable
-{
-    IntPtr OwnerWindow { get; }
-    ClipboardStamp Stamp { get; }
-    bool Open();
-    bool Close();
-    ClipboardSnapshot Read();
-    void Publish(ClipboardSnapshot snapshot);
-}
-
-// Persistent recovery Copy. Smoke tests and unsuccessful writes restore while still holding the same clipboard lock.
+// Explicit recovery Copy replaces the clipboard with plain text. Only the gated smoke snapshots/restores the original.
 internal sealed class RecoveryClipboardBackend : IGuardedClipboardBackend, IDisposable
 {
     private readonly IRecoveryClipboardPort port;
     private readonly Action wait;
+    private readonly Action<RecoveryClipboardReason>? report;
     private readonly SingleThreadGuard thread = new SingleThreadGuard();
     private ClipboardStamp inspected;
     private bool hasInspection, active, disposed;
-    internal RecoveryClipboardBackend(IRecoveryClipboardPort port, Action? retryWait = null)
+    internal RecoveryClipboardBackend(IRecoveryClipboardPort port, Action? retryWait = null,
+        Action<RecoveryClipboardReason>? report = null)
     {
         this.port = port ?? throw new ArgumentNullException(nameof(port));
         wait = retryWait ?? (() => Thread.Sleep(10));
+        this.report = report;
     }
     internal RecoveryClipboardReason LastReason { get; private set; }
     private void Enter()
@@ -98,9 +42,13 @@ internal sealed class RecoveryClipboardBackend : IGuardedClipboardBackend, IDisp
     public ClipboardWriteReceipt WriteText(long expectedRevision, string text)
     {
         Enter();
-        if (!hasInspection || expectedRevision != inspected.Sequence)
-            return Refuse(RecoveryClipboardReason.SequenceChanged, ClipboardWriteStatus.RevisionMismatch);
-        return Write(text, false);
+        try
+        {
+            if (!hasInspection || expectedRevision != inspected.Sequence)
+                return Refuse(RecoveryClipboardReason.SequenceChanged, ClipboardWriteStatus.RevisionMismatch);
+            return Write(text, false);
+        }
+        finally { report?.Invoke(LastReason); }
     }
     internal bool Smoke(string? gate)
     {
@@ -144,10 +92,10 @@ internal sealed class RecoveryClipboardBackend : IGuardedClipboardBackend, IDisp
             if (!opened) return Refuse(RecoveryClipboardReason.Busy, ClipboardWriteStatus.Busy);
             RecoveryClipboardReason changed = Changed();
             if (changed != RecoveryClipboardReason.None) return Refuse(changed, ClipboardWriteStatus.RevisionMismatch);
-            original = port.Read();
+            if (smoke) original = port.Read();
+            ClipboardSnapshot intended = smoke ? original!.WithText(text) : ClipboardSnapshot.TextOnly(text);
             changed = Changed();
             if (changed != RecoveryClipboardReason.None) return Refuse(changed, ClipboardWriteStatus.RevisionMismatch);
-            ClipboardSnapshot intended = original.WithText(text);
             attempted = true;
             try { port.Publish(intended); }
             finally { written = port.Stamp; }
@@ -160,9 +108,9 @@ internal sealed class RecoveryClipboardBackend : IGuardedClipboardBackend, IDisp
                 throw new ClipboardRefusalException(RecoveryClipboardReason.SequenceChanged);
             if (smoke)
             {
-                try { port.Publish(original); }
+                try { port.Publish(original!); }
                 finally { written = port.Stamp; }
-                if (!original.Matches(port.Read())) throw new ClipboardRefusalException(RecoveryClipboardReason.RestoreFailed);
+                if (!original!.MatchesExact(port.Read())) throw new ClipboardRefusalException(RecoveryClipboardReason.RestoreFailed);
             }
             LastReason = RecoveryClipboardReason.None;
             result = new ClipboardWriteReceipt(ClipboardWriteStatus.Written, written.Sequence, true);
@@ -180,7 +128,7 @@ internal sealed class RecoveryClipboardBackend : IGuardedClipboardBackend, IDisp
                     try
                     {
                         port.Publish(original);
-                        if (!original.Matches(port.Read())) LastReason = RecoveryClipboardReason.RestoreFailed;
+                        if (!original.MatchesExact(port.Read())) LastReason = RecoveryClipboardReason.RestoreFailed;
                     }
                     catch (ClipboardRefusalException) { LastReason = RecoveryClipboardReason.RestoreFailed; }
                 }

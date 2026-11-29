@@ -20,6 +20,8 @@ internal static class InputWiringRegressionTests
 
     internal static int Run(string extensionPath, string controllerPath)
     {
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
         try
         {
             Protocol();
@@ -31,6 +33,7 @@ internal static class InputWiringRegressionTests
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally { AppDomain.CurrentDomain.AssemblyResolve -= resolve; }
     }
 
     private static void Check(bool value, string reason)
@@ -236,6 +239,10 @@ internal static class InputWiringRegressionTests
             Check(running.Wait(10000) && !client.Connected && failures.TryDequeue(out Exception error) && error is TimeoutException,
                 "Missing completion did not retire the connection explicitly.");
             Check(clock.ElapsedMilliseconds >= 4500 && clock.ElapsedMilliseconds < 8000, "Completion timeout is not bounded to five seconds.");
+            // Start alone waits longer (the controller prepares the chat first); it must still be bounded and no longer than the
+            // controller's own UI Automation limit plus a margin, so a hung controller cannot leave the Mic waiting forever.
+            Check(InputControllerClient.StartAnswerSeconds >= 20 && InputControllerClient.StartAnswerSeconds <= 30,
+                "The Start answer deadline is not between the controller's UI Automation limit and a bounded maximum.");
             Check(messages.TryDequeue(out InputMessage stopped) && stopped.Kind == InputMessageKind.Stopped && messages.IsEmpty, "Stalled completion was fabricated.");
         }
         finally { client.Dispose(); if (!child.HasExited) { child.StandardInput.WriteLine("exit"); child.StandardInput.Flush(); } Finish(child); }
@@ -297,6 +304,7 @@ internal static class InputWiringRegressionTests
             Check(!mic.IsEnabled, "Mic enabled without supported loaded chat root.");
             object observer = Field(wiring, "observer");
             object model = Field(wiring, "coordinator");
+            Call(model, "SetRecordingMode", Enum.Parse(extension.GetType("VsCopilotChatVoice.Gestures.GestureMode", true), "Hold"));
             Check(Field(model, "control").ToString() == "LeftCtrl", "Saved key not passed to production coordinator.");
             Call(observer, "InputMouseDown");
             Wait(() => model.GetType().GetProperty("State", Flags).GetValue(model).ToString() == "Listening", "Extension start did not receive external Ready.", true);

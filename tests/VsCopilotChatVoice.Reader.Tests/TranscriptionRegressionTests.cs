@@ -6,6 +6,7 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Transcription;
 
 // Synthetic transcription probe: the test executable doubles as the engine ("--fake-engine <mode>"), so no real
 // engine, model or microphone is involved and no model is downloaded.
@@ -91,6 +92,64 @@ internal static class TranscriptionRegressionTests
     private static TranscriptionResult Run(EngineConfiguration configuration, string wav, TimeSpan? timeout = null, int maxOutput = 4096, CancellationToken cancel = default(CancellationToken))
     {
         return new TranscriptionRunner(configuration, timeout ?? TimeSpan.FromSeconds(20), maxOutput).Run(wav, cancel);
+    }
+
+    // The engine labels silence and noise instead of staying quiet (seen live: "[BLANK_AUDIO]" was inserted into the chat).
+    // Labels must never become a transcript; real speech, including ordinary parentheses, must pass through unchanged.
+    // The live preview's passes use greedy decoding and a short audio context; the configured beam search is for the final pass only.
+    // "Faster transcription": the final pass keeps the configured arguments and sets the audio window to the clip length plus a margin.
+    private static void FinalArguments()
+    {
+        Check(TranscriptionRunner.FinalArguments("-bs 8 -bo 8 -mc 0", 8.1, 3, 20) == "-bs 8 -bo 8 -mc 0 -ac 555", "The final window was not clip length plus margin: " + TranscriptionRunner.FinalArguments("-bs 8 -bo 8 -mc 0", 8.1, 3, 20));
+        Check(TranscriptionRunner.FinalArguments("-bs 8 -bo 8 -mc 0", 8.1, 0, 20) == "-bs 8 -bo 8 -mc 0", "A zero margin changed the arguments.");
+        Check(TranscriptionRunner.FinalArguments("-bs 8 -bo 8 -mc 0", 25, 3, 20) == "-bs 8 -bo 8 -mc 0", "A recording longer than the limit was shortened.");
+        Check(TranscriptionRunner.FinalArguments("", 0.5, 1, 20) == "-ac 256", "A very short clip went below the minimum window.");
+        Check(TranscriptionRunner.FinalArguments("-t 4 -ac 999", 20, 10, 20) == "-t 4 -ac 1500", "The window was not capped at the engine's 30 seconds or a configured -ac was kept.");
+        Check(TranscriptionRunner.FinalArguments(null, 3, 3, 20) == "-ac 300", "Null arguments were not handled.");
+    }
+
+    private static void PreviewArguments()
+    {
+        Check(TranscriptionRunner.PreviewArguments("-bs 8 -bo 8 -mc 0", 4.0) == "-mc 0 -bs 1 -bo 1 -ac 300", "Preview arguments did not replace the beam options: " + TranscriptionRunner.PreviewArguments("-bs 8 -bo 8 -mc 0", 4.0));
+        Check(TranscriptionRunner.PreviewArguments("", 0) == "-bs 1 -bo 1 -ac 256", "Empty arguments or a zero-length clip did not use the minimum context.");
+        Check(TranscriptionRunner.PreviewArguments(null, 100) == "-bs 1 -bo 1 -ac 1500", "A long clip was not capped at the 30 second window.");
+        Check(TranscriptionRunner.PreviewArguments("-t 4 -ac 999 -bo 3", 2.0) == "-t 4 -bs 1 -bo 1 -ac 256", "Other options were not kept or a configured audio context was not replaced.");
+    }
+
+    private static void NonSpeechLabels()
+    {
+        foreach (string label in new[]
+        {
+            "[BLANK_AUDIO]", "[ Silence ]", "[silence]", "[MUSIC]", "[ Music ]", "[inaudible]", "[ Inaudible ]", "[NOISE]", "[LAUGHTER]", "[ Applause ]",
+            "(silence)", "(music)", "(Music)", "(laughs)", "(inaudible)", "(background noise)", "(speaking in foreign language)", "(blank audio)",
+            "*music*", "*sighs*", "\u266A", "\u266A\u266A \u266B", "[BLANK_AUDIO]\n[BLANK_AUDIO]", "  [BLANK_AUDIO]  ", "[BLANK_AUDIO] (silence) [MUSIC]",
+            "[ Silence ]\r\n(music)", "[BLANK_AUDIO] \u266A",
+            // Found live: an unlisted word slipped through the earlier sound-word list. Any placeholder wording must go.
+            "(indistinct)", "(Indistinct)", "[indistinct]", "(unclear)", "(crosstalk)", "(no audio)", "(garbled)", "(whispering)", "(pause)",
+            "(Speaker 1)", "(speaker)", "[Speaker 2]", "(inaudible speech)", "(indistinct) (silence)", "*coughs*", "(the audio is unclear)"
+        })
+        {
+            Check(NonSpeechText.Strip(label.Trim()).Length == 0, "A non-speech label survived: " + label.Replace("\n", "\\n").Replace("\r", "\\r"));
+            TranscriptionResult only = TranscriptionRunner.Complete(0, new TranscriptionRunner.Drained { Text = label }, new TranscriptionRunner.Drained());
+            Check(only.Status == TranscriptionStatus.EmptyTranscript && only.Text.Length == 0, "A label-only result was reported as speech: " + label.Replace("\n", "\\n").Replace("\r", "\\r"));
+        }
+        Check(NonSpeechText.Strip("hello [BLANK_AUDIO] world") == "hello world", "A label inside speech was not removed cleanly.");
+        Check(NonSpeechText.Strip("[MUSIC] send it now (silence)") == "send it now", "Labels around speech were not removed.");
+        Check(NonSpeechText.Strip("please (indistinct) fix the build") == "please fix the build", "An unlisted placeholder inside speech was not removed.");
+        Check(NonSpeechText.Strip("reply (Speaker 1) ready") == "reply ready", "A speaker label inside speech was not removed.");
+        // Parentheses with digits are real content and stay (a trade-off: parenthesised words without digits are treated as labels).
+        Check(NonSpeechText.Strip("it costs (about 5 dollars) today") == "it costs (about 5 dollars) today", "Parentheses holding a digit were removed.");
+        Check(NonSpeechText.Strip("first line\n[BLANK_AUDIO]\nsecond line") == "first line\nsecond line", "A label line inside multi-line speech left a blank line.");
+        // Real speech is untouched, byte for byte, including ordinary parentheses, brackets-free punctuation and spacing.
+        foreach (string speech in new[]
+        {
+            "hello transcription", "caf\u00e9 \u65e5\u672c", "call me at (555) 123-4567", "the soundtrack was great",
+            "two  spaces stay", "line one\r\nline two", "ask the audio team", "a * b = c", "what is 2 times (3 plus 4)", "I love music", "music"
+        })
+            Check(NonSpeechText.Strip(speech) == speech, "Real speech was altered: " + speech.Replace("\n", "\\n").Replace("\r", "\\r"));
+        Check(NonSpeechText.Strip("") == "" && NonSpeechText.Strip(null) == "", "An empty transcript was mishandled.");
+        TranscriptionResult mixed = TranscriptionRunner.Complete(0, new TranscriptionRunner.Drained { Text = " [BLANK_AUDIO] reply only ready " }, new TranscriptionRunner.Drained());
+        Check(mixed.Status == TranscriptionStatus.Succeeded && mixed.Text == "reply only ready", "A recording with a label and speech did not keep just the speech.");
     }
 
     private static void Outcomes(string directory)
@@ -279,6 +338,9 @@ internal static class TranscriptionRegressionTests
         try
         {
             Validation(directory);
+            NonSpeechLabels();
+            PreviewArguments();
+            FinalArguments();
             Outcomes(directory);
             Refusals(directory);
             StopAndContainment(directory);

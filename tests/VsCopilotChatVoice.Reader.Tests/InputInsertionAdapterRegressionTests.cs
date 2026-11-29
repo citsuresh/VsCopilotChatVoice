@@ -317,6 +317,36 @@ internal static class InputInsertionAdapterRegressionTests
                 !rig.Helper.LastReport.MutationAttempted, "Refused begin " + row.name + " had effects/report mismatch.");
             Check(result.DraftHasText == (row.reason == UiaRefusal.DraftNotEmpty), "Draft-has-text flag wrong for " + row.name);
         }
+        // A capture may start while the composer lacks keyboard focus (focus is re-established at completion by the guarded
+        // focuser), but never while the origin window is not the foreground window, and never with any other guard relaxed.
+        var unfocusedStart = new Rig();
+        unfocusedStart.Chat.Focused = false;
+        UiaBeginResult relaxed = unfocusedStart.Helper.Begin(unfocusedStart.Id, unfocusedStart.Chat.Origin, CancellationToken.None, requireFocus: false);
+        Check(relaxed.Accepted && relaxed.Binding != null && unfocusedStart.TotalWrites == 0, "An unfocused composer refused a focus-optional begin.");
+        foreach (var row in table.Where(r => r.reason != UiaRefusal.FocusLost))
+        {
+            var rig = new Rig();
+            row.mutate(rig);
+            Check(rig.Helper.Begin(rig.Id, rig.Chat.Origin, CancellationToken.None, requireFocus: false).Reason == row.reason,
+                "Focus-optional begin relaxed another guard: " + row.name);
+        }
+        // The busy allowance (draft insertion only) admits a responding or unknown-state chat and nothing else.
+        foreach (bool? busy in new bool?[] { true, null })
+        {
+            var allowing = new Rig(new UiaInsertionOptions(enabled: true, allowBusyDraft: true));
+            allowing.Chat.Responding = busy;
+            UiaBeginResult begin = allowing.Begin();
+            Check(begin.Accepted && begin.Binding != null && allowing.TotalWrites == 0, "The busy allowance refused a begin: " + (busy?.ToString() ?? "unknown"));
+            var strict = new Rig();
+            strict.Chat.Responding = busy;
+            Check(strict.Begin().Reason == UiaRefusal.ChatBusy, "Default options admitted a busy chat: " + (busy?.ToString() ?? "unknown"));
+        }
+        foreach (var row in table.Where(r => r.reason != UiaRefusal.ChatBusy))
+        {
+            var rig = new Rig(new UiaInsertionOptions(enabled: true, allowBusyDraft: true));
+            row.mutate(rig);
+            Check(rig.Helper.Begin(rig.Id, rig.Chat.Origin).Reason == row.reason, "The busy allowance relaxed another begin guard: " + row.name);
+        }
         var unguarded = new Rig(guard: false);
         UiaBeginResult refused = unguarded.Begin();
         Check(refused.Reason == UiaRefusal.MutationGuardUnavailable && unguarded.TotalWrites == 0 && refused.Binding == null,
@@ -858,7 +888,9 @@ internal static class InputInsertionAdapterRegressionTests
             // The real provider (UiaChatProvider and its nested writer/observer) is the one production implementation and
             // sits behind fakes of its own UI Automation layer; it is covered by --input-uia-provider-probe.
             if (effect && !type.IsInterface)
-                Check(type.DeclaringType == typeof(InputInsertionAdapterRegressionTests) || type.DeclaringType == typeof(UiaChatProvider),
+                // The coordinator tests own one test-only sender that routes into the provider's guarded send over fake UIA elements.
+                Check(type.DeclaringType == typeof(InputInsertionAdapterRegressionTests) || type.DeclaringType == typeof(UiaChatProvider) ||
+                    type.DeclaringType == typeof(InputInsertionCoordinatorRegressionTests),
                     "A non-fake implements an effect interface: " + type.FullName);
         }
         Check(self.GetTypes().Where(t => t.Name.StartsWith("Uia", StringComparison.Ordinal)).All(t => t.Namespace == "VsCopilotChatVoice.Gestures"),

@@ -26,7 +26,7 @@ internal static class Program
         }
 
         UiaSmokeResult result = UiaSmokeRunner.Run(parse.Options, new UiaRealDesktop(), new UiaRealTree(),
-            paste: new UiaPasteServices(new UiaRealClipboard(), new UiaRealKeySender()));
+            paste: new UiaPasteServices(new UiaRealClipboard(message => Console.Error.WriteLine(message)), new UiaRealKeySender()));
         Console.WriteLine(result.ToJson());
         return result.ExitCode;
     }

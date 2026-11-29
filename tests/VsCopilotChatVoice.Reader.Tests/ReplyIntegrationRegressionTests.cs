@@ -114,7 +114,7 @@ internal static class ReplyIntegrationRegressionTests
         Check(!model.State.Value && model.State.Origin == SettingOrigin.BuiltIn && !Directory.Exists(temp.Root), "Missing read changed storage or default Off.");
         model.Set(SettingOrigin.Global, true);
         Check(File.Exists(Path.Combine(temp.Root, "global.xml")), "Global Speaker was not persisted.");
-        Check(port.Read(temp.Root, SettingOrigin.Global, null).Concise == null && !File.Exists(Path.Combine(temp.Root, "unused-legacy.txt")),
+        Check(!File.Exists(Path.Combine(temp.Root, "unused-legacy.txt")),
             "Speaker persistence imported or created a legacy preference.");
         var reopened = new SpeakerStateModel(temp.Root, solution, SpeakerPreferences.Create("1", temp.Root)!);
         Check(reopened.State.Value && reopened.State.Origin == SettingOrigin.Global, "Reopen lost global state.");
@@ -130,8 +130,8 @@ internal static class ReplyIntegrationRegressionTests
         Check(new SpeakerStateModel(temp.Root.ToUpperInvariant(), solution.ToUpperInvariant(), port).State.Value, "Canonical root/solution identity changed.");
 
         var store = new ScopedSettingsStore(temp.Root, Path.Combine(temp.Root, "unused-legacy.txt"), importLegacy: false);
-        store.UpdateGlobal(new VoiceSettingsPatch(new VoiceOverrides(rate: 4, volume: 71, concise: true, holdKey: HoldGestureKey.RightCtrl),
-            new[] { VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.Concise, VoiceSetting.HoldKey }));
+        store.UpdateGlobal(new VoiceSettingsPatch(new VoiceOverrides(rate: 4, volume: 71, holdKey: HoldGestureKey.RightCtrl),
+            new[] { VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.HoldKey }));
         string path = Path.Combine(temp.Root, "global.xml");
         byte[] original = File.ReadAllBytes(path);
         using (var previous = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
@@ -141,7 +141,7 @@ internal static class ReplyIntegrationRegressionTests
             Check(bytes.ToArray().SequenceEqual(original), "Atomic publication changed a held previous revision.");
         }
         VoiceOverrides persisted = port.Read(temp.Root, SettingOrigin.Global, null);
-        Check(persisted.SpeakerEnabled == false && persisted.Rate == 4 && persisted.Volume == 71 && persisted.Concise == true &&
+        Check(persisted.SpeakerEnabled == false && persisted.Rate == 4 && persisted.Volume == 71 &&
             persisted.HoldKey == HoldGestureKey.RightCtrl, "Speaker patch destroyed unrelated settings.");
         Check(Directory.GetFiles(temp.Root, "*.tmp").Length == 0, "Atomic publication left a pending file.");
 

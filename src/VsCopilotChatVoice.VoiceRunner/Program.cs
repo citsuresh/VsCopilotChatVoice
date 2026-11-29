@@ -5,6 +5,7 @@ using System.Text;
 using System.Threading;
 using VsCopilotChatVoice.Capture;
 using VsCopilotChatVoice.Pill;
+using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.VoiceRunner
 {

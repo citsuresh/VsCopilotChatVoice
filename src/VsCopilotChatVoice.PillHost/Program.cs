@@ -38,6 +38,12 @@ internal static class Program
     private const int HighContrastIntervalMilliseconds = 500;
     private static bool measuring = true;
     private static int pillShown;
+    // 1 while a recording, transcription or insertion is in progress. The chat measurements come from slow UI Automation reads (seconds
+    // on a busy machine). A measurement is trusted for 10 s, and while an operation is active the last good one is trusted for 30 s,
+    // so a slow or failed read does not make the pill appear late or disappear in the middle of a recording.
+    private static int operationActive;
+    private const long FreshMeasurementMilliseconds = 10_000;
+    private const long RecentWhileActiveMilliseconds = 30_000;
     private static readonly AutoResetEvent MeasureWake = new AutoResetEvent(false);
 
     [STAThread]
@@ -88,10 +94,13 @@ internal static class Program
             // Set once the chat reader exists (anchored to a window); without one there is nothing to be covered against.
             PillChatReader? coverReader = null;
             PillHostController controller = new PillHostController(window,
-                () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.Get(clock.ElapsedMilliseconds)),
+                () => PillAnchorMapper.ToPlacementInput(fixedAnchor ?? measurements.GetOrRecent(clock.ElapsedMilliseconds, FreshMeasurementMilliseconds,
+                    Volatile.Read(ref operationActive) != 0 ? RecentWhileActiveMilliseconds : FreshMeasurementMilliseconds)),
                 () => Volatile.Read(ref level),
                 appearance, PillWindow.WidthDipFor, PillWindow.PillHeightDip,
-                boundsCovered: rect => coverReader != null && coverReader.IsRectCovered(rect));
+                boundsCovered: rect => coverReader != null && coverReader.IsRectCovered(rect),
+                previewWidthDip: PillWindow.MessageWidthDip, previewHeightDip: PillWindow.PreviewHeightDip,
+                trace: message => { try { Console.Error.WriteLine("Pill host: " + message + "."); } catch (Exception) { } });
 
             Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
             void Finish(int code)
@@ -121,6 +130,7 @@ internal static class Program
                 }
                 controller.Tick(now);
                 Volatile.Write(ref pillShown, controller.Current.IsVisible ? 1 : 0);
+                Volatile.Write(ref operationActive, controller.Current.IsActive ? 1 : 0);
                 if (controller.Faulted) Finish(2);
             };
             timer.Start();
@@ -136,6 +146,7 @@ internal static class Program
                         if (controller.Current.IsVisible)
                         {
                             Volatile.Write(ref pillShown, 1);
+                            Volatile.Write(ref operationActive, controller.Current.IsActive ? 1 : 0);
                             MeasureWake.Set();
                         }
                         if (!running) Finish(0);
@@ -177,11 +188,20 @@ internal static class Program
                 PillChatReader chat = new PillChatReader(chatWindow, Process.GetCurrentProcess().Id, captureLifecycle);
                 coverReader = chat;
                 PillChatPoller poller = new PillChatPoller(chat.Read, measurements);
+                long lastSlowNote = -5000;
                 Thread measurer = new Thread(() =>
                 {
                     while (Volatile.Read(ref measuring))
                     {
-                        bool changed = poller.Poll(clock.ElapsedMilliseconds);
+                        long readStarted = clock.ElapsedMilliseconds;
+                        bool changed = poller.Poll(readStarted);
+                        long readMilliseconds = clock.ElapsedMilliseconds - readStarted;
+                        // Slow reads of the chat are what made the pill appear late or vanish; say so (rate-limited, durations only).
+                        if (readMilliseconds >= 1500 && readStarted - lastSlowNote >= 5000)
+                        {
+                            lastSlowNote = readStarted;
+                            try { Console.Error.WriteLine("Pill host: slow chat read ms=" + readMilliseconds + "."); } catch (Exception) { }
+                        }
                         if (chat.WindowGone)
                         {
                             dispatcher.BeginInvoke(new Action(() => Finish(0)));
@@ -260,7 +280,7 @@ internal static class Program
             any = true;
             char c = (char)next;
             if (c == '\n') return Trim(text);
-            if (text.Length <= PillHostProtocol.MaximumLineLength) text.Append(c);
+            if (text.Length <= PillHostProtocol.MaximumInputLineLength) text.Append(c);
         }
         return any ? Trim(text) : null;
     }

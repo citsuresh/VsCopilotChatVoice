@@ -5,12 +5,27 @@ using System.Globalization;
 using System.IO;
 using System.Threading;
 using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.InputController;
 
 internal static class Program
 {
     [STAThread]
+    // Two short tones when the recording stops by itself at the maximum length. Played off the recording thread so it never delays
+    // transcription; if the tones cannot be played the system beep is used, and failures are ignored.
+    private static void LimitBeep()
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { Console.Beep(880, 140); Console.Beep(660, 220); }
+            catch (Exception)
+            {
+                try { System.Media.SystemSounds.Beep.Play(); } catch (Exception) { }
+            }
+        });
+    }
+
     private static int Main(string[] args)
     {
         if (args.Length == 1 && args[0] == "--clipboard-recovery-smoke")
@@ -48,22 +63,74 @@ internal static class Program
             else
             {
                 var recording = options.Recording;
-                var configuration = new EngineConfiguration(recording.EnginePath, recording.ModelPath, recording.Language) { LeadingArguments = recording.LeadingArguments };
-                EngineValidation validation = EngineValidator.Validate(configuration);
-                if (!validation.IsOk) { Console.Error.WriteLine("Capture controller engine configuration refused: " + validation.Status); return 2; }
-                var engine = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(recording.TimeoutSeconds));
-                Action<string> trace = message => Console.Error.WriteLine("Capture controller: " + message + ".");
+                Action<string> trace = message => Console.Error.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture) + " Capture controller: " + message + ".");
+                TranscriptionRunner? engine = null;
+                Func<TranscriptionRunner?>? engineProvider = null;
+                if (!options.SettingsDriven)
+                {
+                    var configuration = new EngineConfiguration(recording.EnginePath, recording.ModelPath, recording.Language) { LeadingArguments = recording.LeadingArguments };
+                    EngineValidation validation = EngineValidator.Validate(configuration);
+                    if (!validation.IsOk) { Console.Error.WriteLine("Capture controller engine configuration refused: " + validation.Status); return 2; }
+                    engine = new TranscriptionRunner(configuration, TimeSpan.FromSeconds(recording.TimeoutSeconds));
+                }
+                else
+                {
+                    // The user chooses the engine and model in Settings. They are read again at every start (cheap), so a new choice works on the next
+                    // recording; until both name valid files nothing starts and the pill says dictation is not set up.
+                    string settingsRoot = TranscriptionSetup.SettingsRoot();
+                    TranscriptionRunner? cached = null;
+                    string cachedKey = string.Empty, lastNotReady = string.Empty;
+                    engineProvider = () =>
+                    {
+                        TranscriptionSetup.ReadGlobalSelection(settingsRoot, out string chosenEngine, out string chosenModel, out bool fastFinal);
+                        TranscriptionSetupState state = TranscriptionSetup.Evaluate(chosenEngine, chosenModel);
+                        if (!state.Ready)
+                        {
+                            string status = state.Status.ToString();
+                            if (status != lastNotReady) { lastNotReady = status; trace("transcription-not-ready status=" + status); }
+                            return null;
+                        }
+                        lastNotReady = string.Empty;
+                        string key = chosenEngine + "|" + chosenModel + "|" + (fastFinal ? TranscriptionSetup.FastWindowMarginSeconds : 0);
+                        if (cached == null || key != cachedKey)
+                        {
+                            cachedKey = key;
+                            cached = new TranscriptionRunner(new EngineConfiguration(chosenEngine, chosenModel, TranscriptionSetup.DefaultLanguage)
+                                { LeadingArguments = TranscriptionSetup.DefaultLeadingArguments, FastMarginSeconds = fastFinal ? TranscriptionSetup.FastWindowMarginSeconds : 0 }, TimeSpan.FromSeconds(recording.TimeoutSeconds));
+                            trace("transcription-engine-selected model=" + Path.GetFileName(chosenModel) + " fastWindowMarginSeconds=" + (fastFinal ? TranscriptionSetup.FastWindowMarginSeconds : 0));
+                        }
+                        return cached;
+                    };
+                }
                 using var insertion = CaptureInsertionHost.Create(
                     Environment.GetEnvironmentVariable(InsertionCoordinator.InsertGate),
                     Environment.GetEnvironmentVariable(InsertionCoordinator.CaptureGate), options.Owner, trace);
-                using var pill = options.PillHost == null ? null : new CapturePill(options.PillHost, options.Owner,
-                    reason => Console.Error.WriteLine("Optional capture pill unavailable: " + reason + "."), trace: trace);
-                CaptureControllerServer.RunAsync(options.Owner,
-                    () => new RecordingOperation(() => new WaveInAudioSource(), recording.RecordSeconds, Path.GetTempPath()), engine, cancel.Token,
-                    () => Console.WriteLine(insertion == null ? "Capture controller ready; explicit hardware gate enabled, no delivery." :
-                        "Capture controller ready; gated best-effort insertion, never Send."),
-                    error => Console.Error.WriteLine("Capture controller operation failed: " + error.GetType().Name), pill,
-                    CaptureControllerServer.MinimumTranscribableDuration, trace, insertion).GetAwaiter().GetResult();
+                // The owner reconnects after a failure or a restart of its side. Keep serving (and keep any pending recovery in
+                // the insertion host) instead of exiting, which used to leave the Mic permanently disabled. The pill is created
+                // per connection because the server disposes it when the connection ends.
+                while (true)
+                {
+                    using var pill = options.PillHost == null ? null : new CapturePill(options.PillHost, options.Owner,
+                        reason => Console.Error.WriteLine("Optional capture pill unavailable: " + reason + "."), trace: trace);
+                    try
+                    {
+                        CaptureControllerServer.RunAsync(options.Owner,
+                            () => new RecordingOperation(() => new WaveInAudioSource(), recording.RecordSeconds, Path.GetTempPath()), engine, cancel.Token,
+                            () => Console.WriteLine(insertion == null ? "Capture controller ready; explicit hardware gate enabled, no delivery." :
+                                "Capture controller ready; gated best-effort insertion; sends only when the user's 'Send after inserting' setting is on (default off)."),
+                            error => Console.Error.WriteLine("Capture controller operation failed: " + error.GetType().Name), pill,
+                            CaptureControllerServer.MinimumTranscribableDuration, trace, insertion,
+                            (seconds, computerAudio) => new RecordingOperation(
+                                computerAudio ? (Func<IAudioSource>)(() => new ComputerAudioSource()) : () => new WaveInAudioSource(),
+                                seconds > 0 ? seconds : recording.RecordSeconds, Path.GetTempPath()), LimitBeep,
+                            CaptureControllerServer.IsForegroundWindow, engineProvider).GetAwaiter().GetResult();
+                        break;
+                    }
+                    catch (EndOfStreamException) when (!cancel.IsCancellationRequested)
+                    {
+                        Console.WriteLine(label + " disconnected; waiting for the owner to reconnect.");
+                    }
+                }
             }
             return 0;
         }

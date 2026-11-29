@@ -15,6 +15,7 @@ using VsCopilotChatVoice.Input;
 using VsCopilotChatVoice.InputController;
 using VsCopilotChatVoice.Speech;
 using VsCopilotChatVoice.VoiceRunner;
+using VsCopilotChatVoice.Transcription;
 
 // All children belong to this probe. No desktop, preferences, microphone, speech engine or clipboard is used.
 internal static class ExternalFailureCleanupRegressionTests

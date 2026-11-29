@@ -5,8 +5,11 @@ using System.Linq;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -77,7 +80,7 @@ internal static class ToolbarRegressionTests
                 Check(button != null && AutomationProperties.GetAutomationId(button) == ids[i], "Wrong toolbar order");
                 Check(i == 2 ? button.IsEnabled : !button.IsEnabled, i == 2 ? "Settings control was not enabled" : "Unconnected backend control was enabled");
                 Check(button.ActualWidth == 28 && button.ActualHeight == 22, "Theme minimums expanded an icon-only button");
-                Check(i == 0 ? button.Content is Grid micIcon && micIcon.Width == 14 && micIcon.Height == 14 :
+                Check(i < 2 ? button.Content is Grid icon && icon.Width == 14 && icon.Height == 14 :
                     button.Content is TextBlock glyph && glyph.FontSize == 14 && glyph.ActualHeight <= button.ActualHeight,
                     "Tighter group changed the icon size or clipped its height");
                 Check(button.BorderThickness == new Thickness(0) && button.Background == Brushes.Transparent,
@@ -230,6 +233,7 @@ internal static class ToolbarRegressionTests
             Check(errors.Count == 0, "Normal lifecycle produced an exception notification");
             integration.Dispose();
             VerifySpeaker(type, configureTheme);
+            VerifyTabNavigation(type, configureTheme);
             Console.WriteLine("PASS: " + assertions + " toolbar placement/lifecycle assertions; real VSIX assembly; no speech or user preferences.");
             return 0;
         }
@@ -305,12 +309,23 @@ internal static class ToolbarRegressionTests
                 "Opt-in Speaker expanded compact/theme dimensions.");
             Check(AutomationProperties.GetName(button) == "Automatic read-aloud on" && AutomationProperties.GetHelpText(button).Contains("stop playback") && button.ToolTip != null,
                 "Enabled Speaker lacks current-state accessibility/help.");
-            Check(button.Content is TextBlock glyph && glyph.FontSize == 14 && button.Background == Brushes.Transparent && button.BorderThickness == new Thickness(0),
-                "Opt-in Speaker replaced the existing glyph/theme presentation.");
+            var ttsIcon = button.Content as Grid;
+            Check(ttsIcon != null && ttsIcon.Width == 14 && ttsIcon.Height == 14 && !ttsIcon.IsHitTestVisible &&
+                AutomationProperties.GetName(ttsIcon) == "Text-to-speech icon" &&
+                ttsIcon.Children.Count == 1 && ttsIcon.Children[0] is System.Windows.Shapes.Path,
+                "TTS control lacks its compact text-and-waves vector icon.");
+            var ttsPath = (System.Windows.Shapes.Path)ttsIcon.Children[0];
+            Check(ttsPath.Stroke == Brushes.Black && ttsPath.Data.Bounds.Left >= 0 && ttsPath.Data.Bounds.Right <= 14 &&
+                ttsPath.Data.Bounds.Top >= 0 && ttsPath.Data.Bounds.Bottom <= 14,
+                "TTS icon lost its themed foreground or exceeds its footprint.");
+            Check(button.Background != Brushes.Transparent && button.BorderThickness == new Thickness(1) && button.BorderBrush != null,
+                "Enabled TTS toggle has no visible latched On state.");
             state = false;
             Update();
             Check(ReferenceEquals(button, speakerProperty.GetValue(integration)) && button.IsChecked == false && callbacks == 0 && AutomationProperties.GetName(button) == "Automatic read-aloud off",
                 "Stable toolbar failed to synchronize state or saved during refresh.");
+            Check(button.Background == Brushes.Transparent && button.BorderThickness == new Thickness(0),
+                "TTS Off retained its On highlight.");
             button.IsChecked = true;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
             Check(state && callbacks == 1 && button.IsChecked == true, "Speaker click did not pass its desired state exactly once.");
@@ -320,19 +335,35 @@ internal static class ToolbarRegressionTests
             state = true;
             refreshSpeaker.Invoke(integration, null);
             Check(button.IsChecked == true && callbacks == 2, "Explicit state refresh saved settings or lost state.");
+            var peer = UIElementAutomationPeer.CreatePeerForElement(button);
+            var toggle = peer.GetPattern(PatternInterface.Toggle) as IToggleProvider;
+            Check(toggle != null && toggle.ToggleState == ToggleState.On, "TTS lacks an authoritative automation toggle state.");
+            toggle.Toggle();
+            Check(!state && callbacks == 3 && !button.IsChecked.Value && toggle.ToggleState == ToggleState.Off &&
+                button.Background == Brushes.Transparent && button.BorderThickness == new Thickness(0),
+                "Automation TTS Off did not save once or clear its checked appearance.");
+            toggle.Toggle();
+            Check(state && callbacks == 4 && button.IsChecked == true && toggle.ToggleState == ToggleState.On &&
+                button.Background != Brushes.Transparent && button.BorderThickness == new Thickness(1),
+                "Automation TTS On did not save once or latch its checked appearance.");
             failSave = true;
             button.IsChecked = false;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-            Check(state && callbacks == 3 && button.IsChecked == true && errors.Count == 1 && errors[0] is IOException, "Failed Speaker persistence left a false displayed state or hid the error.");
+            Check(state && callbacks == 5 && button.IsChecked == true && button.BorderThickness == new Thickness(1) &&
+                button.Background != Brushes.Transparent && errors.Count == 1 && errors[0] is IOException,
+                "Failed Speaker persistence left a false displayed/visual state or hid the error.");
             failSave = false;
             failRead = true;
             refreshSpeaker.Invoke(integration, null);
             Check(!button.IsEnabled && button.IsChecked == false && button.Foreground == Brushes.Gray && errors.Count == 2 && AutomationProperties.GetName(button) == "Automatic read-aloud unavailable", "Failed state provider did not fail closed with disabled theme and a visible explanation.");
+            Check(button.Background == Brushes.Transparent && button.BorderThickness == new Thickness(0) && ttsPath.Stroke == Brushes.Gray,
+                "Unavailable TTS retained a latched state or stale enabled icon colour.");
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-            Check(callbacks == 3, "Disabled Speaker invoked the save callback.");
+            Check(callbacks == 5, "Disabled Speaker invoked the save callback.");
             failRead = false;
             refreshSpeaker.Invoke(integration, null);
-            Check(button.IsEnabled && button.IsChecked == true && button.Foreground == Brushes.Black && callbacks == 3, "Speaker did not recover current state/theme after state-provider failure.");
+            Check(button.IsEnabled && button.IsChecked == true && button.Foreground == Brushes.Black && callbacks == 5,
+                "Speaker did not recover current state/theme after state-provider failure.");
             ((Button)((StackPanel)toolbar.Child).Children[2]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
             Check(settings == 1, "Opt-in Speaker displaced the Settings callback.");
 
@@ -341,24 +372,171 @@ internal static class ToolbarRegressionTests
             Check(speakerProperty.GetValue(integration) == null && FindToolbar(host) == null, "Detach retained Speaker reference or toolbar.");
             button.IsChecked = false;
             button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, button));
-            Check(callbacks == 3 && state, "Detached Speaker invoked a stale callback.");
+            Check(callbacks == 5 && state, "Detached Speaker invoked a stale callback.");
             picker = new HarnessToolPicker();
             host.Children.Add(picker);
             Update();
             var recreated = (ToggleButton)speakerProperty.GetValue(integration);
-            Check(!ReferenceEquals(button, recreated) && recreated.IsEnabled && recreated.IsChecked == true && callbacks == 3,
+            Check(!ReferenceEquals(button, recreated) && recreated.IsEnabled && recreated.IsChecked == true && callbacks == 5,
                 "Toolbar recreation did not restore Speaker silently.");
             integration.Dispose();
             recreated.IsChecked = false;
             recreated.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, recreated));
             refreshSpeaker.Invoke(integration, null);
-            Check(callbacks == 3 && speakerProperty.GetValue(integration) == null && FindToolbar(host) == null, "Disposed Speaker saved state or retained controls.");
+            Check(callbacks == 5 && speakerProperty.GetValue(integration) == null && FindToolbar(host) == null,
+                "Disposed Speaker saved state or retained controls.");
         }
         finally
         {
             if (integration != null) integration.Dispose();
             window.Close();
         }
+    }
+
+    private static void VerifyTabNavigation(Type type, Action<FrameworkElement> configureTheme)
+    {
+        const BindingFlags members = BindingFlags.Instance | BindingFlags.NonPublic;
+        ConstructorInfo constructor = type.GetConstructor(members, null,
+            new[] { typeof(Action<FrameworkElement>), typeof(Action<string>), typeof(Action<Exception>) }, null);
+        MethodInfo refresh = type.GetMethod("Refresh", members);
+        var errors = new List<Exception>();
+        var host = new StackPanel { Orientation = Orientation.Horizontal };
+        var before = new Button { Content = "Before" };
+        var picker = new HarnessToolPicker();
+        var native = (Button)picker.Content;
+        var after = new Button { Content = "After" };
+        KeyboardNavigation.SetTabIndex(before, 10);
+        KeyboardNavigation.SetTabIndex(native, 20);
+        KeyboardNavigation.SetTabIndex(after, 30);
+        var wrapper = new Grid();
+        wrapper.Children.Add(picker);
+        host.Children.Add(before);
+        host.Children.Add(wrapper);
+        host.Children.Add(after);
+        var window = TestWindow(host);
+        IDisposable integration = null;
+        try
+        {
+            window.Show();
+            integration = (IDisposable)constructor.Invoke(new object[] {
+                configureTheme, new Action<string>(_ => { }), new Action<Exception>(errors.Add) });
+            void Update()
+            {
+                refresh.Invoke(integration, new object[] { new[] { window } });
+                Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle);
+            }
+            Update();
+            Border toolbar = FindToolbar(host);
+            var buttons = ((StackPanel)toolbar.Child).Children.Cast<ButtonBase>().ToArray();
+            foreach (ButtonBase button in buttons) button.IsEnabled = true;
+            DependencyObject firstTarget = TabTarget(window, before, FocusNavigationDirection.Next);
+            Check(firstTarget == buttons[0],
+                "Forward Tab skipped the voice group at its native toolbar position: group index=" +
+                KeyboardNavigation.GetTabIndex(toolbar) + ", picker index=" + KeyboardNavigation.GetTabIndex(picker) +
+                ", picker focusable=" + picker.Focusable + ", target=" + firstTarget + ".");
+            Check(TabTarget(window, buttons[0], FocusNavigationDirection.Next) == buttons[1] &&
+                TabTarget(window, buttons[1], FocusNavigationDirection.Next) == buttons[2],
+                "Forward Tab does not visit Mic, TTS and Settings consecutively.");
+            Check(TabTarget(window, buttons[2], FocusNavigationDirection.Next) == native,
+                "Tab did not leave Settings for the adjacent native picker.");
+            Check(TabTarget(window, native, FocusNavigationDirection.Previous) == buttons[2] &&
+                TabTarget(window, buttons[2], FocusNavigationDirection.Previous) == buttons[1] &&
+                TabTarget(window, buttons[1], FocusNavigationDirection.Previous) == buttons[0] &&
+                TabTarget(window, buttons[0], FocusNavigationDirection.Previous) == before,
+                "Reverse Tab does not traverse the voice group and leave it in visual order.");
+            Check(!toolbar.Focusable && !KeyboardNavigation.GetIsTabStop(toolbar) &&
+                KeyboardNavigation.GetTabNavigation(toolbar) == KeyboardNavigationMode.Local,
+                "Toolbar introduces a container stop or does not isolate its local button indices.");
+            for (int i = 0; i < buttons.Length; i++)
+                Check(KeyboardNavigation.GetTabIndex(buttons[i]) == i && KeyboardNavigation.GetIsTabStop(buttons[i]),
+                    "Voice button lacks its explicit local tab index/stop.");
+            Check(KeyboardNavigation.GetTabIndex(before) == 10 && KeyboardNavigation.GetTabIndex(native) == 20 &&
+                KeyboardNavigation.GetTabIndex(after) == 30 && KeyboardNavigation.GetTabIndex(wrapper) == int.MaxValue,
+                "Voice navigation changed a native control or wrapper tab index.");
+            buttons[0].IsEnabled = false;
+            Check(TabTarget(window, before, FocusNavigationDirection.Next) == buttons[1],
+                "Disabled Mic was not skipped.");
+            buttons[1].IsEnabled = false;
+            Check(TabTarget(window, before, FocusNavigationDirection.Next) == buttons[2],
+                "Disabled TTS was not skipped.");
+            buttons[2].IsEnabled = false;
+            Check(TabTarget(window, before, FocusNavigationDirection.Next) == native,
+                "An entirely disabled voice group trapped Tab or introduced a phantom stop.");
+            foreach (ButtonBase button in buttons) button.IsEnabled = true;
+            KeyboardNavigation.SetTabIndex(native, 25);
+            Update();
+            Check(ReferenceEquals(FindToolbar(host), toolbar) && KeyboardNavigation.GetTabIndex(toolbar) == 25 &&
+                TabTarget(window, before, FocusNavigationDirection.Next) == buttons[0] &&
+                TabTarget(window, buttons[2], FocusNavigationDirection.Next) == native,
+                "A changed native index replaced the toolbar or left stale voice navigation.");
+            host.Children.Remove(wrapper);
+            Update();
+            KeyboardNavigation.SetTabIndex(native, 15);
+            host.Children.Insert(1, wrapper);
+            Update();
+            Border recreated = FindToolbar(host);
+            var recreatedButtons = ((StackPanel)recreated.Child).Children.Cast<ButtonBase>().ToArray();
+            foreach (ButtonBase button in recreatedButtons) button.IsEnabled = true;
+            Check(!ReferenceEquals(recreated, toolbar) && KeyboardNavigation.GetTabIndex(recreated) == 15 &&
+                TabTarget(window, before, FocusNavigationDirection.Next) == recreatedButtons[0],
+                "Recreated toolbar did not recover its current native tab slot.");
+            KeyboardNavigation.SetTabIndex(native, 16);
+            Dispatcher.CurrentDispatcher.Invoke(new Action(delegate { }), DispatcherPriority.ApplicationIdle);
+            Check(KeyboardNavigation.GetTabIndex(recreated) == 16,
+                "Native index binding did not update without a toolbar refresh.");
+            KeyboardNavigation.SetTabNavigation(wrapper, KeyboardNavigationMode.Local);
+            KeyboardNavigation.SetTabIndex(wrapper, 18);
+            KeyboardNavigation.SetTabIndex(native, 0);
+            Update();
+            Check(ReferenceEquals(FindToolbar(host), recreated) && KeyboardNavigation.GetTabIndex(recreated) == 18 &&
+                KeyboardNavigation.GetTabIndex(wrapper) == 18 && KeyboardNavigation.GetTabIndex(native) == 0 &&
+                TabTarget(window, before, FocusNavigationDirection.Next) == recreatedButtons[0] &&
+                TabTarget(window, native, FocusNavigationDirection.Previous) == recreatedButtons[2],
+                "Native local indices escaped their navigation group or changed its tab slot.");
+            KeyboardNavigation.SetTabNavigation(wrapper, KeyboardNavigationMode.Continue);
+            KeyboardNavigation.SetTabIndex(wrapper, int.MaxValue);
+            KeyboardNavigation.SetTabIndex(native, 15);
+            var excluded = new Grid();
+            KeyboardNavigation.SetTabNavigation(excluded, KeyboardNavigationMode.None);
+            var excludedButton = new Button { Content = "Excluded" };
+            KeyboardNavigation.SetTabIndex(excludedButton, 0);
+            excluded.Children.Add(excludedButton);
+            native.Content = excluded;
+            Update();
+            Check(ReferenceEquals(FindToolbar(host), recreated) && KeyboardNavigation.GetTabIndex(recreated) == 15 &&
+                KeyboardNavigation.GetTabNavigation(excluded) == KeyboardNavigationMode.None &&
+                KeyboardNavigation.GetTabIndex(excludedButton) == 0 &&
+                TabTarget(window, before, FocusNavigationDirection.Next) == recreatedButtons[0] &&
+                TabTarget(window, recreatedButtons[2], FocusNavigationDirection.Next) == native,
+                "A native None subtree changed the voice slot or became a tab target.");
+            Check(errors.Count == 0, "Tab-order lifecycle reported an unexpected error.");
+        }
+        finally
+        {
+            if (integration != null) integration.Dispose();
+            window.Close();
+        }
+    }
+
+    private static DependencyObject TabTarget(Window window, UIElement from, FocusNavigationDirection direction)
+    {
+        DependencyObject target = null;
+        IInputElement previousFocus = Keyboard.FocusedElement;
+        KeyboardFocusChangedEventHandler cancelFocus = (sender, args) =>
+        {
+            if (target == null) target = args.NewFocus as DependencyObject;
+            args.Handled = true;
+        };
+        // Cancel the public focus preview to query WPF navigation without activating the fixture window.
+        window.PreviewGotKeyboardFocus += cancelFocus;
+        try
+        {
+            Check(!from.MoveFocus(new TraversalRequest(direction)) && Keyboard.FocusedElement == previousFocus && !window.IsActive,
+                "Tab probe transferred focus or activated its off-screen fixture.");
+            Check(target != null, "WPF tab navigation did not expose a candidate.");
+            return target;
+        }
+        finally { window.PreviewGotKeyboardFocus -= cancelFocus; }
     }
 
     private static Border FindToolbar(Panel host)

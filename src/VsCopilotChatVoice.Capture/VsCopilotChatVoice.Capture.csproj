@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="..\Shared\TranscriptionEngine.cs" Link="Transcription\TranscriptionEngine.cs" />
     <PackageReference Include="NAudio" Version="2.1.0" />
     <InternalsVisibleTo Include="VsCopilotChatVoice.Reader.Tests" />
     <InternalsVisibleTo Include="VsCopilotChatVoice.VoiceRunner" />

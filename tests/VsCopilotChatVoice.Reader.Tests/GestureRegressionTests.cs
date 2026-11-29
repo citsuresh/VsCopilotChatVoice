@@ -227,6 +227,24 @@ internal static class GestureRegressionTests
             }
             if (stage >= 3) f.Stopped(g);
             f.Apply(focus ? f.Detector.FocusLost() : f.Detector.KeyDown(GestureKey.Escape));
+            if (focus && mode == GestureMode.Toggle && stage < 3)
+            {
+                // Click-to-record keeps recording when focus is lost (Hold-to-talk still cancels, since the key release can no longer be seen).
+                Check(f.Cancels == 0 && f.Detector.State != GestureState.Cancelling && f.Detector.State != GestureState.Idle, "Toggle focus loss cancelled a recording in progress.");
+                f.Apply(f.Detector.KeyDown(GestureKey.Escape));
+                Check(f.Cancels == 1 && f.Detector.State == GestureState.Cancelling, "Esc did not cancel after an ignored focus loss.");
+                f.Up(); f.Ready(g); f.Result(g); f.Stopped(g); f.Result(g);
+                Check(f.Results == 0 && f.Detector.State == GestureState.Idle, "Cancelled/late callback revived a result.");
+                continue;
+            }
+            if (focus && stage >= 3)
+            {
+                // The recording already stopped and is being transcribed: focus loss keeps the transcript (Esc still cancels).
+                Check(f.Cancels == 0 && f.Detector.State == GestureState.Transcribing, "Focus loss while transcribing cancelled the capture.");
+                f.Result(g);
+                Check(f.Results == 1 && f.Detector.State == GestureState.Idle, "The transcript was not accepted after focus loss while transcribing.");
+                continue;
+            }
             Check(f.Cancels == 1 && f.Detector.State == GestureState.Cancelling, "Esc/focus did not cancel lifecycle stage.");
             f.Up(); f.Ready(g); f.Result(g); f.Stopped(g); f.Result(g);
             Check(f.Results == 0 && f.Detector.State == GestureState.Idle, "Cancelled/late callback revived a result.");

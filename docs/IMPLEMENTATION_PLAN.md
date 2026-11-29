@@ -4,10 +4,111 @@ Draft: 2026-11-20. Records the design discussion after toolbar checkpoint `ee55b
 Updated: 2026-11-21. All three bounded PoCs are accepted with recorded limitations and pushed
 through `64451c8`; verified metadata-only Phase 1 is committed/pushed as `9fca48c`.
 Production decomposition approved 2026-11-21; Phase 2 preparation has started with the detailed
-breakdown below approved. Later phase acceptance gates still apply. Implement one independently
-reviewable phase at a time, keeping it within approved scope.
+breakdown below approved. Later phase acceptance gates still apply. Keep implementation changes
+reviewable and within approved scope; the current batching policy below supersedes interim testing.
 This is a living plan: update it from implementation/testing evidence and user-approved
 enhancements as work proceeds. Do not treat every design suggestion as approved scope.
+
+### Current execution policy (user approved,2026-11-25)
+
+Finish remaining implementable work in batches with build/compile checks only. Defer regression,
+Exp reinstall/runtime, hardware and manual checks to one consolidated final testing phase; do
+not rerun accepted component cases between changes. Added regression code may compile now but
+must be labelled unexecuted. Acceptance-only checklist items stay open. Automatic native capture
+and guarded Send remain blocked on their missing contracts; the automatic pill watcher remains
+user-deferred. This does not authorize unsafe substitutes, main installation, new Send or push.
+
+**2026-11-27 scoped repair:** the user resumed live dictation checks and requested fixes for
+Mic focus loss and image-clipboard refusal. Run focused no-deploy regression checks for this
+repair; the earlier compile-only policy still defers the broad final acceptance sweep. Obtain
+fresh approval before Exp replacement/controller restart, preserve retained recovery until the
+user explicitly Copies/Dismisses it, and leave Send/main installation disabled.
+
+**2026-11-27 follow-up:** the user rejected clipboard preparation workarounds and requested
+end-to-end insertion repair, approving build/Exp replacement/testing. Explicit recovery Copy
+replaces old clipboard formats with Unicode text; it must not require reconstructing the
+previous image/rich/private data. Automatic paste and restoring smoke still preserve originals.
+Support bounded public rich-text bytes and round-trippable canonical RGB BITFIELDS bitmaps;
+keep origin/revision/focus/empty-draft guards and no Send. UI testing must respect the desktop
+safety guard and report blockers; source/offline success is not live insertion acceptance.
+
+**2026-11-27 consolidated testing update:** the user requested independent implementation in
+parallel and one combined final verification/Exp session rather than repeated serial installations.
+Pill completion/compatibility, Mic mode/settings and bounded reliable reply-source investigation
+may proceed with disjoint ownership. Coordinate shared files and run builds/tests serially only
+after the implementation batch is ready. Intermediate Exp checks are reserved for essential
+native-contract blockers, not each source increment. Keep unexecuted tests labelled; do not hide
+a missing authoritative reply source behind UIA heuristics. Obtain fresh confirmation before each
+listed mutating script, final Exp replacement/restart or other separately gated action. No main
+installation, automatic Send, commit or push is authorized by this testing policy.
+
+**Source44 combined batch (supersedes42's independent Ctrl Hold decision):** saved recording mode
+defaults to Toggle, with Hold selectable, and applies to both Mic and the Recording key (renamed
+from Hold key without changing saved XML). Active operation mode/ownership is fixed through retirement;
+settings changes apply to the next operation. TTS icon/visible On-Off/accessibility persistence is
+implemented independently of authoritative capture proof.44 no-deploy solution build, ten focused
+routes/2,939 assertions and739,186-byte clean-VSIX guard pass.42's private mode UI passed;
+intermittent hardware start/stop and insertion delay are deferred. The user approved final44 cleanup,
+replacement/restart/UI verification.44 official Exp replacement/configuration and four installed hashes
+pass; a clear recheck allowed responsive44 startup with seven package entries/zero errors. Subsequent
+input refused on raw Windows QUNS_BUSY2; no actual fullscreen/presentation is verified. Continue the
+already-approved private44 control check when input is permitted, without another launch, and record
+actual results in README. Later clear checks permitted real mouse/native Toggle plus keyboard Space
+TTS persistence (four private saves, final Off/revision4), Recording key label/help/Left Ctrl and solution
+Hold/Toggle save-close-reopen. Window Hold override, inherited key/disabled identity, Window-only Reset
+and empty-chat recreation pass without XML changes. On/Off pixel counts verify rendered difference and
+exact Off restoration; glyph recognition, audible output, Narrator/TextPattern freshness, other DPI/contrast
+and deliberate recording-key/Mic acceptance remain manual.55 package entries/zero errors and seven
+unchanged hashes pass. Final main-VS foreground/focus restored; pointer left alone after user input.
+Reliable automatic capture remains unproved; no UIA transcript polling is authoritative.
+
+**2026-11-28 manual controls follow-up:** Test1 records pending theme-derived button states and
+stronger neutral group contrast; face/profile+waves is discussed, not selected. Test2 confirms
+keyboard focus/Space but exposes late voice-button tab order. The requested local correction
+uses a Local Mic0/TTS1/Settings2 group bound one-way to the adjacent native tab slot, preserving
+native indices, group boundaries, disabled skips and all gestures. No-deploy builds and147
+actual-WPF toolbar assertions pass; source-only, not installed/live-accepted. The user explicitly
+says no new Exp installation yet. Test3 Settings keyboard Enter passes. Test4 Mic Toggle fails:
+insertion summary appears without insertion; the user reports background recovery, but read-only
+window lookups find no exposed recovery surface. Preserve the runtime; no automatic retry,
+Copy/Dismiss or restart. Diagnose guarded insertion/recovery presentation locally, verify, then
+obtain fresh approval for one combined deployment and repeat Test4. Non-recording tests may continue;
+broad acceptance/reliability gates remain open. No failure cause or successful retention is inferred.
+
+**2026-11-28 Test13 Settings synchronization repair:** user reports toolbar TTS Off leaves the
+reopened This-solution checkbox On. The retained pane skips reload on an unchanged solution path;
+local source now flushes pending sliders and reloads the selected scope, preserving inheritance and
+failed pending edits/error without automatic retry or passive replay/save. Actual-DLL red reproduction
+then878 scoped-settings assertions and no-deploy builds pass. Installed44 is unchanged; repeat Test13
+only after the separately approved combined Exp repair. Original checkbox restoration is unconfirmed.
+
+**2026-11-28 Reader font gesture proposal (not implemented):** manual Test8 passes Font size
+keyboard adjustment/persistence/restoration. User proposes focused native Reader Ctrl+mouse wheel
+using that same setting, not a second zoom state. Plan one size step/notch within existing10..28,
+immediate reply/corresponding Settings feedback, coalesced Font-size-only scoped saving and explicit
+failure/rollback handling. Preserve ordinary wheel scroll, playback/position/Follow, paused versions,
+pending edits and external speech/capture. Focus Reader before Ctrl to avoid the chat recording key.
+Add a short Font size shortcut hint only after the gesture is implemented. Isolated regression and
+later approved Exp acceptance remain required; this proposal does not authorize deployment.
+
+**2026-11-28 optional output-gain proposal (future scope, not implemented):** Test11 passes Volume
+reduction/original restoration. User asks for boost beyond100%. Existing worker/capability Volume
+is System.Speech0..100; keep it unchanged. Separate external gain/limiting would require output-path
+design preserving word timing, pause/resume/Stop, audio policy and cleanup, with boost Off by default,
+clipping protection and explicit unsupported/failure handling. Review scope/range and validate safely
+before implementation; no DSP dependency, production code, system audio or deployment change yet.
+
+**Candidate41 clipboard proof:** native publication must settle Windows CloseClipboard format
+synthesis before acknowledging its sequence; retain the owner on the UIA worker through restore,
+then dispose it before worker teardown. Real transient write/restore and restoring recovery smoke
+pass after this repair. Real composer smoke and synthetic actual-host Prepare/Complete now pass,
+including exact marker cleanup and clipboard restoration; generated bitmap/PNG/RTF/Xaml preservation
+also passes. Microphone/transcription and live edit/switch/cancel remain separate and unproved.
+Four capture requests were cancelled during synthetic-test windows; native Ctrl chords can reach
+the enabled Hold-key observer, so no-microphone activity cannot be inferred from a synthetic transcript.
+Require disabled capture/hotkey handling for synthetic insertion probes. Two connection errors were
+followed by explicit reconnect and later acknowledged cancellation/Idle; normal user-initiated Mic
+acceptance remains the next check, not an already verified outcome.
 
 ### Approved delivery bridge (2026-11-25)
 

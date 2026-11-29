@@ -637,7 +637,7 @@ internal static class InputRecoveryRegressionTests
     {
         string[] reasons =
         {
-            "Sent", "AutoSendOff", "ReviewOnly", "ExistingDraft", "SendRejected", "SendUncertain", "StateChangedBeforeSend", "Shutdown", "DraftChanged",
+            "Sent", "AutoSendOff", "ReviewOnly", "ExistingDraft", "SendRejected", "SendUncertain", "StateChangedBeforeSend", "BusyNotSent", "Shutdown", "DraftChanged",
             "TargetBusy", "InsertFailed", "InsertUncertain", "InsertUnverified", "OriginUnreachable", "RecoveryCopied", "ClipboardFailed", "RecoveryPending",
             "NothingToRecover", "CommitInProgress", "RequestIdConflict", "AlreadyDecided", "EmptyTranscript", "Partial", "Failed", "Cancelled",
             "CancelledBeforeCommit", "OriginMismatch", "RecoveryDismissed", "CancelIgnored", "OriginUnreachableClipboardFailed",
@@ -672,11 +672,39 @@ internal static class InputRecoveryRegressionTests
         return directory ?? throw new InvalidOperationException("Repository root not found.");
     }
 
+    // The retained text is exposed to the recovery window ONLY through RecoveryView.Transcript, so the user can read it before choosing
+    // Copy or Dismiss. Notices, reasons, messages and ToString never carry it, and it disappears with the retention.
+    private static void KeptTranscriptView()
+    {
+        var f = new Fix();
+        f.Target.Responding = true;
+        CommitNotice n = f.Session.Commit(f.Req());
+        Check(n.Outcome == CommitOutcome.Recovery && n.View.Available && n.View.Transcript == Secret && f.Session.View.Transcript == Secret,
+            "A retained transcript was not offered to the recovery view for display.");
+        NoText(n, "A view that carries the transcript for display");
+        Check(n.View.Message.IndexOf(Secret, StringComparison.Ordinal) < 0 && n.ToString().IndexOf(Secret, StringComparison.Ordinal) < 0,
+            "The displayed transcript leaked into the message or the notice text.");
+        CommitNotice copied = f.Session.Copy();
+        Check(copied.Outcome == CommitOutcome.ClipboardCopied && f.Session.View.Transcript == null && copied.View.Transcript == null,
+            "The transcript stayed in the view after it was copied.");
+        f = new Fix();
+        f.Target.Responding = true;
+        f.Session.Commit(f.Req());
+        CommitNotice dismissed = f.Session.Dismiss();
+        Check(dismissed.Outcome == CommitOutcome.Discarded && f.Session.View.Transcript == null && dismissed.View.Transcript == null,
+            "The transcript stayed in the view after it was dismissed.");
+        Check(RecoveryView.Empty.Transcript == null && new RecoveryView(false, Guid.Empty, "", false, Secret).Transcript == null &&
+            new RecoveryView(true, Guid.NewGuid(), "m", false, Secret).Transcript == Secret, "RecoveryView.Transcript is not tied to availability.");
+        var ok = new Fix();
+        Check(ok.Session.Commit(ok.Req()).View.Transcript == null, "A successful insertion exposed a transcript to the recovery view.");
+    }
+
     internal static int Run()
     {
         try
         {
             Success();
+            KeptTranscriptView();
             Retention();
             CopyAndDismiss();
             Cancellation();

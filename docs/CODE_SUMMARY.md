@@ -14,6 +14,13 @@ graph LR
 	Future[Planned toolkit and companion skill] -.->|not implemented| VSIX
 ```
 
+Current input-control responsibility (source44): InputGestureCoordinator owns one selected
+recording mode for both mouse and keyboard, snapshotting it into CtrlGestureDetector at Start.
+ChatInputWiring consumes live mode changes for the next operation and presents source/mode-aware
+guidance; SettingsView labels the persisted HoldKey identity as Recording key. ChatToolbarIntegration
+hosts a themed vector TTS toggle with Checked/Unchecked persistence and fenced passive refresh.
+No capture/speech ownership or dependency moves into VS. Confirmed call chains remain in KEY_FLOWS.md.
+
 The 0.5.7 VSIX retains the compact grouped toolbar shell beside Customize AI with conservative
 WPF discovery. Settings now opens its scoped dockable tool window; Mic and Speaker remain disabled.
 The native prepared-fixture reader uses an external speech worker, while metadata/probe bridges
@@ -45,6 +52,11 @@ fences superseded native Click and same-version saves; genuine same-mode peers p
 Nested peer/Click choices remain synchronous with inherited WPF automation/style/focus and no auto speech.
 View disposal retires intent before owner shutdown; scoped Esc now includes owned buttons/radios while
 leaving their other keys and dropdown/edit/scrollbar/slider native handling untouched.
+Candidate31's private ReaderTextBox/ReaderTextPeer keep the control and automation peer stable,
+forwarding a cached ITextProvider to the current document's native provider. Native providers
+are retained per variant document, rather than repeatedly allocating peers on each switch;
+document changes invalidate accessible children and notify existing text listeners. No private
+WPF reflection, reconstructed text, focus change or speech ownership is introduced.
 ReaderFrameLifecycle adds an owned Advise sink without replacing frame helpers; close requests Stop,
 whereas docking/visibility/unload do not change playback lifetime. No new preference schema is added.
 Actual built/installed model checks pass 379 assertions; all seven earlier routes and the targeted
@@ -219,10 +231,21 @@ Slice8 source-links the existing GuardedCommitPolicy/ChatCommitSession/ExternalD
 GuardedClipboardAdapter/OriginRecoveryPresenter unchanged into this external process (also Tests,
 still excluded from Reader/VSIX). Slice C adds explicitly gated capture-to-insertion and standalone external recovery presentation; no VSIX/Reader insertion references.
 
+Source42 adds request-scoped `inserted <guid>` through CapturePill/PillRunnerBridge/PillHostProtocol/
+PillHostController/PillModel. CaptureControllerServer publishes it only after insertion returns true
+and final cancellation sealing confirms success. Matching Transcribing/Committing requests reuse
+guarded hidden completion; transcription-only3-second notices and other terminal durations remain.
+Protocol regressions cover both host modes and state/dwell fences; the existing insertion-coordinator
+fake capture fixture now checks actual pill routing, held completion and final-seal cancellation.
+IDE no-deploy build passes; these added checks are compiled, not executed. No verification reads change.
+
 | Symbol | File | Responsibility |
 | --- | --- | --- |
-| `RecoveryClipboardBackend` / `IRecoveryClipboardPort` / `ClipboardSnapshot` / `ClipboardStamp` / `RecoveryClipboardReason` | `src\VsCopilotChatVoice.InputController\RecoveryClipboard.cs` | STA guarded backend with bounded pre-write lock retries, owner/sequence checks, supported-format preservation, exact receipts, persistent Copy and same-lock smoke/failed-write conditional restoration. Explicit content-free refusals; no preferences. |
-| `NativeRecoveryClipboard` | `src\VsCopilotChatVoice.InputController\NativeRecoveryClipboard.cs` | Real Win32 message-only owner/open-lock and movable-memory format read/preallocated publication/free. Refuses unsupported/rich-text snapshots before mutation; no speech/mic/draft/UI read. |
+| `RecoveryClipboardBackend` / `RecoveryClipboardReason` | `src\VsCopilotChatVoice.InputController\RecoveryClipboard.cs` | STA guarded explicit Copy replaces all previous formats with Unicode transcript text, without reading the original clipboard. Bounded lock retries, owner/sequence checks, exact receipts and content-free reasons; uncertainty retains recovery. Only gated smoke snapshots/restores originals. No preferences. |
+| `IRecoveryClipboardPort` / `ClipboardSnapshot` / `ClipboardStamp` / `ClipboardBitmap` | `src\VsCopilotChatVoice.InputController\ClipboardSnapshot.cs` | Shared bounded clipboard representation: exact byte-format data and reconstructable bitmap dimension/stride/depth/pixels, plus sequence/owner stamps. Contracts remain external to VSIX/Reader. |
+| `NativeRecoveryClipboard` | `src\VsCopilotChatVoice.InputController\NativeRecoveryClipboard.cs` | Win32 message-only owner/open-lock, bounded public HGLOBAL bytes and round-tripping bitmaps. Preallocated publication closes to settle Windows format synthesis, then bounded strict owned-stamp reacquisition precedes acknowledgement. Unsupported/private handles refuse; no speech/mic/draft/UI read. |
+| `RecoveryPasteClipboard` | `src\VsCopilotChatVoice.InputController\RecoveryPasteClipboard.cs` | UIA-worker-STA transient paste backend over the shared native port: original-data and sequence/owner fences before Unicode publication, locked exact restore verification and visible single-use failures. Owns in-memory saved state; no automatic retry or user clipboard clearing. |
+| `UiaRealClipboard` | `src\VsCopilotChatVoice.InputController\Insertion\UiaRealInput.cs` | Lazily owns one native port on the UIA worker through paste/restore; delegates snapshot guards to RecoveryPasteClipboard and disposes the port before provider-worker teardown. External controller/standalone insertion helper only, not VSIX/Reader. |
 | `RecoveryActionController` | `src\VsCopilotChatVoice.InputController\RecoveryActionController.cs` | Debug/capture/input/verified-Exp-owner gated composition of unchanged per-origin recovery and presenter with injected registry/surface. Exposes Copy/dismiss callbacks and visible adapter refusal. No concrete VS UI/origin feed registered. |
 | `InsertionCoordinator` / `InsertionTargetModel` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\InsertionCoordinator.cs` | Exact dual opt-in, frozen metadata/provider identity and revision, one best-effort empty-draft insertion, never Send, explicit Copy-only retained recovery with presentation retry. All effects injected. |
 | `ICaptureInsertion` | `src\VsCopilotChatVoice.InputController\InsertionRuntime\CaptureInsertionContract.cs` | External Prepare/Complete/Cancel lifecycle port, fakeable without compiling native bindings into Tests. |

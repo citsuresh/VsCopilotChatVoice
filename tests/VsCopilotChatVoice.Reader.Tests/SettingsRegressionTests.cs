@@ -29,6 +29,240 @@ internal static class SettingsRegressionTests
         if (!condition) throw new InvalidOperationException(message);
     }
 
+    private static void VerifyMicModeEditor(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        object? editor = null;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            object store = c.Store(f.Root, f.Legacy), window = c.Values(volume: 35);
+            string solution = @"C:\Examples\MicEditor\Workspace.slnx";
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(rate: 5, holdKey: 1, micMode: 1), "Rate", "HoldKey", "MicMode"));
+            string globalBefore = File.ReadAllText(f.Global);
+            int notifications = 0, windowWrites = 0;
+            var errors = new List<Exception>();
+            Type valuesType = window.GetType();
+            Func<object> getWindow = () => window;
+            Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType),
+                Expression.Convert(Expression.Invoke(Expression.Constant(getWindow)), valuesType)).Compile();
+            Action<object> setWindow = value => { window = value; windowWrites++; };
+            Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+            Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+            editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
+                store, solution, Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
+                new Action(() => notifications++), new Action<Exception>(errors.Add))!;
+            var scope = EditorField<ComboBox>(editor, "scope");
+            var mode = EditorField<ComboBox>(editor, "micMode");
+            var rate = EditorField<Slider>(editor, "rate");
+            var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+            Check(scope.SelectedIndex == 1 && mode.SelectedIndex == 0 && mode.Items.Count == 3 && mode.IsEnabled &&
+                mode.Items[0].ToString()!.Contains("Hold-to-talk") && AutomationProperties.GetName(mode) == "Mic recording mode",
+                "Mic editor lost initial scope, inherited mode or accessibility.");
+            Check(notifications == 0 && !timer.IsEnabled && errors.Count == 0, "Loading Mic editor saved or notified.");
+            mode.SelectedIndex = 1;
+            object saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "MicMode").ToString() == "Toggle" && notifications == 1, "Explicit default Mic mode did not save immediately.");
+            foreach (string name in Enum.GetNames(typeof(VoiceSetting)).Where(name => name != "MicMode"))
+                Check(Context.Value<object?>(saved, name) == null, "Mic selection wrote unrelated inherited field: " + name);
+            Check(File.ReadAllText(f.Global) == globalBefore && EditorField<object?>(editor, "previewHost") == null && !timer.IsEnabled,
+                "Mic save changed Global, started speech or scheduled sliders.");
+            rate.Value = 7;
+            mode.SelectedIndex = 2;
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<object>(saved, "MicMode").ToString() == "Hold" && Context.Value<int?>(saved, "Rate") == null && timer.IsEnabled && rate.Value == 7,
+                "Immediate Mic save consumed pending sliders.");
+            mode.SelectedIndex = 0;
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            saved = c.Call(store, "ReadSolution", solution);
+            Check(Context.Value<int?>(saved, "Rate") == 7 && Context.Value<object?>(saved, "MicMode") == null && !timer.IsEnabled,
+                "Debounced save resurrected the cleared Mic override.");
+            mode.SelectedIndex = 1;
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            Check(Context.Value<object?>(c.Call(store, "ReadSolution", solution), "MicMode") == null && mode.SelectedIndex == 0,
+                "Solution Reset failed to clear Mic mode.");
+            scope.SelectedIndex = 2;
+            string solutionBefore = File.ReadAllText(Path.Combine(f.Root, "solution-" + c.Key(solution) + ".xml"));
+            Check(mode.IsEnabled && mode.SelectedIndex == 0 && mode.Items[0].ToString()!.Contains("Hold-to-talk"), "Temporary Window Mic selector did not inherit.");
+            mode.SelectedIndex = 1;
+            Check(windowWrites == 1 && Property<object>(window, "MicMode").ToString() == "Toggle" && Property<int?>(window, "Volume") == 35,
+                "Window Mic save lost unrelated window overrides.");
+            Check(File.ReadAllText(f.Global) == globalBefore && File.ReadAllText(Path.Combine(f.Root, "solution-" + c.Key(solution) + ".xml")) == solutionBefore,
+                "Window Mic save wrote durable settings.");
+            mode.SelectedIndex = 0;
+            Check(windowWrites == 2 && Property<object?>(window, "MicMode") == null && Property<int?>(window, "Volume") == 35, "Window Mic inheritance reset lost volume.");
+            mode.SelectedIndex = 1;
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            Check(Property<object?>(window, "MicMode") == null && mode.SelectedIndex == 0, "Window Reset retained Mic override.");
+            scope.SelectedIndex = 0;
+            Check(mode.SelectedIndex == 2 && mode.Items[0].ToString()!.Contains("Click-to-toggle (default)"), "Global editor lost default/selected Mic mode.");
+            mode.SelectedIndex = 1;
+            string beforeFailure = File.ReadAllText(f.Global);
+            int before = notifications;
+            using (var held = new FileStream(f.Global + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None)) mode.SelectedIndex = 2;
+            Check(errors.Count == 1 && errors[0] is TimeoutException && notifications == before && File.ReadAllText(f.Global) == beforeFailure &&
+                EditorField<TextBlock>(editor, "status").Text.StartsWith("Mic recording mode was not saved:", StringComparison.Ordinal),
+                "Failed Mic save changed data, notified or hid the failure.");
+            Check(Property<object>(EditorField<object>(editor, "loadedOverrides"), "MicMode").ToString() == "Toggle", "Failed Mic save changed loaded snapshot.");
+            mode.SelectedIndex = 0;
+            Check(Context.Value<object?>(c.Call(store, "ReadGlobal"), "MicMode") == null && Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 5 &&
+                Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "RightCtrl", "Global Mic inheritance reset discarded speech/Ctrl settings.");
+            mode.SelectedIndex = 2;
+            ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+            Check(Context.Value<object?>(c.Call(store, "ReadGlobal"), "MicMode") == null && mode.SelectedIndex == 0 &&
+                mode.Items[0].ToString()!.Contains("Click-to-toggle (default)"), "Global Reset failed to restore Toggle inheritance.");
+            ((IDisposable)editor).Dispose();
+            string afterClose = File.ReadAllText(f.Global);
+            before = notifications;
+            mode.SelectedIndex = 2;
+            Check(notifications == before && File.ReadAllText(f.Global) == afterClose && File.ReadAllText(f.Legacy) == "Concise",
+                "Disposed Mic editor saved or altered remembered reading mode.");
+        }
+        finally
+        {
+            try { if (editor is IDisposable disposable) disposable.Dispose(); }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                SynchronizationContext.SetSynchronizationContext(originalContext);
+            }
+        }
+    }
+
+    // Tab/Shift+Tab must follow the visual layout: scope, Voice -> Preview -> Stop, the sections in order, Reset last.
+    private static void VerifyTabOrderEditor(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        object? editor = null;
+        Window? window = null;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            object store = c.Store(f.Root, f.Legacy), values = c.Values(volume: 35);
+            Type valuesType = values.GetType();
+            Func<object> getWindow = () => values;
+            Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType),
+                Expression.Convert(Expression.Invoke(Expression.Constant(getWindow)), valuesType)).Compile();
+            Action<object> setWindow = value => values = value;
+            Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+            Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+            editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
+                store, @"C:\Examples\TabOrder\Workspace.slnx", Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
+                new Action(() => { }), new Action<Exception>(error => throw error))!;
+            // Every focusable Settings control type must draw its own keyboard-focus cue (the styles disable WPF's default
+            // focus rectangle), otherwise a keyboard user cannot see which control has focus.
+            var resources = ((FrameworkElement)editor).Resources;
+            foreach (Type controlType in new[] { typeof(Button), typeof(ComboBox), typeof(CheckBox), typeof(Slider), typeof(TextBox) })
+            {
+                Style? style = resources[controlType] as Style;
+                Check(style != null, "Settings has no themed style for " + controlType.Name + ", so its focus cue is the unthemed default.");
+                var template = style!.Setters.OfType<Setter>().Where(s => s.Property == Control.TemplateProperty).Select(s => s.Value).OfType<ControlTemplate>().SingleOrDefault();
+                Check(template != null && template.Triggers.OfType<Trigger>().Any(t => t.Property == UIElement.IsKeyboardFocusedProperty && t.Value is bool b && b && t.Setters.Count > 0),
+                    controlType.Name + " template draws no visible keyboard-focus cue.");
+            }
+            string[] visualOrder =
+            {
+                "scope", "voice", "preview", "stop", "rate", "volume", "speaker", "showReader", "queuePolicy", "transcriptionEngine", "transcriptionEngineBrowse", "transcriptionModel", "transcriptionModelBrowse", "micMode", "holdKey", "recordingSource", "recordLimit", "autoSend", "livePreview",
+                "audioPolicy", "duckPercent", "meetingAudio", "meetingDuckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "reset"
+            };
+            var controls = visualOrder.ToDictionary(name => name, name => EditorField<UIElement>(editor, name));
+            // Preview/Stop start disabled without a worker; enable them so the full visual sequence is probed.
+            controls["preview"].IsEnabled = true; controls["stop"].IsEnabled = true;
+            window = new Window
+            {
+                Content = (UIElement)editor, Left = -10000, Top = -10000, Width = 420, Height = 2400,
+                ShowActivated = false, ShowInTaskbar = false, Title = "Settings tab order regression test"
+            };
+            window.Show();
+            window.UpdateLayout();
+            UIElement[] expected = visualOrder.Select(name => controls[name]).Where(control => control.IsVisible && control.IsEnabled).ToArray();
+            Check(expected.Length >= 18 && expected[0] == controls["scope"] && expected[expected.Length - 1] == controls["reset"], "Settings tab-order fixture lost its controls.");
+            for (int i = 0; i + 1 < expected.Length; i++)
+            {
+                Check(TabTarget(window, expected[i], System.Windows.Input.FocusNavigationDirection.Next) == expected[i + 1],
+                    "Tab from " + visualOrder[Array.IndexOf(visualOrder.Select(n => controls[n]).ToArray(), expected[i])] + " did not follow the visual order.");
+                Check(TabTarget(window, expected[i + 1], System.Windows.Input.FocusNavigationDirection.Previous) == expected[i],
+                    "Shift+Tab did not reverse the visual order after " + i + ".");
+            }
+            controls["stop"].IsEnabled = false;
+            Check(TabTarget(window, controls["preview"], System.Windows.Input.FocusNavigationDirection.Next) == controls["rate"] &&
+                TabTarget(window, controls["rate"], System.Windows.Input.FocusNavigationDirection.Previous) == controls["preview"],
+                "Disabled Stop was not skipped in both directions.");
+
+            // "Send after inserting" is opt-in: inherited Off at first, saved immediately to the selected scope only, and clearable.
+            var autoSendBox = EditorField<CheckBox>(editor, "autoSend");
+            string solutionFile = Path.Combine(f.Root, "solution-" + c.Key(@"C:\Examples\TabOrder\Workspace.slnx") + ".xml");
+            Check(autoSendBox.IsThreeState && autoSendBox.IsChecked == null && (string)autoSendBox.Tag == "Off" && !File.Exists(solutionFile),
+                "Send-after-inserting did not start as inherited Off without writing.");
+            string tip = autoSendBox.ToolTip as string ?? "";
+            Check(tip.Contains("Off by default") && tip.Contains("empty") && tip.Contains("idle") && tip.Contains("Steer is never used"),
+                "The send-after-inserting tooltip does not state its limits.");
+            autoSendBox.IsChecked = true;
+            Check(File.Exists(solutionFile) && File.ReadAllText(solutionFile).Contains("autoSend=\"true\"") &&
+                (!File.Exists(f.Global) || !File.ReadAllText(f.Global).Contains("autoSend")), "Send-after-inserting was not saved to the selected scope only.");
+            autoSendBox.IsChecked = null;
+            Check(!File.ReadAllText(solutionFile).Contains("autoSend"), "Clearing send-after-inserting did not restore inheritance.");
+
+            // "Show live transcript" is opt-in in the same way, and its tooltip says the preview is not what gets inserted.
+            var previewBox = EditorField<CheckBox>(editor, "livePreview");
+            Check(previewBox.IsThreeState && previewBox.IsChecked == null && (string)previewBox.Tag == "Off", "Live transcript did not start as inherited Off.");
+            string previewTip = previewBox.ToolTip as string ?? "";
+            Check(previewTip.Contains("Off by default") && previewTip.Contains("only a preview") && previewTip.Contains("final text"),
+                "The live transcript tooltip does not state that only the final pass is inserted.");
+            previewBox.IsChecked = true;
+            Check(File.ReadAllText(solutionFile).Contains("livePreview=\"true\"") &&
+                (!File.Exists(f.Global) || !File.ReadAllText(f.Global).Contains("livePreview")), "Live transcript was not saved to the selected scope only.");
+            previewBox.IsChecked = null;
+            Check(!File.ReadAllText(solutionFile).Contains("livePreview"), "Clearing live transcript did not restore inheritance.");
+        }
+        finally
+        {
+            try { window?.Close(); }
+            finally
+            {
+                try { if (editor is IDisposable disposable) disposable.Dispose(); }
+                finally
+                {
+                    AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                    SynchronizationContext.SetSynchronizationContext(originalContext);
+                }
+            }
+        }
+    }
+
+    private static UIElement TabTarget(Window window, UIElement from, System.Windows.Input.FocusNavigationDirection direction)
+    {
+        UIElement? target = null;
+        IInputElement? previousFocus = System.Windows.Input.Keyboard.FocusedElement;
+        System.Windows.Input.KeyboardFocusChangedEventHandler cancelFocus = (sender, args) =>
+        {
+            // Climb to the settings control that owns an inner focus target such as a combo box text part.
+            target ??= args.NewFocus as UIElement;
+            args.Handled = true;
+        };
+        // Cancel the public focus preview so WPF only reports its candidate and the fixture never activates.
+        window.PreviewGotKeyboardFocus += cancelFocus;
+        try
+        {
+            Check(!from.MoveFocus(new System.Windows.Input.TraversalRequest(direction)) &&
+                System.Windows.Input.Keyboard.FocusedElement == previousFocus && !window.IsActive,
+                "Settings tab probe transferred focus or activated its off-screen fixture.");
+            Check(target != null, "WPF tab navigation did not expose a Settings candidate.");
+            return target!;
+        }
+        finally { window.PreviewGotKeyboardFocus -= cancelFocus; }
+    }
+
     private static void Refused<T>(Action action, string message) where T : Exception
     {
         try { action(); }
@@ -75,11 +309,15 @@ internal static class SettingsRegressionTests
             Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 .Single(constructor => constructor.GetParameters().Length == args.Length), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
-        internal object Values(bool? speaker = null, bool? concise = null, string? voice = null, int? rate = null, int? volume = null,
-            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null, int? queuePolicy = null) =>
-            Construct(values, speaker, concise, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
+        internal object Values(bool? speaker = null, string? voice = null, int? rate = null, int? volume = null,
+            int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null, int? queuePolicy = null,
+            int? meetingAudio = null, int? meetingDuckPercent = null, int? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, int? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null) =>
+            Construct(values, speaker, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
                 holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null,
-                queuePolicy.HasValue ? Enum.ToObject(Type("VoiceReplyQueuePolicy"), queuePolicy.Value) : null);
+                queuePolicy.HasValue ? Enum.ToObject(Type("VoiceReplyQueuePolicy"), queuePolicy.Value) : null,
+                meetingAudio, meetingDuckPercent,
+                micMode.HasValue ? Enum.ToObject(Type("MicRecordingMode"), micMode.Value) : null, autoSend, livePreview, recordLimit,
+                recordingSource.HasValue ? Enum.ToObject(Type("RecordingSource"), recordingSource.Value) : null, transcriptionEngine, transcriptionModel, showReader, fastTranscription);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -87,6 +325,220 @@ internal static class SettingsRegressionTests
             for (int i = 0; i < names.Length; i++) fields.SetValue(Enum.Parse(field, names[i]), i);
             return Construct(patch, desired, fields);
         }
+
+    internal static void VerifyMicMode(Context c)
+    {
+        object empty = c.Values(), toggle = c.Values(micMode: 0), hold = c.Values(micMode: 1);
+        Check(Context.EffectiveValue<object>(c.Effective(empty, empty, empty), "MicMode").ToString() == "Toggle" &&
+            Context.Origin(c.Effective(empty, empty, empty), "MicMode") == "BuiltIn", "Mic default must be Toggle.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(hold, empty, empty), Mode: "Hold", Origin: "Global"),
+            (Settings: c.Effective(hold, toggle, empty), Mode: "Toggle", Origin: "Solution"),
+            (Settings: c.Effective(hold, toggle, hold), Mode: "Hold", Origin: "Window") })
+            Check(Context.EffectiveValue<object>(test.Settings, "MicMode").ToString() == test.Mode && Context.Origin(test.Settings, "MicMode") == test.Origin,
+                "Mic explicit default/inheritance precedence was lost.");
+        foreach (int invalid in new[] { -1, 2, int.MaxValue }) Refused<ArgumentException>(() => c.Values(micMode: invalid), "Invalid Mic mode accepted.");
+        object current = c.Values(rate: 5, holdKey: 1, queuePolicy: 2, micMode: 1);
+        object patched = c.Call(c.Patch(toggle, "MicMode"), "Apply", current);
+        Check(Property<object>(patched, "MicMode").ToString() == "Toggle" &&
+            Property<int?>(patched, "Rate") == 5 && Property<object>(patched, "HoldKey").ToString() == "RightCtrl" &&
+            Property<object>(patched, "QueuePolicy").ToString() == "ReadEveryReplyInOrder", "Mic patch changed unrelated settings.");
+        Check(Property<object>(c.Call(c.Patch(c.Values(volume: 40), "Volume"), "Apply", current), "MicMode").ToString() == "Hold", "Unrelated patch discarded Mic mode.");
+        Check(Property<object?>(c.Call(c.Patch(empty, "MicMode"), "Apply", current), "MicMode") == null, "Mic patch reset did not inherit.");
+
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        string legacyXml = "<voiceSettings version=\"1\" revision=\"1\" concise=\"true\" holdKey=\"RightCtrl\" />";
+        File.WriteAllText(f.Global, legacyXml);
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", null, empty), "MicMode").ToString() == "Toggle" && File.ReadAllText(f.Global) == legacyXml,
+            "Missing Mic attribute did not default to Toggle read-only.");
+        string solution = @"C:\Examples\MicMode\Workspace.slnx", other = @"C:\Examples\OtherMicMode\Workspace.slnx";
+        foreach (int value in new[] { 0, 1 })
+        {
+            string name = value == 0 ? "Toggle" : "Hold";
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(micMode: value), "MicMode"));
+            Check(File.ReadAllText(f.Global).Contains("micMode=\"" + name + "\"") &&
+                Context.EffectiveValue<object>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "MicMode").ToString() == name, "Mic mode failed named persistence/reopen.");
+        }
+        c.Call(store, "UpdateSolution", solution, c.Patch(toggle, "MicMode"));
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", solution, hold), "MicMode").ToString() == "Hold" &&
+            Context.Origin(c.Call(store, "Load", solution, hold), "MicMode") == "Window", "Window Mic override did not win.");
+        Check(Context.EffectiveValue<object>(c.Call(c.Store(f.Root, f.Legacy), "Load", solution, empty), "MicMode").ToString() == "Toggle", "Temporary Window mode persisted.");
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", other, empty), "MicMode").ToString() == "Hold", "Different solution inherited another Mic mode.");
+        c.Call(store, "UpdateSolution", solution, c.Patch(empty, "MicMode"));
+        Check(Context.EffectiveValue<object>(c.Call(store, "Load", solution, empty), "MicMode").ToString() == "Hold", "Solution Mic reset failed inheritance.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "0", "1", "2", "toggle", "Hold ", " Toggle", "Hold,Toggle", "FutureMode" })
+        {
+            string bad = good.Replace("micMode=\"Hold\"", "micMode=\"" + invalid + "\"");
+            File.WriteAllText(f.Global, bad);
+            Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "Invalid XML Mic mode silently defaulted.");
+            Refused<InvalidDataException>(() => c.Call(store, "UpdateGlobal", c.Patch(toggle, "MicMode")), "Mic update overwrote corrupt XML.");
+            Check(File.ReadAllText(f.Global) == bad, "Invalid Mic XML was rewritten.");
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "MicMode"));
+        Check(!File.ReadAllText(f.Global).Contains("micMode=") && Context.EffectiveValue<object>(c.Call(store, "Load", solution, empty), "MicMode").ToString() == "Toggle",
+            "Global Mic reset did not restore Toggle.");
+        Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "RightCtrl" &&
+            File.ReadAllText(f.Legacy) == "Concise", "Mic persistence changed Ctrl or remembered reading mode.");
+    }
+
+    // "Recording source" is a scoped choice (Microphone by default, or Computer audio), narrowly patched and strictly stored.
+    internal static void VerifyRecordingSource(Context c)
+    {
+        object empty = c.Values(), mic = c.Values(recordingSource: 0), computer = c.Values(recordingSource: 1);
+        Check(Context.EffectiveValue<object>(c.Effective(empty, empty, empty), "RecordingSource").ToString() == "Microphone" &&
+            Context.Origin(c.Effective(empty, empty, empty), "RecordingSource") == "BuiltIn", "The recording source must default to the microphone.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(computer, empty, empty), Value: "ComputerAudio", Origin: "Global"),
+            (Settings: c.Effective(computer, mic, empty), Value: "Microphone", Origin: "Solution"),
+            (Settings: c.Effective(mic, mic, computer), Value: "ComputerAudio", Origin: "Window") })
+            Check(Context.EffectiveValue<object>(test.Settings, "RecordingSource").ToString() == test.Value && Context.Origin(test.Settings, "RecordingSource") == test.Origin, "Recording source precedence was lost.");
+        foreach (int invalid in new[] { -1, 2, 99 }) Refused<ArgumentException>(() => c.Values(recordingSource: invalid), "An invalid recording source was accepted: " + invalid);
+        object current = c.Values(livePreview: true, recordLimit: 60, recordingSource: 1);
+        object patched = c.Call(c.Patch(mic, "RecordingSource"), "Apply", current);
+        Check(Property<object>(patched, "RecordingSource").ToString() == "Microphone" && Property<bool?>(patched, "LivePreview") == true && Property<int?>(patched, "RecordLimit") == 60, "Recording source patch changed unrelated settings.");
+        Check(Property<object>(c.Call(c.Patch(c.Values(recordLimit: 90), "RecordLimit"), "Apply", current), "RecordingSource").ToString() == "ComputerAudio", "An unrelated patch discarded the recording source.");
+        Check(Property<object>(c.Call(c.Patch(empty, "RecordingSource"), "Apply", current), "RecordingSource") == null, "Recording source reset did not inherit.");
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        c.Call(store, "UpdateGlobal", c.Patch(computer, "RecordingSource"));
+        Check(File.ReadAllText(f.Global).Contains("recordingSource=\"ComputerAudio\"") &&
+            Context.EffectiveValue<object>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "RecordingSource").ToString() == "ComputerAudio", "Recording source failed persistence/reopen.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "0", "1", "microphone", "Computer audio", "Speaker", "ComputerAudio " })
+        {
+            File.WriteAllText(f.Global, good.Replace("recordingSource=\"ComputerAudio\"", "recordingSource=\"" + invalid + "\""));
+            Refused<Exception>(() => c.Call(store, "ReadGlobal"), "An invalid stored recording source silently defaulted: " + invalid);
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "RecordingSource"));
+        Check(!File.ReadAllText(f.Global).Contains("recordingSource="), "Recording source reset was not narrow.");
+    }
+
+    // "Maximum recording length" is a scoped number of seconds (10..300), default 120, narrowly patched like the other settings.
+    internal static void VerifyRecordLimit(Context c)
+    {
+        object empty = c.Values(), a = c.Values(recordLimit: 60), b = c.Values(recordLimit: 200), w = c.Values(recordLimit: 30);
+        Check(Context.EffectiveValue<int>(c.Effective(empty, empty, empty), "RecordLimit") == 120 &&
+            Context.Origin(c.Effective(empty, empty, empty), "RecordLimit") == "BuiltIn", "The recording limit must default to 120 seconds.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(a, empty, empty), Value: 60, Origin: "Global"),
+            (Settings: c.Effective(a, b, empty), Value: 200, Origin: "Solution"),
+            (Settings: c.Effective(a, b, w), Value: 30, Origin: "Window") })
+            Check(Context.EffectiveValue<int>(test.Settings, "RecordLimit") == test.Value && Context.Origin(test.Settings, "RecordLimit") == test.Origin, "Recording limit precedence was lost.");
+        foreach (int invalid in new[] { 0, 9, 301, -5, int.MaxValue }) Refused<ArgumentOutOfRangeException>(() => c.Values(recordLimit: invalid), "An invalid recording limit was accepted: " + invalid);
+        foreach (int valid in new[] { 10, 300 }) c.Values(recordLimit: valid);
+        object current = c.Values(livePreview: true, recordLimit: 60);
+        object patched = c.Call(c.Patch(b, "RecordLimit"), "Apply", current);
+        Check(Property<int?>(patched, "RecordLimit") == 200 && Property<bool?>(patched, "LivePreview") == true, "Recording limit patch changed unrelated settings.");
+        Check(Property<int?>(c.Call(c.Patch(c.Values(livePreview: false), "LivePreview"), "Apply", current), "RecordLimit") == 60, "A live transcript patch discarded the recording limit.");
+        Check(Property<int?>(c.Call(c.Patch(empty, "RecordLimit"), "Apply", current), "RecordLimit") == null, "Recording limit reset did not inherit.");
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        c.Call(store, "UpdateGlobal", c.Patch(a, "RecordLimit"));
+        Check(File.ReadAllText(f.Global).Contains("recordLimit=\"60\"") && Context.EffectiveValue<int>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "RecordLimit") == 60, "Recording limit failed persistence/reopen.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "9", "301", "abc", "60.5" })
+        {
+            File.WriteAllText(f.Global, good.Replace("recordLimit=\"60\"", "recordLimit=\"" + invalid + "\""));
+            Refused<Exception>(() => c.Call(store, "ReadGlobal"), "An invalid stored recording limit silently defaulted: " + invalid);
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "RecordLimit"));
+        Check(!File.ReadAllText(f.Global).Contains("recordLimit="), "Recording limit reset was not narrow.");
+    }
+
+    // "Show live transcript while recording" is an opt-in scoped boolean like auto-send, and independent of it.
+    internal static void VerifyLivePreview(Context c)
+    {
+        object empty = c.Values(), on = c.Values(livePreview: true), off = c.Values(livePreview: false);
+        Check(Context.EffectiveValue<bool>(c.Effective(empty, empty, empty), "LivePreview") == false &&
+            Context.Origin(c.Effective(empty, empty, empty), "LivePreview") == "BuiltIn", "Live transcript must default Off.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(on, empty, empty), Value: true, Origin: "Global"),
+            (Settings: c.Effective(on, off, empty), Value: false, Origin: "Solution"),
+            (Settings: c.Effective(off, off, on), Value: true, Origin: "Window") })
+            Check(Context.EffectiveValue<bool>(test.Settings, "LivePreview") == test.Value && Context.Origin(test.Settings, "LivePreview") == test.Origin,
+                "Live transcript precedence was lost.");
+        object current = c.Values(autoSend: true, livePreview: true);
+        object patched = c.Call(c.Patch(off, "LivePreview"), "Apply", current);
+        Check(Property<bool?>(patched, "LivePreview") == false && Property<bool?>(patched, "AutoSend") == true,
+            "Live transcript patch changed unrelated settings.");
+        Check(Property<bool?>(c.Call(c.Patch(c.Values(autoSend: false), "AutoSend"), "Apply", current), "LivePreview") == true, "Auto-send patch discarded live transcript.");
+        Check(Property<bool?>(c.Call(c.Patch(empty, "LivePreview"), "Apply", current), "LivePreview") == null, "Live transcript reset did not inherit.");
+
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        string legacyXml = "<voiceSettings version=\"1\" revision=\"1\" autoSend=\"true\" />";
+        File.WriteAllText(f.Global, legacyXml);
+        Check(Context.EffectiveValue<bool>(c.Call(store, "Load", null, empty), "LivePreview") == false && File.ReadAllText(f.Global) == legacyXml,
+            "A missing live transcript attribute did not default Off read-only.");
+        c.Call(store, "UpdateGlobal", c.Patch(on, "LivePreview"));
+        Check(File.ReadAllText(f.Global).Contains("livePreview=\"true\"") && File.ReadAllText(f.Global).Contains("autoSend=\"true\"") &&
+            Context.EffectiveValue<bool>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "LivePreview") == true, "Live transcript failed persistence/reopen.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "yes", "On", "2" })
+        {
+            File.WriteAllText(f.Global, good.Replace("livePreview=\"true\"", "livePreview=\"" + invalid + "\""));
+            Refused<Exception>(() => c.Call(store, "ReadGlobal"), "Invalid live transcript XML silently defaulted.");
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "LivePreview"));
+        Check(!File.ReadAllText(f.Global).Contains("livePreview=") && File.ReadAllText(f.Global).Contains("autoSend=\"true\""), "Live transcript reset was not narrow.");
+    }
+
+    // "Send after inserting" is an opt-in scoped boolean: Off built in, Global < Solution < temporary Window, narrow patches, Reset.
+    internal static void VerifyAutoSend(Context c)
+    {
+        object empty = c.Values(), on = c.Values(autoSend: true), off = c.Values(autoSend: false);
+        Check(Context.EffectiveValue<bool>(c.Effective(empty, empty, empty), "AutoSend") == false &&
+            Context.Origin(c.Effective(empty, empty, empty), "AutoSend") == "BuiltIn", "Auto-send must default Off.");
+        foreach (var test in new[] {
+            (Settings: c.Effective(on, empty, empty), Value: true, Origin: "Global"),
+            (Settings: c.Effective(on, off, empty), Value: false, Origin: "Solution"),
+            (Settings: c.Effective(off, off, on), Value: true, Origin: "Window") })
+            Check(Context.EffectiveValue<bool>(test.Settings, "AutoSend") == test.Value && Context.Origin(test.Settings, "AutoSend") == test.Origin,
+                "Auto-send precedence was lost.");
+        object current = c.Values(rate: 5, micMode: 1, autoSend: true);
+        object patched = c.Call(c.Patch(off, "AutoSend"), "Apply", current);
+        Check(Property<bool?>(patched, "AutoSend") == false && Property<int?>(patched, "Rate") == 5 &&
+            Property<object>(patched, "MicMode").ToString() == "Hold", "Auto-send patch changed unrelated settings.");
+        Check(Property<bool?>(c.Call(c.Patch(c.Values(volume: 40), "Volume"), "Apply", current), "AutoSend") == true, "Unrelated patch discarded auto-send.");
+        Check(Property<bool?>(c.Call(c.Patch(empty, "AutoSend"), "Apply", current), "AutoSend") == null, "Auto-send patch reset did not inherit.");
+
+        using var f = new Fixture();
+        object store = c.Store(f.Root, f.Legacy);
+        string legacyXml = "<voiceSettings version=\"1\" revision=\"1\" concise=\"true\" micMode=\"Hold\" />";
+        File.WriteAllText(f.Global, legacyXml);
+        Check(Context.EffectiveValue<bool>(c.Call(store, "Load", null, empty), "AutoSend") == false && File.ReadAllText(f.Global) == legacyXml,
+            "A missing auto-send attribute did not default Off read-only.");
+        string solution = @"C:\Examples\AutoSend\Workspace.slnx", other = @"C:\Examples\OtherAutoSend\Workspace.slnx";
+        c.Call(store, "UpdateGlobal", c.Patch(on, "AutoSend"));
+        Check(File.ReadAllText(f.Global).Contains("autoSend=\"true\"") && File.ReadAllText(f.Global).Contains("micMode=\"Hold\"") &&
+            Context.EffectiveValue<bool>(c.Call(c.Store(f.Root, f.Legacy), "Load", null, empty), "AutoSend") == true, "Auto-send failed named persistence/reopen.");
+        c.Call(store, "UpdateSolution", solution, c.Patch(off, "AutoSend"));
+        Check(Context.EffectiveValue<bool>(c.Call(store, "Load", solution, empty), "AutoSend") == false &&
+            Context.Origin(c.Call(store, "Load", solution, empty), "AutoSend") == "Solution" &&
+            Context.EffectiveValue<bool>(c.Call(store, "Load", other, empty), "AutoSend") == true, "Solution auto-send leaked or lost precedence.");
+        Check(Context.EffectiveValue<bool>(c.Call(store, "Load", solution, on), "AutoSend") == true &&
+            Context.EffectiveValue<bool>(c.Call(c.Store(f.Root, f.Legacy), "Load", solution, empty), "AutoSend") == false, "Temporary Window auto-send won wrongly or persisted.");
+        c.Call(store, "UpdateSolution", solution, c.Patch(empty, "AutoSend"));
+        Check(Context.EffectiveValue<bool>(c.Call(store, "Load", solution, empty), "AutoSend") == true, "Solution auto-send reset failed inheritance.");
+        string good = File.ReadAllText(f.Global);
+        foreach (string invalid in new[] { "", "yes", "TRUE", "on", "2", "True" })
+        {
+            string bad = good.Replace("autoSend=\"true\"", "autoSend=\"" + invalid + "\"");
+            File.WriteAllText(f.Global, bad);
+            Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "Invalid XML auto-send silently defaulted: " + invalid);
+            Check(File.ReadAllText(f.Global) == bad, "Invalid auto-send XML was rewritten.");
+        }
+        File.WriteAllText(f.Global, good);
+        c.Call(store, "UpdateGlobal", c.Patch(empty, "AutoSend"));
+        Check(!File.ReadAllText(f.Global).Contains("autoSend=") && Context.EffectiveValue<bool>(c.Call(store, "Load", null, empty), "AutoSend") == false &&
+            File.ReadAllText(f.Global).Contains("micMode=\"Hold\""), "Global auto-send reset did not restore Off or damaged other settings.");
+    }
         internal object Store(string root, string legacy) => Construct(store, root, legacy);
         internal object PreviewStore(string[] args, string optIn, string? root) =>
             Invoke(assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReaderPreview", true)!.GetMethod("CreateSettingsStore", Members)!, null, args, optIn, root)!;
@@ -120,7 +572,7 @@ internal static class SettingsRegressionTests
         Check(Context.Field<string>(store, "root") == f.Root && Context.Field<string>(store, "legacyPath") == legacy && !Context.Field<bool>(store, "importLegacy"), "Active preview escaped its pinned settings root or enabled legacy import.");
         File.WriteAllText(legacy, "Concise", new UTF8Encoding(false));
         object initial = c.Call(store, "ReadGlobal");
-        Check(Property<long>(initial, "Revision") == 0 && Context.Value<bool?>(initial, "Concise") == null && !File.Exists(f.Global), "Isolated missing settings read imported or wrote preferences.");
+        Check(Property<long>(initial, "Revision") == 0 && !File.Exists(f.Global), "Isolated missing settings read imported or wrote preferences.");
         const string variable = "VSCOPILOTCHATVOICE_SETTINGS_ROOT";
         string? previous = Environment.GetEnvironmentVariable(variable);
         try
@@ -129,9 +581,9 @@ internal static class SettingsRegressionTests
             Check(Context.Field<string>(c.PreviewStore(exp, "1", null), "root") == f.Root, "Actual launch environment did not select isolated settings storage.");
         }
         finally { Environment.SetEnvironmentVariable(variable, previous); }
-        c.Call(store, "UpdateGlobal", c.Patch(c.Values(concise: true, volume: 20), "Concise", "Volume"));
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 20), "Volume"));
         object reopened = c.PreviewStore(exp, "1", f.Root), global = c.Call(reopened, "ReadGlobal");
-        Check(File.Exists(f.Global) && Property<long>(global, "Revision") == 1 && Context.Value<bool?>(global, "Concise") == true && Context.Value<int?>(global, "Volume") == 20, "Isolated global settings did not persist within the selected root.");
+        Check(File.Exists(f.Global) && Property<long>(global, "Revision") == 1 && Context.Value<int?>(global, "Volume") == 20, "Isolated global settings did not persist within the selected root.");
         string solution = @"C:\Examples\Preview\Workspace.slnx";
         c.Call(reopened, "UpdateSolution", solution, c.Patch(c.Values(volume: 47), "Volume"));
         object effective = c.Call(reopened, "Load", solution, c.Values());
@@ -157,17 +609,16 @@ internal static class SettingsRegressionTests
 
     private static void VerifyValues(Context c)
     {
-        object empty = c.Values(), global = c.Values(true, true, "Voice-A", 10, 90), solution = c.Values(false, false, "Voice-B", -10, 0);
+        object empty = c.Values(), global = c.Values(true, "Voice-A", 10, 90), solution = c.Values(false, "Voice-B", -10, 0);
         object baseline = c.Effective(empty, empty, empty);
-        Check(!Context.EffectiveValue<bool>(baseline, "Concise") && Context.Origin(baseline, "Concise") == "BuiltIn", "Detailed default changed.");
         Check(!Context.EffectiveValue<bool>(baseline, "SpeakerEnabled"), "Defaults activate Speaker.");
         Check(Context.EffectiveValue<string>(baseline, "VoiceName") == "", "Default voice is not engine-selected.");
         Check(Context.EffectiveValue<int>(baseline, "Rate") == 0 && Context.EffectiveValue<int>(baseline, "Volume") == 100, "Speech defaults changed.");
-        object first = c.Effective(global, solution, c.Values(true, true, "Voice-C", 0, 100));
+        object first = c.Effective(global, solution, c.Values(true, "Voice-C", 0, 100));
         object second = c.Effective(global, solution, empty);
-        foreach (string name in new[] { "SpeakerEnabled", "Concise", "VoiceName", "Rate", "Volume" }) Check(Context.Origin(first, name) == "Window", "Window inheritance origin lost.");
+        foreach (string name in new[] { "SpeakerEnabled", "VoiceName", "Rate", "Volume" }) Check(Context.Origin(first, name) == "Window", "Window inheritance origin lost.");
         Check(Context.EffectiveValue<int>(first, "Rate") == 0 && Context.EffectiveValue<int>(second, "Volume") == 0, "Explicit zero treated as inheritance.");
-        Check(!Context.EffectiveValue<bool>(second, "Concise") && !Context.EffectiveValue<bool>(second, "SpeakerEnabled"), "Explicit false treated as inheritance.");
+        Check(!Context.EffectiveValue<bool>(second, "SpeakerEnabled"), "Explicit false treated as inheritance.");
         Check(Context.EffectiveValue<string>(first, "VoiceName") == "Voice-C" && Context.EffectiveValue<string>(second, "VoiceName") == "Voice-B", "Same-solution window voices are not isolated.");
         object reset = c.Effective(global, solution, c.Values(voice: ""));
         Check(Context.EffectiveValue<string>(reset, "VoiceName") == "" && Context.Origin(reset, "VoiceName") == "Window", "Engine-default reset lost its origin.");
@@ -232,7 +683,7 @@ internal static class SettingsRegressionTests
 
         using var f = new Fixture();
         object store = c.Store(f.Root, f.Legacy);
-        c.Call(store, "ReadGlobal");
+        File.WriteAllText(f.Global, "<voiceSettings version=\"1\" revision=\"1\" />");
         Check(!File.ReadAllText(f.Global).Contains("holdKey=") && c.Call(c.Call(store, "Load", null, empty), "GetHoldKey", (object?)null).ToString() == "LeftCtrl", "Existing schema-1 profiles without holdKey did not load with the new default.");
         c.Call(store, "UpdateGlobal", c.Patch(right, "HoldKey"));
         string solutionPath = @"C:\Examples\HoldKey\Workspace.slnx";
@@ -280,7 +731,7 @@ internal static class SettingsRegressionTests
         using var f = new Fixture();
         object store = c.Store(f.Root, f.Legacy);
         object migrated = c.Call(store, "ReadGlobal");
-        Check(Context.Value<object?>(migrated, "QueuePolicy") == null && Context.Value<bool?>(migrated, "Concise") == true && !File.ReadAllText(f.Global).Contains("queuePolicy="), "Legacy import changed queue defaults or remembered Concise.");
+        Check(Context.Value<object?>(migrated, "QueuePolicy") == null && !File.Exists(f.Global), "Reading missing settings changed queue defaults.");
         string solution = @"C:\Examples\Queue\Workspace.slnx", other = @"C:\Examples\OtherQueue\Workspace.slnx";
         string[] names = { "FinishCurrentThenLatest", "SwitchImmediatelyToLatest", "ReadEveryReplyInOrder" };
         for (int value = 0; value < names.Length; value++)
@@ -308,14 +759,14 @@ internal static class SettingsRegressionTests
         File.WriteAllText(f.Global, good);
         c.Call(store, "UpdateGlobal", c.Patch(empty, "QueuePolicy"));
         Check(!File.ReadAllText(f.Global).Contains("queuePolicy=") && Context.EffectiveValue<object>(c.Call(store, "Load", solution, empty), "QueuePolicy").ToString() == names[0], "Clearing global queue failed to restore built-in policy.");
-        Check(File.ReadAllText(f.Legacy) == "Concise" && Context.Value<bool?>(c.Call(store, "ReadGlobal"), "Concise") == true, "Queue updates changed remembered reading mode.");
+        Check(File.ReadAllText(f.Legacy) == "Concise", "Queue updates changed the separate reading preference file.");
     }
 
     private static void VerifyQueueRuntime(Context c)
     {
         if (c.Dll == null) return;
         Type runtime = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.VoiceRuntimeSettings", true)!;
-        string[] fields = { "speech", "audio", "conciseOverride", "speakerEnabled", "queuePolicy" };
+        string[] fields = { "speech", "audio", "speakerEnabled", "queuePolicy", "micMode" };
         object?[] original = fields.Select(name => runtime.GetField(name, Members)!.GetValue(null)).ToArray();
         int notifications = 0;
         EventHandler changed = (sender, args) => notifications++;
@@ -326,15 +777,19 @@ internal static class SettingsRegressionTests
             object audio = original[1]!;
             void Set(object settings) => Invoke(runtime.GetMethod("Set", Members)!, null, settings, audio);
             object Value(string name) => runtime.GetProperty(name, Members)!.GetValue(null)!;
-            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2), c.Values(queuePolicy: 0), c.Values(speaker: false, queuePolicy: 1)));
+            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2, micMode: 1), c.Values(queuePolicy: 0), c.Values(speaker: false, queuePolicy: 1, micMode: 0)));
+            Check(Value("MicMode").ToString() == "Toggle", "Runtime did not publish the Window Mic mode.");
             Check(!(bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "SwitchImmediatelyToLatest" && notifications == 1, "Runtime did not publish effective Speaker/queue together with one notification.");
-            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2), c.Values(), c.Values()));
+            Set(c.Effective(c.Values(speaker: true, queuePolicy: 2, micMode: 1), c.Values(), c.Values()));
+            Check(Value("MicMode").ToString() == "Hold", "Runtime lost inherited Mic mode.");
             Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder" && notifications == 2, "Runtime lost inherited Speaker/queue.");
             Invoke(runtime.GetMethod("SetAudio", Members)!, null, audio);
+            Check(Value("MicMode").ToString() == "Hold", "Audio update changed Mic mode.");
             Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder", "Audio update reset Speaker/queue.");
             Refused<ArgumentNullException>(() => Invoke(runtime.GetMethod("Set", Members)!, null, null, audio), "Runtime accepted null effective settings.");
             Check((bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "ReadEveryReplyInOrder" && notifications == 3, "Rejected runtime update changed state or notified.");
             Set(c.Effective(c.Values(), c.Values(), c.Values()));
+            Check(Value("MicMode").ToString() == "Toggle", "Runtime failed the built-in Mic default.");
             Check(!(bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "FinishCurrentThenLatest" && notifications == 4, "Runtime built-in defaults activate Speaker or change queue default.");
         }
         finally
@@ -356,7 +811,7 @@ internal static class SettingsRegressionTests
         Type? runtime = null;
         object? adapter = null;
         EventInfo? changedEvent = null;
-        string[] fields = { "speech", "audio", "appearance", "conciseOverride", "speakerEnabled", "queuePolicy" };
+        string[] fields = { "speech", "audio", "appearance", "speakerEnabled", "queuePolicy" };
         object?[]? original = null;
         int notifications = 0, presentations = 0;
         EventHandler changed = (sender, args) => notifications++;
@@ -390,10 +845,10 @@ internal static class SettingsRegressionTests
             string[] names = { "SpeakerEnabled", "VoiceName", "Rate", "Volume", "AudioPolicy", "DuckPercent", "Theme", "FontSize", "QueuePolicy" };
             c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false, voice: "Global", rate: 1, volume: 90,
                 audioPolicy: 1, duckPercent: 25, theme: 1, fontSize: 12, queuePolicy: 0), names));
-            c.Call(store, "UpdateSolution", a, c.Patch(c.Values(speaker: true, concise: false, voice: "Solution-A", rate: 3, volume: 71,
-                audioPolicy: 2, duckPercent: 30, theme: 2, fontSize: 20, queuePolicy: 2), names.Concat(new[] { "Concise" }).ToArray()));
-            c.Call(store, "UpdateSolution", b, c.Patch(c.Values(speaker: false, concise: true, voice: "Solution-B", rate: -4, volume: 41,
-                audioPolicy: 0, duckPercent: 40, theme: 3, fontSize: 17, queuePolicy: 1), names.Concat(new[] { "Concise" }).ToArray()));
+            c.Call(store, "UpdateSolution", a, c.Patch(c.Values(speaker: true, voice: "Solution-A", rate: 3, volume: 71,
+                audioPolicy: 2, duckPercent: 30, theme: 2, fontSize: 20, queuePolicy: 2), names));
+            c.Call(store, "UpdateSolution", b, c.Patch(c.Values(speaker: false, voice: "Solution-B", rate: -4, volume: 41,
+                audioPolicy: 0, duckPercent: 40, theme: 3, fontSize: 17, queuePolicy: 1), names));
             var persisted = Directory.GetFiles(root, "*.xml").ToDictionary(path => path, File.ReadAllText);
             object Refresh(string? solution, object window)
             {
@@ -402,7 +857,7 @@ internal static class SettingsRegressionTests
                 Check(notifications == before + 1, "Scoped runtime refresh did not publish one complete snapshot.");
                 return effective;
             }
-            void Snapshot(bool enabled, string queue, string voice, int rate, int volume, int audio, int duck, int theme, double font, bool? concise)
+            void Snapshot(bool enabled, string queue, string voice, int rate, int volume, int audio, int duck, int theme, double font)
             {
                 Check((bool)Value("SpeakerEnabled") == enabled && Value("QueuePolicy").ToString() == queue,
                     "Solution transition retained stale Speaker/queue settings.");
@@ -410,12 +865,11 @@ internal static class SettingsRegressionTests
                 Check(Property<string>(speech, "Voice") == voice && Property<int>(speech, "Rate") == rate && Property<int>(speech, "Volume") == volume,
                     "Solution transition retained another owner's speech preferences.");
                 Check(Convert.ToInt32(Property<object>(policy, "Policy")) == audio && Property<int>(policy, "DuckPercent") == duck &&
-                    Property<int>(appearance, "Theme") == theme && Property<double>(appearance, "FontSize") == font &&
-                    Equals(runtime.GetProperty("ConciseOverride", Members)!.GetValue(null), concise),
-                    "Solution transition lost scoped audio, appearance or version inheritance.");
+                    Property<int>(appearance, "Theme") == theme && Property<double>(appearance, "FontSize") == font,
+                    "Solution transition lost scoped audio or appearance.");
             }
             Refresh(a, empty);
-            Snapshot(true, "ReadEveryReplyInOrder", "Solution-A", 3, 71, 2, 30, 2, 20, false);
+            Snapshot(true, "ReadEveryReplyInOrder", "Solution-A", 3, 71, 2, 30, 2, 20);
 
             Type adapterType = assembly.GetType("VsCopilotChatVoice.VisualStudio.NativeReplyPlayback", true)!;
             Type originType = assembly.GetType("VsCopilotChatVoice.History.CapturedConversationIdentity", true)!;
@@ -457,7 +911,7 @@ internal static class SettingsRegressionTests
                 "Scope fixture did not exercise an active owner with a real queued reply.");
             Task starting = EditorField<Task>(adapter, "commandWork");
             Refresh(b, empty); Preferences();
-            Snapshot(false, "SwitchImmediatelyToLatest", "Solution-B", -4, 41, 0, 40, 3, 17, true);
+            Snapshot(false, "SwitchImmediatelyToLatest", "Solution-B", -4, 41, 0, 40, 3, 17);
             Check(Property<IReadOnlyCollection<string>>(playbackPolicy, "PendingReplyIds").Count == 0 &&
                 registrations.Count == 1 && ((Task)pendingTask).IsCanceled,
                 "Passive solution Off did not immediately cancel old presentation and flush its queue.");
@@ -465,13 +919,13 @@ internal static class SettingsRegressionTests
             Receive("B-off");
             Refresh(a, empty); Preferences();
             Refresh(null, empty); Preferences();
-            Snapshot(false, "FinishCurrentThenLatest", "Global", 1, 90, 1, 25, 1, 12, null);
-            object window = c.Values(speaker: true, concise: true, voice: "Window", rate: 0, volume: 57,
+            Snapshot(false, "FinishCurrentThenLatest", "Global", 1, 90, 1, 25, 1, 12);
+            object window = c.Values(speaker: true, voice: "Window", rate: 0, volume: 57,
                 audioPolicy: 2, duckPercent: 60, theme: 0, fontSize: 15, queuePolicy: 0);
             foreach (string? solution in new string?[] { a, b, null })
             {
                 object effective = Refresh(solution, window); Preferences();
-                Snapshot(true, "FinishCurrentThenLatest", "Window", 0, 57, 2, 60, 0, 15, true);
+                Snapshot(true, "FinishCurrentThenLatest", "Window", 0, 57, 2, 60, 0, 15);
                 Check(Context.Origin(effective, "SpeakerEnabled") == "Window", "Solution switch discarded live window precedence.");
             }
             Refresh(a, c.Values(speaker: false)); Preferences();
@@ -581,7 +1035,7 @@ internal static class SettingsRegressionTests
             if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             object store = c.Store(f.Root, f.Legacy), window = c.Values();
             string solution = @"C:\Examples\Editor\Workspace.slnx";
-            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false, concise: true, voice: "Voice-A", rate: 5,
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: false, voice: "Voice-A", rate: 5,
                 volume: 70, audioPolicy: 1, duckPercent: 40, theme: 2, fontSize: 20, pillColor: "#006064",
                 pillTransparency: 50, holdKey: 1), Enum.GetNames(typeof(VoiceSetting))));
             string globalBefore = File.ReadAllText(f.Global);
@@ -597,6 +1051,10 @@ internal static class SettingsRegressionTests
                 new Action(() => notifications++), new Action<Exception>(errors.Add))!;
             var scope = EditorField<ComboBox>(editor, "scope");
             var key = EditorField<ComboBox>(editor, "holdKey");
+            Check(AutomationProperties.GetName(key) == "Recording key" && UIElementAutomationPeer.CreatePeerForElement(key).GetName() == "Recording key",
+                "The visible recording-key selector kept its Hold-only accessible label.");
+            Check(((string)key.ToolTip).Contains("following the selected recording mode") && ((string)key.ToolTip).Contains("tap to start/stop") &&
+                ((string)key.ToolTip).Contains("hold and release"), "The recording-key tooltip did not explain both modes.");
             var rate = EditorField<Slider>(editor, "rate");
             var volume = EditorField<Slider>(editor, "volume");
             var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
@@ -608,7 +1066,7 @@ internal static class SettingsRegressionTests
             Check(scope.SelectedIndex == 1 && key.SelectedIndex == 0 && key.IsEnabled && !timer.IsEnabled, "Editor initialization changed hold-key scope or queued a save.");
             Check(notifications == 0 && errors.Count == 0, "Loading the editor saved settings or reported an error.");
             key.SelectedIndex = 1;
-            Check(statusPeer.GetName() == status.Text && status.Text.StartsWith("Hold key saved", StringComparison.Ordinal), "Successful settings save is absent from the live status peer.");
+            Check(statusPeer.GetName() == status.Text && status.Text.StartsWith("Recording key saved", StringComparison.Ordinal), "Successful settings save is absent from the live status peer.");
             object saved = c.Call(store, "ReadSolution", solution);
             Check(Context.Value<object>(saved, "HoldKey").ToString() == "LeftCtrl", "The actual selector did not save explicit Left Ctrl.");
             foreach (string name in Enum.GetNames(typeof(VoiceSetting)).Where(name => name != "HoldKey"))
@@ -653,8 +1111,8 @@ internal static class SettingsRegressionTests
             using (var held = new FileStream(f.Global + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 key.SelectedIndex = 2;
             Check(errors.Count == 1 && errors[0] is TimeoutException && notifications == before && File.ReadAllText(f.Global) == beforeFailure, "Failed selector save was not reported or modified settings.");
-            Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Hold key was not saved:", StringComparison.Ordinal) && Property<object?>(EditorField<object>(editor, "loadedOverrides"), "HoldKey") == null, "Failed selector save changed the loaded snapshot or hid the error.");
-            Check(statusPeer.GetName() == status.Text && statusPeer.GetName().StartsWith("Hold key was not saved:", StringComparison.Ordinal), "Settings save failure is absent from the live status peer.");
+            Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Recording key was not saved:", StringComparison.Ordinal) && Property<object?>(EditorField<object>(editor, "loadedOverrides"), "HoldKey") == null, "Failed selector save changed the loaded snapshot or hid the error.");
+            Check(statusPeer.GetName() == status.Text && statusPeer.GetName().StartsWith("Recording key was not saved:", StringComparison.Ordinal), "Settings save failure is absent from the live status peer.");
             key.SelectedIndex = 1;
             Check(Context.Value<object>(c.Call(store, "ReadGlobal"), "HoldKey").ToString() == "LeftCtrl" && notifications == before + 1, "Explicit selection did not recover after the settings lock was released.");
             Check(File.ReadAllText(f.Legacy) == "Concise" && windowWrites == 0 && !timer.IsEnabled, "Editor changed the isolated legacy preference, Window scope or pending-save state.");
@@ -715,8 +1173,8 @@ internal static class SettingsRegressionTests
             if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             object store = c.Store(f.Root, f.Legacy), window = c.Values(speaker: false, volume: 35);
             string solution = @"C:\Examples\QueueEditor\Workspace.slnx";
-            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: true, concise: true, rate: 5, volume: 70, holdKey: 1, queuePolicy: 2),
-                "SpeakerEnabled", "Concise", "Rate", "Volume", "HoldKey", "QueuePolicy"));
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: true, rate: 5, volume: 70, holdKey: 1, queuePolicy: 2),
+                "SpeakerEnabled", "Rate", "Volume", "HoldKey", "QueuePolicy"));
             string globalBefore = File.ReadAllText(f.Global);
             int notifications = 0, windowWrites = 0;
             var errors = new List<Exception>();
@@ -851,12 +1309,11 @@ internal static class SettingsRegressionTests
                         new[] { "Global", "Solution", "Window" }[selectedScope], "Explicit scoped Settings enable did not request replay once.");
                     scope.SelectedIndex = (selectedScope + 1) % 3;
                     scope.SelectedIndex = selectedScope;
-                    EditorField<CheckBox>(editor, "concise").IsChecked = true;
                     EditorField<ComboBox>(editor, "queuePolicy").SelectedIndex = 2;
                     EditorField<Slider>(editor, "rate").Value = 1;
                     Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
                     Check(requests == 1 && EditorField<object?>(editor, "previewHost") == null,
-                        "Scope/queue/Concise/rate synchronization replayed history or started speech.");
+                        "Scope/queue/rate synchronization replayed history or started speech.");
                     object externalPatch = c.Patch(c.Values(speaker: false, queuePolicy: 2), "SpeakerEnabled", "QueuePolicy");
                     if (selectedScope == 0) c.Call(store, "UpdateGlobal", externalPatch);
                     else if (selectedScope == 1) c.Call(store, "UpdateSolution", solution, externalPatch);
@@ -869,6 +1326,28 @@ internal static class SettingsRegressionTests
                     Check(Context.EffectiveValue<object>(afterExternalEdit, "QueuePolicy").ToString() == "ReadEveryReplyInOrder" &&
                         Context.EffectiveValue<int>(afterExternalEdit, "Volume") == 79,
                         "An unrelated Settings save discarded an external queue policy or lost the edited volume.");
+                    Check(speaker.IsChecked == true, "The reopen regression did not retain the stale pre-toggle checkbox.");
+                    var rate = EditorField<Slider>(editor, "rate");
+                    var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+                    var refresh = editorType.GetMethod("UpdateSolutionPath", Members)!;
+                    rate.Value = 2;
+                    int beforeRefresh = notifications;
+                    Invoke(refresh, editor, solution.ToUpperInvariant());
+                    Check(scope.SelectedIndex == selectedScope && speaker.IsChecked == false &&
+                        EditorField<ComboBox>(editor, "queuePolicy").SelectedIndex == 3,
+                        "Reopening Settings for the same solution retained stale Speaker/queue controls or changed scope.");
+                    Check(!timer.IsEnabled && rate.Value == 2 && notifications == beforeRefresh + 1 && requests == 1 &&
+                        Context.EffectiveValue<int>(c.Call(store, "Load", solution, window), "Rate") == 2,
+                        "Same-solution reopening lost pending sliders, saved more than once or replayed history.");
+                    string globalAfterRefresh = File.ReadAllText(f.Global);
+                    long solutionRevision = Property<long>(c.Call(store, "ReadSolution", solution), "Revision");
+                    object windowAfterRefresh = window;
+                    beforeRefresh = notifications;
+                    Invoke(refresh, editor, solution);
+                    Check(notifications == beforeRefresh && requests == 1 && File.ReadAllText(f.Global) == globalAfterRefresh &&
+                        Property<long>(c.Call(store, "ReadSolution", solution), "Revision") == solutionRevision &&
+                        ReferenceEquals(window, windowAfterRefresh) && EditorField<object?>(editor, "previewHost") == null,
+                        "Passive reopening wrote a scope, replayed history or started speech.");
                     speaker.IsChecked = false;
                     Check(requests == 1 && !Context.EffectiveValue<bool>(c.Call(store, "Load", solution, window), "SpeakerEnabled"),
                         "Explicit Off requested replay or failed to persist.");
@@ -885,6 +1364,11 @@ internal static class SettingsRegressionTests
                             File.ReadAllText(f.Global) == before, "Failed Settings enable replayed, published or changed persisted state.");
                         Check(EditorField<TextBlock>(editor, "status").Text.StartsWith("Settings were not saved:", StringComparison.Ordinal),
                             "Failed explicit enable hid its save error.");
+                        Invoke(refresh, editor, solution);
+                        Check(speaker.IsChecked == true && Property<int>(EditorField<object>(editor, "pendingFields"), "Count") == 1 &&
+                            EditorField<TextBlock>(editor, "status").Text.StartsWith("Settings were not saved:", StringComparison.Ordinal) &&
+                            errors.Count == 1 && notifications == beforeNotifications && requests == 2 && File.ReadAllText(f.Global) == before,
+                            "Reopening discarded a failed pending edit, hid its error or retried the failed save.");
                         window = c.Values(speaker: false);
                         Invoke(editorType.GetMethod("LoadScope", Members)!, editor);
                         speaker.IsChecked = true;
@@ -895,6 +1379,10 @@ internal static class SettingsRegressionTests
                     {
                         c.Call(store, "UpdateGlobal", c.Patch(c.Values(speaker: true), "SpeakerEnabled"));
                         ((Task)Invoke(editorType.GetMethod("ResetAsync", Members)!, editor)!).GetAwaiter().GetResult();
+                        beforeRefresh = notifications;
+                        Invoke(refresh, editor, solution);
+                        Check(speaker.IsChecked == null && speaker.Tag as string == "On" && notifications == beforeRefresh && requests == 2,
+                            "Reopening replaced inherited Speaker with an explicit value or emitted enable intent.");
                         speaker.IsChecked = true;
                         Check(requests == 2, "Inherited/already-effective On was mistaken for a new enable action.");
                     }
@@ -915,17 +1403,87 @@ internal static class SettingsRegressionTests
         }
     }
 
+    private static void VerifyMeetingAudio(Context c)
+    {
+        object empty = c.Values();
+        object baseline = c.Effective(empty, empty, empty);
+        Check(Context.EffectiveValue<int>(baseline, "MeetingAudio") == 0 && Context.Origin(baseline, "MeetingAudio") == "BuiltIn" &&
+            Context.EffectiveValue<int>(baseline, "MeetingDuckPercent") == 25 && Context.Origin(baseline, "MeetingDuckPercent") == "BuiltIn",
+            "Meeting audio defaults changed (mute, 25 percent).");
+        object inheritedGlobal = c.Values(meetingAudio: 1, meetingDuckPercent: 40), inheritedSolution = c.Values(meetingDuckPercent: 10);
+        object inherited = c.Effective(inheritedGlobal, inheritedSolution, empty);
+        Check(Context.EffectiveValue<int>(inherited, "MeetingAudio") == 1 && Context.Origin(inherited, "MeetingAudio") == "Global",
+            "Meeting audio mode did not inherit from global scope.");
+        Check(Context.EffectiveValue<int>(inherited, "MeetingDuckPercent") == 10 && Context.Origin(inherited, "MeetingDuckPercent") == "Solution",
+            "Meeting duck percentage did not override its inherited value.");
+        foreach (int invalid in new[] { -1, 3 }) Refused<ArgumentException>(() => c.Values(meetingAudio: invalid), "Invalid meeting audio mode accepted.");
+        foreach (int invalid in new[] { -1, 101 }) Refused<ArgumentException>(() => c.Values(meetingDuckPercent: invalid), "Invalid meeting duck percentage accepted.");
+
+        using (var f = new Fixture())
+        {
+            object store = c.Store(f.Root, f.Legacy);
+            object saved = c.Call(store, "UpdateGlobal", c.Patch(c.Values(meetingAudio: 2, meetingDuckPercent: 55), "MeetingAudio", "MeetingDuckPercent"));
+            Check(Context.Value<int?>(saved, "MeetingAudio") == 2 && Context.Value<int?>(saved, "MeetingDuckPercent") == 55, "Meeting audio patch was not applied.");
+            Check(File.ReadAllText(f.Global).Contains("meetingAudio=\"2\"") && File.ReadAllText(f.Global).Contains("meetingDuckPercent=\"55\""),
+                "Meeting audio was not written to the settings file.");
+            object reread = c.Call(c.Store(f.Root, f.Legacy), "ReadGlobal");
+            Check(Context.Value<int?>(reread, "MeetingAudio") == 2 && Context.Value<int?>(reread, "MeetingDuckPercent") == 55,
+                "Meeting audio did not round-trip through a fresh store.");
+            object cleared = c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "MeetingAudio"));
+            Check(Context.Value<int?>(cleared, "MeetingAudio") == null && Context.Value<int?>(cleared, "MeetingDuckPercent") == 55,
+                "Clearing the meeting mode discarded the duck percentage.");
+            Check(Context.Value<int?>(cleared, "Rate") == null && Context.Value<int?>(cleared, "Volume") == null,
+                "Meeting audio patch changed unrelated settings.");
+        }
+
+        if (c.Dll == null) return;
+        Assembly vs = Assembly.LoadFrom(Path.GetFullPath(c.Dll));
+        Type policy = vs.GetType("VsCopilotChatVoice.VisualStudio.MeetingAudioPolicy", true)!;
+        Type mode = vs.GetType("VsCopilotChatVoice.VisualStudio.MeetingAudioMode", true)!;
+        Type meetingSettings = vs.GetType("VsCopilotChatVoice.VisualStudio.MeetingAudioSettings", true)!;
+        Type detector = vs.GetType("VsCopilotChatVoice.VisualStudio.MicrophoneMeetingDetector", true)!;
+        Type options = vs.GetType("VsCopilotChatVoice.Speech.SpeechOptionsSnapshot", true)!;
+        object Options(int volume) => options.GetConstructors().Single().Invoke(new object[] { "Voice-A", 2, volume });
+        object Settings(int modeValue, int percent) =>
+            Invoke(meetingSettings.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).Single(), null,
+                Enum.ToObject(mode, modeValue), percent)!;
+        MethodInfo adjust = policy.GetMethod("Adjust", Members)!;
+        int Volume(object result) => Property<int>(result, "Volume");
+        Check(Volume(Invoke(adjust, null, Options(80), Settings(0, 25), true)!) == 0, "Mute did not silence the Reader during a meeting.");
+        Check(Volume(Invoke(adjust, null, Options(80), Settings(1, 25), true)!) == 20, "Duck did not keep the configured percentage of the volume.");
+        Check(Volume(Invoke(adjust, null, Options(80), Settings(1, 0), true)!) == 0 && Volume(Invoke(adjust, null, Options(80), Settings(1, 100), true)!) == 80,
+            "Duck percentage bounds were not honoured.");
+        Check(Volume(Invoke(adjust, null, Options(80), Settings(2, 25), true)!) == 80, "Ignore-meetings mode changed the volume.");
+        Check(Volume(Invoke(adjust, null, Options(80), Settings(0, 25), false)!) == 80 && Volume(Invoke(adjust, null, Options(80), Settings(1, 25), false)!) == 80,
+            "Volume changed while no meeting was active.");
+        object muted = Invoke(adjust, null, Options(80), Settings(0, 25), true)!;
+        Check(Property<string>(muted, "Voice") == "Voice-A" && Property<int>(muted, "Rate") == 2, "Meeting policy changed the voice or rate.");
+        Refused<ArgumentException>(() => Settings(0, 101), "Invalid meeting duck percentage accepted by the runtime settings.");
+
+        MethodInfo evaluate = detector.GetMethod("Evaluate", Members)!;
+        bool Meeting(params KeyValuePair<string, bool>[] users) => (bool)Invoke(evaluate, null, users, null)!;
+        var teams = new KeyValuePair<string, bool>("MSTeams_8wekyb3d8bbwe", true);
+        Check(!Meeting(), "No microphone users reported a meeting.");
+        Check(Meeting(teams), "An active conferencing app was not treated as a meeting.");
+        Check(!Meeting(new KeyValuePair<string, bool>("MSTeams_8wekyb3d8bbwe", false)), "An idle conferencing app was treated as a meeting.");
+        Check(!Meeting(new KeyValuePair<string, bool>(@"C:#Program Files#Microsoft Visual Studio#18#Insiders#Common7#IDE#devenv.exe", true),
+            new KeyValuePair<string, bool>(@"C:#Tools#VoiceType.exe", true),
+            new KeyValuePair<string, bool>(@"C:#Repo#VsCopilotChatVoice.InputController.exe", true)),
+            "Visual Studio, VoiceType or this extension counted as a meeting.");
+        Check(Meeting(new KeyValuePair<string, bool>(@"C:#Tools#VoiceType.exe", true), teams), "An excluded app hid a real meeting.");
+    }
+
     private static void VerifyStore(Context c)
     {
         using var f = new Fixture();
         object store = c.Store(f.Root, f.Legacy);
         object global = c.Call(store, "ReadGlobal");
-        Check(Context.Value<bool?>(global, "Concise") == true && Property<long>(global, "Revision") == 1, "Legacy Concise was not imported.");
+        Check(Property<long>(global, "Revision") == 0 && !File.Exists(f.Global), "The old reading-mode file was imported into settings.");
         Check(File.ReadAllText(f.Legacy) == "Concise", "Migration changed legacy preference.");
         File.WriteAllText(f.Legacy, "Detailed");
-        Check(Context.Value<bool?>(c.Call(store, "ReadGlobal"), "Concise") == true, "Legacy migration repeated.");
+        Check(Property<long>(c.Call(store, "ReadGlobal"), "Revision") == 0, "Legacy file produced a settings revision.");
         global = c.Call(store, "UpdateGlobal", c.Patch(c.Values(voice: "Voice-A", rate: 5), "VoiceName", "Rate"));
-        Check(Context.Value<bool?>(global, "Concise") == true && Context.Value<int?>(global, "Rate") == 5, "Global patch reset mode.");
+        Check(Context.Value<int?>(global, "Rate") == 5, "Global patch lost a value.");
         string solution = @"C:\Examples\Agent\Workspace.slnx", other = @"C:\Examples\Other\Workspace.slnx";
         object missing = c.Call(store, "ReadSolution", solution);
         Check(Property<long>(missing, "Revision") == 0 && Context.Value<string?>(missing, "VoiceName") == null, "Missing solution is not inherited.");
@@ -933,7 +1491,6 @@ internal static class SettingsRegressionTests
         object loaded = c.Call(store, "Load", @"c:\examples\agent\WORKSPACE.SLNX", c.Values(rate: 0));
         Check(Context.EffectiveValue<string>(loaded, "VoiceName") == "Voice-B" && Context.Origin(loaded, "VoiceName") == "Solution", "Solution scope not restored.");
         Check(Context.EffectiveValue<int>(loaded, "Rate") == 0 && Context.Origin(loaded, "Rate") == "Window", "Window override not applied.");
-        Check(Context.EffectiveValue<bool>(loaded, "Concise") && Context.Origin(loaded, "Concise") == "Global", "Global mode did not inherit.");
         Check(Context.EffectiveValue<string>(c.Call(store, "Load", other, c.Values()), "VoiceName") == "Voice-A", "Different solution inherited another override.");
         c.Call(store, "UpdateSolution", solution, c.Patch(c.Values(), "VoiceName"));
         Check(Context.EffectiveValue<string>(c.Call(store, "Load", solution, c.Values()), "VoiceName") == "Voice-A", "Removing override did not restore inheritance.");
@@ -952,7 +1509,7 @@ internal static class SettingsRegressionTests
         File.WriteAllText(f.Global, beforePill);
         c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "PillColor", "PillTransparency"));
         string good = File.ReadAllText(f.Global);
-        string[] bad = { "", "<other/>", "<voiceSettings version='2' revision='1'/>", "<voiceSettings version='1'/>", "<voiceSettings version='1' revision='0'/>", "<voiceSettings version='1' revision='1' unknown='x'/>", "<voiceSettings version='1' revision='1' concise='perhaps'/>", "<voiceSettings version='1' revision='1' rate='11'/>", "<voiceSettings version='1' revision='1' volume='101'/>", "<voiceSettings version='1' revision='1'><extra/></voiceSettings>", "<voiceSettings version='1' revision='1'/><extra/>", "<!DOCTYPE voiceSettings [<!ENTITY external SYSTEM 'file:///nonexistent'>]><voiceSettings version='1' revision='1' voice='&external;'/>", new string('X', 16385) };
+        string[] bad = { "", "<other/>", "<voiceSettings version='2' revision='1'/>", "<voiceSettings version='1'/>", "<voiceSettings version='1' revision='0'/>", "<voiceSettings version='1' revision='1' unknown='x'/>", "<voiceSettings version='1' revision='1' rate='11'/>", "<voiceSettings version='1' revision='1' fastTranscription='maybe'/>", "<voiceSettings version='1' revision='1' volume='101'/>", "<voiceSettings version='1' revision='1'><extra/></voiceSettings>", "<voiceSettings version='1' revision='1'/><extra/>", "<!DOCTYPE voiceSettings [<!ENTITY external SYSTEM 'file:///nonexistent'>]><voiceSettings version='1' revision='1' voice='&external;'/>", new string('X', 16385) };
         foreach (string invalid in bad)
         {
             File.WriteAllText(f.Global, invalid);
@@ -960,6 +1517,16 @@ internal static class SettingsRegressionTests
             Refused<InvalidDataException>(() => c.Call(store, "UpdateGlobal", c.Patch(c.Values(rate: 1), "Rate")), "Update overwrote corrupt settings.");
             Check(File.ReadAllText(f.Global) == invalid, "Rejected settings were changed.");
         }
+        // Older builds also saved a "fastMargin" value for Faster transcription: it loads, is ignored, and is dropped on the next save.
+        File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' fastTranscription='true' fastMargin='3' rate='4'/>");
+        Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 4, "A profile with the removed fastMargin attribute did not load.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 30), "Volume"));
+        Check(!File.ReadAllText(f.Global).Contains("fastMargin") && File.ReadAllText(f.Global).Contains("fastTranscription=\"true\""), "The removed fastMargin attribute was kept or the faster-transcription choice was lost.");
+        // A profile saved by an older build may still carry the removed reading-mode attribute: it loads, is ignored, and is dropped on the next save.
+        File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' concise='true' rate='3'/>");
+        Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 3, "A profile with the removed reading-mode attribute did not load.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 20), "Volume"));
+        Check(!File.ReadAllText(f.Global).Contains("concise") && File.ReadAllText(f.Global).Contains("rate=\"3\""), "The removed reading-mode attribute was kept or other settings were lost.");
         File.WriteAllText(f.Global, good);
         using (var blocked = new FileStream(f.Global, FileMode.Open, FileAccess.Read, FileShare.Read))
             Refused<IOException>(() => c.Call(store, "UpdateGlobal", c.Patch(c.Values(rate: 6), "Rate")), "Uncooperative delete lock not surfaced.");
@@ -975,17 +1542,16 @@ internal static class SettingsRegressionTests
         Check(File.ReadAllText(f.Global) == good, "Timed-out update modified settings.");
         File.Delete(f.Global);
         File.WriteAllText(f.Legacy, "invalid");
-        Refused<InvalidDataException>(() => c.Call(store, "ReadGlobal"), "Invalid legacy preference reset during import.");
-        Check(!File.Exists(f.Global) && File.ReadAllText(f.Legacy) == "invalid", "Failed import persisted or changed data.");
+        Check(Property<long>(c.Call(store, "ReadGlobal"), "Revision") == 0, "An old reading-mode file was read into settings.");
+        Check(!File.Exists(f.Global) && File.ReadAllText(f.Legacy) == "invalid", "Reading settings persisted or changed the old reading-mode file.");
         File.Delete(f.Legacy);
-        Check(Context.Value<bool?>(c.Call(store, "ReadGlobal"), "Concise") == false, "Missing legacy did not default Detailed.");
     }
 
     private static void VerifyWatch(Context c)
     {
         using var f = new Fixture();
         object store = c.Store(f.Root, f.Legacy);
-        c.Call(store, "ReadGlobal");
+        File.WriteAllText(f.Global, "<voiceSettings version=\"1\" revision=\"1\" />");
         using var global = new ManualResetEvent(false);
         using var solution = new ManualResetEvent(false);
         var errors = new ConcurrentQueue<Exception>();
@@ -1059,7 +1625,7 @@ internal static class SettingsRegressionTests
             finally { StopOwned(first); StopOwned(second); }
         }
         object merged = c.Call(store, "ReadGlobal");
-        Check(Context.Value<int?>(merged, "Rate") == 7 && Context.Value<int?>(merged, "Volume") == 37 && Context.Value<bool?>(merged, "Concise") == true, "Real-process updates lost another field or legacy mode.");
+        Check(Context.Value<int?>(merged, "Rate") == 7 && Context.Value<int?>(merged, "Volume") == 37, "Real-process updates lost another field.");
         Check(Property<long>(merged, "Revision") == revision + 40, "Real-process serialized revisions lost an update.");
         string owner = Guid.NewGuid().ToString("N");
         using (Process child = StartChild(c, f, "lock", owner))
@@ -1140,7 +1706,7 @@ internal static class SettingsRegressionTests
             foreach (string? dll in args.Length == 2 ? new string?[] { null, args[1] } : new string?[] { null })
             {
                 var c = new Context(dll);
-                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyHoldKey(c); VerifyQueuePolicy(c); VerifyQueueRuntime(c); VerifyNativeSolutionRuntime(c); VerifyHoldKeyEditor(c); VerifyQueuePolicyEditor(c); VerifySpeakerEnableEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
+                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyMeetingAudio(c); VerifyHoldKey(c); Context.VerifyMicMode(c); Context.VerifyAutoSend(c); Context.VerifyLivePreview(c); Context.VerifyRecordLimit(c); Context.VerifyRecordingSource(c); VerifyQueuePolicy(c); VerifyQueueRuntime(c); VerifyNativeSolutionRuntime(c); VerifyHoldKeyEditor(c); VerifyMicModeEditor(c); VerifyTabOrderEditor(c); VerifyQueuePolicyEditor(c); VerifySpeakerEnableEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
             }
             Console.WriteLine("PASS: " + assertions + " scoped-settings assertions; isolated files/processes, no VS/audio or production preferences.");
             return 0;

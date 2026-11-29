@@ -16,6 +16,7 @@ using VsCopilotChatVoice.InputController;
 using VsCopilotChatVoice.Ipc;
 using VsCopilotChatVoice.Pill;
 using VsCopilotChatVoice.VoiceRunner;
+using VsCopilotChatVoice.Transcription;
 
 internal static class InputBackendRegressionTests
 {

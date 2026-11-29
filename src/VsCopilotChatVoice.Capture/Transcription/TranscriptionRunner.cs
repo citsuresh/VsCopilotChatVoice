@@ -1,12 +1,57 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.Capture
 {
+    // Removes every non-speech placeholder a speech engine prints for silence, noise or unclear audio ("[BLANK_AUDIO]", "(indistinct)",
+    // "(music)", "[ Silence ]", "*sighs*", "(Speaker 1)", music notes). A speech engine puts such labels in square brackets, asterisks
+    // or parentheses and never uses them for words the speaker said, so ALL square-bracket and asterisk labels and every parenthesised
+    // phrase without a digit are removed (a fixed list of sound words missed "(indistinct)"). Parentheses holding digits, such as a
+    // phone number or a calculation, are kept. Text outside the labels is never rewritten.
+    internal static class NonSpeechText
+    {
+        private static readonly Regex Bracketed = new Regex(@"\[[^\[\]\r\n]{0,80}\]", RegexOptions.Compiled);
+        private static readonly Regex Starred = new Regex(@"\*[^*\r\n]{1,40}\*", RegexOptions.Compiled);
+        private static readonly Regex Parenthesised = new Regex(@"\(([^()\r\n]{1,80})\)", RegexOptions.Compiled);
+        private static readonly Regex SpeakerLabel = new Regex(@"^\s*(speaker|person|voice|man|woman)\s*\d*\s*$", RegexOptions.Compiled | RegexOptions.IgnoreCase);
+        private static readonly Regex MusicNotes = new Regex("[♪♫♬♩]+", RegexOptions.Compiled);
+        private static readonly Regex Spaces = new Regex(@"[ \t]{2,}", RegexOptions.Compiled);
+
+        // A parenthesised phrase is a placeholder unless it holds a digit (a phone number or a calculation); speaker labels always are.
+        private static bool IsPlaceholder(string inner)
+        {
+            if (SpeakerLabel.IsMatch(inner)) return true;
+            foreach (char c in inner) if (char.IsDigit(c)) return false;
+            return true;
+        }
+
+        internal static string Strip(string text)
+        {
+            if (string.IsNullOrEmpty(text)) return string.Empty;
+            string result = Bracketed.Replace(text, string.Empty);
+            result = Starred.Replace(result, string.Empty);
+            result = MusicNotes.Replace(result, string.Empty);
+            result = Parenthesised.Replace(result, match => IsPlaceholder(match.Groups[1].Value) ? string.Empty : match.Value);
+            // Real speech without any label passes through byte for byte; whitespace is only tidied where something was removed.
+            if (string.Equals(result, text, StringComparison.Ordinal)) return text;
+            // Close the gaps the removals left, line by line, and drop lines that became empty.
+            var lines = new System.Collections.Generic.List<string>();
+            foreach (string line in result.Replace("\r\n", "\n").Split('\n'))
+            {
+                string cleaned = Spaces.Replace(line, " ").Trim();
+                if (cleaned.Length != 0) lines.Add(cleaned);
+            }
+            return string.Join("\n", lines);
+        }
+    }
+
     internal enum TranscriptionStatus
     {
         Succeeded,
@@ -60,7 +105,50 @@ namespace VsCopilotChatVoice.Capture
             this.maxOutputChars = maxOutputChars;
         }
 
-        internal TranscriptionResult Run(string wavPath, CancellationToken cancel)
+        internal TranscriptionResult Run(string wavPath, CancellationToken cancel) => RunCore(wavPath, cancel, false);
+
+        // The same run at below-normal priority, for the live transcript preview: it must never starve the interface (the pill's
+        // measurements of the chat go stale when the processor is saturated, which hides the pill) or the final transcription.
+        internal TranscriptionResult RunBackground(string wavPath, CancellationToken cancel) => RunCore(wavPath, cancel, true);
+
+        // The live preview needs speed, not the final quality (only the final pass is ever inserted), so its passes use plain greedy decoding
+        // instead of the configured beam search, and limit the audio context to the length of the clip (the engine otherwise always works on a
+        // 30 second window, however short the audio). Any beam-size or best-of options in the configured arguments are replaced.
+        internal static string PreviewArguments(string leadingArguments, double audioSeconds)
+        {
+            string[] tokens = (leadingArguments ?? string.Empty).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var kept = new List<string>();
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (tokens[i] == "-bs" || tokens[i] == "-bo" || tokens[i] == "-ac") { i++; continue; }
+                kept.Add(tokens[i]);
+            }
+            // 50 audio frames per second, a margin so the end of the clip is never cut, and never more than the engine's 30 second window.
+            int context = (int)Math.Min(1500, Math.Max(256, Math.Ceiling(audioSeconds * 50) + 100));
+            kept.Add("-bs"); kept.Add("1"); kept.Add("-bo"); kept.Add("1"); kept.Add("-ac"); kept.Add(context.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(" ", kept);
+        }
+
+        // The final pass with "Faster transcription" on: keeps the configured arguments and sets the audio window to the clip length plus a margin
+        // (50 frames per second of audio, never more than the engine's 30 second window, never less than 256 frames). Clips longer than
+        // maxSeconds, or a zero margin, get the arguments unchanged.
+        internal static string FinalArguments(string leadingArguments, double audioSeconds, int marginSeconds, int maxSeconds)
+        {
+            string leading = (leadingArguments ?? string.Empty).Trim();
+            if (marginSeconds <= 0 || audioSeconds > maxSeconds) return leading;
+            string[] tokens = leading.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var kept = new List<string>();
+            for (int i = 0; i < tokens.Length; i++)
+            {
+                if (tokens[i] == "-ac") { i++; continue; }
+                kept.Add(tokens[i]);
+            }
+            int context = (int)Math.Min(1500, Math.Max(256, Math.Ceiling((audioSeconds + marginSeconds) * 50)));
+            kept.Add("-ac"); kept.Add(context.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            return string.Join(" ", kept);
+        }
+
+        private TranscriptionResult RunCore(string wavPath, CancellationToken cancel, bool lowPriority)
         {
             EngineValidation validation = EngineValidator.Validate(configuration);
             if (!validation.IsOk) return Invalid(validation.Status + ": " + validation.Detail);
@@ -69,6 +157,20 @@ namespace VsCopilotChatVoice.Capture
             if (cancel.IsCancellationRequested) return new TranscriptionResult(TranscriptionStatus.Cancelled, string.Empty, "Cancelled before the engine started.", -1);
 
             string arguments = (configuration.LeadingArguments ?? string.Empty).Trim();
+            if (lowPriority)
+            {
+                double seconds = 10;
+                try { seconds = Math.Max(0, new FileInfo(wavPath).Length - 44) / (double)CaptureSession.BytesPerSecond; }
+                catch (IOException) { }
+                arguments = PreviewArguments(arguments, seconds);
+            }
+            else if (configuration.FastMarginSeconds > 0)
+            {
+                double seconds = double.MaxValue;
+                try { seconds = Math.Max(0, new FileInfo(wavPath).Length - 44) / (double)CaptureSession.BytesPerSecond; }
+                catch (IOException) { }
+                arguments = FinalArguments(arguments, seconds, configuration.FastMarginSeconds, EngineConfiguration.FastMaximumSeconds);
+            }
             arguments = (arguments.Length == 0 ? string.Empty : arguments + " ")
                 + "-m \"" + configuration.ModelPath + "\" -f \"" + wavPath + "\" -l " + configuration.Language + " -nt -np";
             ProcessStartInfo start = new ProcessStartInfo(configuration.ExecutablePath, arguments)
@@ -88,6 +190,11 @@ namespace VsCopilotChatVoice.Capture
                 job = new ProcessJob();
                 process = Process.Start(start);
                 if (process == null) return Failed("The engine process did not start.", -1);
+                if (lowPriority)
+                {
+                    try { process.PriorityClass = ProcessPriorityClass.BelowNormal; }
+                    catch (Exception priorityError) when (priorityError is InvalidOperationException || priorityError is System.ComponentModel.Win32Exception || priorityError is NotSupportedException) { }
+                }
                 // A process that already exited cannot be assigned. A child it spawned before the assignment is not contained (known limitation).
                 if (!job.Assign(process.Handle) && !SafeHasExited(process))
                 {
@@ -157,6 +264,10 @@ namespace VsCopilotChatVoice.Capture
             if (output.Overflow) return new TranscriptionResult(TranscriptionStatus.OutputTooLarge, string.Empty, "The engine output exceeded the allowed size.", exitCode);
             string text = output.Text.Trim();
             if (text.Length == 0) return new TranscriptionResult(TranscriptionStatus.EmptyTranscript, string.Empty, "The engine reported success but produced no text.", exitCode);
+            // The engine labels silence and noise instead of staying quiet ("[BLANK_AUDIO]", "(music)"). Those are not speech and must
+            // never reach a chat draft; a recording with nothing else is reported as no recognized text.
+            text = NonSpeechText.Strip(text);
+            if (text.Length == 0) return new TranscriptionResult(TranscriptionStatus.EmptyTranscript, string.Empty, "The engine produced only non-speech annotations.", exitCode);
             return new TranscriptionResult(TranscriptionStatus.Succeeded, text, string.Empty, exitCode);
         }
 

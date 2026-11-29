@@ -130,6 +130,14 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
         if (!speaker) return None("SpeakerOff", result);
         pending.Add(snapshot.Replies[snapshot.Replies.Count - 1]);
         if (!captureHeld) afterCapture = false;
+        // A newer reply ends a user pause: the paused reading is stale once a newer reply exists, and holding the new reply behind it meant
+        // nothing was read until the person pressed Resume. The paused reading is stopped and the newest pending reply starts.
+        if (userPaused)
+        {
+            userPaused = false;
+            if (current != null && Phase != ReplyPlaybackPhase.Stopping && Phase != ReplyPlaybackPhase.Failed && !failed)
+                return Command(ReplyPlaybackAction.Stop, "NewerReplyAfterPause", result);
+        }
         if (Policy == ReplyQueuePolicy.SwitchImmediately && current != null && Phase != ReplyPlaybackPhase.Stopping && !failed)
             return Command(ReplyPlaybackAction.Stop, "NewerReply", result);
         return Drive("NewReply", result);

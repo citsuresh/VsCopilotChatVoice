@@ -122,6 +122,25 @@ internal static class InputPillRegressionTests
                 Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame.Replace("|Start|", "|" + kind + "|") + "|1"), "Metadata escaped Start-only validation.");
         foreach (long value in new[] { 0L, -1L })
             Reject<ArgumentException>(() => new InputMessage(start.Kind, start.Session, 1, Pid, value), "Invalid numeric metadata was constructed.");
+
+        // Send-after-inserting travels as an exact optional "1" after the window handle, on a Start frame only.
+        var asking = new InputMessage(InputMessageKind.Start, start.Session, 1, Pid, 4660, null, true);
+        string askFrame = InputControllerProtocol.Format(asking);
+        InputMessage askParsed = InputControllerProtocol.Parse(askFrame);
+        Check(askFrame.Split('|').Length == 7 && askFrame.EndsWith("|4660|1", StringComparison.Ordinal) && askFrame.Length <= 128 &&
+            askParsed.AutoSend && askParsed.WindowHandle == 4660 && askParsed.Kind == InputMessageKind.Start, "The send-after-inserting Start frame did not round-trip.");
+        InputMessage notAsking = InputControllerProtocol.Parse(InputControllerProtocol.Format(new InputMessage(InputMessageKind.Start, start.Session, 1, Pid, 4660)));
+        Check(!notAsking.AutoSend && InputControllerProtocol.Format(new InputMessage(InputMessageKind.Start, start.Session, 1, Pid, 4660)).Split('|').Length == 6,
+            "A Start frame that did not ask to send changed shape or defaulted to sending.");
+        Check(!InputControllerProtocol.Parse(frame).AutoSend && frame.Split('|').Length == 5, "The default Start frame changed or defaulted to sending.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.Start, start.Session, 1, Pid, null, null, true), "Send metadata was accepted without a window handle.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.Stop, start.Session, 1, Pid, null, null, true), "Send metadata was accepted on a Stop frame.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.Level, start.Session, 1, Pid, null, 500, true), "Send metadata was accepted on a Level frame.");
+        foreach (string token in new[] { "", "0", "2", "true", "True", "01", "1 ", " 1", "1|1", "yes", "-1" })
+            Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame + "|4660|" + token), "A malformed send token was accepted: '" + token + "'.");
+        foreach (InputMessageKind kind in new[] { InputMessageKind.Stop, InputMessageKind.Cancel, InputMessageKind.Ready, InputMessageKind.Level, InputMessageKind.Complete })
+            Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame.Replace("|Start|", "|" + kind + "|") + "|4660|1"), "Send metadata escaped Start-only validation: " + kind);
+        Reject<InvalidDataException>(() => InputControllerProtocol.Parse(frame + "|4660|1|1"), "An eighth frame field was accepted.");
     }
 
     private static void Options(string root)
@@ -285,6 +304,8 @@ internal static class InputPillRegressionTests
         string[] names = { LogVariable, ModeVariable, "VSCOPILOTCHATVOICE_FAKE_ENGINE_PID_FILE", "VSCOPILOTCHATVOICE_FAKE_WINDOW_FILE" };
         string?[] previous = names.Select(Environment.GetEnvironmentVariable).ToArray();
         int reused = InputBackendRegressionTests.Assertions;
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
         try
         {
             Environment.SetEnvironmentVariable(LogVariable, Path.Combine(root, "pill.log"));
@@ -302,6 +323,7 @@ internal static class InputPillRegressionTests
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
         finally
         {
+            AppDomain.CurrentDomain.AssemblyResolve -= resolve;
             for (int i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], previous[i]);
             Directory.Delete(root, true);
         }

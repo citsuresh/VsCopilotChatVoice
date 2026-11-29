@@ -15,23 +15,41 @@ internal readonly struct InputMessage
 {
     internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer) : this(kind, session, generation, peer, null) { }
 
-    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer, long? windowHandle, int? level = null)
+    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer, long? windowHandle, int? level = null, bool autoSend = false, bool livePreview = false, int recordSeconds = 0, bool computerAudio = false)
     {
         if (!Enum.IsDefined(typeof(InputMessageKind), kind) || peer <= 0 || generation < 0 ||
             (windowHandle.HasValue && (kind != InputMessageKind.Start || windowHandle.Value <= 0)) ||
+            // Send-after-inserting is only ever requested by a Start frame that also carries the origin window.
+            (autoSend && (kind != InputMessageKind.Start || !windowHandle.HasValue)) ||
+            // So is the live transcript preview: a Start-only option that needs the origin window to place the pill.
+            (livePreview && (kind != InputMessageKind.Start || !windowHandle.HasValue)) ||
+            // So is the recording source choice (the computer's own audio instead of the microphone).
+            (computerAudio && (kind != InputMessageKind.Start || !windowHandle.HasValue)) ||
+            // The recording limit (seconds, 0 = the controller's own default) is also Start-only and needs the window; 10..300 otherwise.
+            (recordSeconds != 0 && (kind != InputMessageKind.Start || !windowHandle.HasValue || recordSeconds < MinimumRecordSeconds || recordSeconds > MaximumRecordSeconds)) ||
             (kind == InputMessageKind.Level ? !level.HasValue || level.Value < 0 || level.Value > 1000 : level.HasValue) ||
             (kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata ||
              kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels ? session != Guid.Empty || generation != 0 :
                 session == Guid.Empty || ((kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound) ? generation != 0 : generation == 0)))
             throw new ArgumentException("Invalid input-controller message.");
-        Kind = kind; Session = session; Generation = generation; Peer = peer; WindowHandle = windowHandle; Level = level;
+        Kind = kind; Session = session; Generation = generation; Peer = peer; WindowHandle = windowHandle; Level = level; AutoSend = autoSend; LivePreview = livePreview; RecordSeconds = recordSeconds; ComputerAudio = computerAudio;
     }
+    internal const int MinimumRecordSeconds = 10;
+    internal const int MaximumRecordSeconds = 300;
     internal InputMessageKind Kind { get; }
     internal Guid Session { get; }
     internal long Generation { get; }
     internal int Peer { get; }
     internal long? WindowHandle { get; }
     internal int? Level { get; }
+    // Start only: the user's effective "send after inserting" choice at the moment recording starts. Never part of any other frame.
+    internal bool AutoSend { get; }
+    // Start only: show an interim transcript on the pill while recording. The flag never carries text; only the final pass is inserted.
+    internal bool LivePreview { get; }
+    // Start only: the longest recording the user allows, in seconds (10..300), or 0 when the controller should use its own default.
+    internal int RecordSeconds { get; }
+    // Start only: record the computer's own audio output instead of the microphone (the user's "Recording source" setting).
+    internal bool ComputerAudio { get; }
 }
 
 // Status-only protocol: Level is a bounded amplitude scalar, never PCM, transcript, paths or draft content.
@@ -45,15 +63,24 @@ internal static class InputControllerProtocol
     }
     internal static string Format(InputMessage value) => "1|" + value.Kind + "|" + value.Session.ToString("N") + "|" +
         value.Generation.ToString(CultureInfo.InvariantCulture) + "|" + value.Peer.ToString(CultureInfo.InvariantCulture) +
-        (value.WindowHandle.HasValue ? "|" + value.WindowHandle.Value.ToString(CultureInfo.InvariantCulture) :
+        (value.WindowHandle.HasValue ? "|" + value.WindowHandle.Value.ToString(CultureInfo.InvariantCulture) + StartFlags(value) :
          value.Level.HasValue ? "|" + value.Level.Value.ToString(CultureInfo.InvariantCulture) : "");
+
+    // The optional seventh Start field: "1" send after inserting, "2" live preview, "3" both. Absent when neither is on.
+    // The eighth field (the recording limit in seconds) forces the seventh to be present, as "0" when neither option is on.
+    private static string StartFlags(InputMessage value)
+    {
+        int flags = (value.AutoSend ? 1 : 0) | (value.LivePreview ? 2 : 0) | (value.ComputerAudio ? 4 : 0);
+        string text = flags == 0 && value.RecordSeconds == 0 ? "" : "|" + flags.ToString(CultureInfo.InvariantCulture);
+        return value.RecordSeconds == 0 ? text : text + "|" + value.RecordSeconds.ToString(CultureInfo.InvariantCulture);
+    }
 
     internal static InputMessage Parse(string line)
     {
         if (line.Length > MaximumFrameBytes || line.IndexOf('\r') >= 0 || line.IndexOf('\n') >= 0)
             throw new InvalidDataException("Invalid input-controller frame.");
         string[] fields = line.Split('|');
-        if ((fields.Length != 5 && fields.Length != 6) || fields[0] != "1" ||
+        if ((fields.Length < 5 || fields.Length > 8) || fields[0] != "1" ||
             !Enum.TryParse(fields[1], false, out InputMessageKind kind) || kind.ToString() != fields[1] ||
             !Guid.TryParseExact(fields[2], "N", out Guid session) ||
             !long.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out long generation) ||
@@ -61,7 +88,26 @@ internal static class InputControllerProtocol
             throw new InvalidDataException("Invalid input-controller frame.");
         long? windowHandle = null;
         int? level = null;
-        if (fields.Length == 6)
+        bool autoSend = false, livePreview = false, computerAudio = false;
+        int recordSeconds = 0;
+        // The optional seventh field is exactly "1", "2" or "3" ("0" only when a recording limit follows) and only a Start frame
+        // (which must carry the window) may have it. The optional eighth field is the recording limit in plain decimal seconds.
+        if (fields.Length >= 7)
+        {
+            if ((fields[6].Length != 1 || fields[6][0] < '1' || fields[6][0] > '7') && !(fields[6] == "0" && fields.Length == 8) || kind != InputMessageKind.Start)
+                throw new InvalidDataException("Invalid input-controller send metadata.");
+            int flags = fields[6][0] - '0';
+            autoSend = (flags & 1) != 0;
+            livePreview = (flags & 2) != 0;
+            computerAudio = (flags & 4) != 0;
+        }
+        if (fields.Length == 8)
+        {
+            if (!int.TryParse(fields[7], NumberStyles.None, CultureInfo.InvariantCulture, out recordSeconds) || fields[7] != recordSeconds.ToString(CultureInfo.InvariantCulture) ||
+                recordSeconds < InputMessage.MinimumRecordSeconds || recordSeconds > InputMessage.MaximumRecordSeconds)
+                throw new InvalidDataException("Invalid input-controller recording limit.");
+        }
+        if (fields.Length >= 6)
         {
             if (!long.TryParse(fields[5], NumberStyles.None, CultureInfo.InvariantCulture, out long handle) ||
                 (kind == InputMessageKind.Level ? handle < 0 || handle > 1000 : handle <= 0) ||
@@ -70,7 +116,7 @@ internal static class InputControllerProtocol
             if (kind == InputMessageKind.Level) level = (int)handle;
             else windowHandle = handle;
         }
-        try { return new InputMessage(kind, session, generation, peer, windowHandle, level); }
+        try { return new InputMessage(kind, session, generation, peer, windowHandle, level, autoSend, livePreview, recordSeconds, computerAudio); }
         catch (ArgumentException error) { throw new InvalidDataException("Invalid input-controller frame.", error); }
     }
 

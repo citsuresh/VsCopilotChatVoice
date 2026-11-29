@@ -422,5 +422,24 @@ internal static class ContractRegressionTests
         var request = new BridgeRequest { Operation = "hello", Sequence = 1, ClientPid = Process.GetCurrentProcess().Id };
         object parsed = protocol.GetMethod("ParseRequest", methods).Invoke(null, new object[] { Json(request) });
         Check((Guid)parsed.GetType().GetProperty("RequestId").GetValue(parsed) == request.RequestId, "Actual DLL contract differs.");
+
+        // Zero-target diagnostic names only view-model types, never properties, identities or text.
+        Type poc = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatBridgePoc", true);
+        Type snapshotType = poc.Assembly.GetType(poc.FullName + "+ProbeSnapshot", true), controlType = poc.Assembly.GetType(poc.FullName + "+ProbeControl", true);
+        MethodInfo describe = bridge.GetMethod("DescribeMissingTarget", methods);
+        object empty = Activator.CreateInstance(snapshotType, true);
+        string none = (string)describe.Invoke(null, new[] { empty });
+        Check(none.Contains("session lists=0") && none.Contains("not visible or not found"), "Missing-panel diagnostic changed.");
+        object snapshot = Activator.CreateInstance(snapshotType, true);
+        var controls = (System.Collections.IList)snapshotType.GetProperty("Controls").GetValue(snapshot);
+        foreach (string[] pair in new[] { new[] { "A.B.ChatSessionList", "Other.SdkSessionViewModel" }, new[] { "A.B.ChatSessionList", "Other.SdkSessionViewModel" }, new[] { "A.B.Title", "Secret.TitleModel" } })
+        {
+            object control = Activator.CreateInstance(controlType, true);
+            controlType.GetProperty("Type").SetValue(control, pair[0]); controlType.GetProperty("ContextType").SetValue(control, pair[1]);
+            controls.Add(control);
+        }
+        string seen = (string)describe.Invoke(null, new[] { snapshot });
+        Check(seen.Contains("session lists=1 with view models Other.SdkSessionViewModel;") && !seen.Contains("Secret.TitleModel"),
+            "Unsupported view-model diagnostic did not name only distinct session-list types.");
     }
 }

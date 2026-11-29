@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using VsCopilotChatVoice.Gestures;
 
@@ -32,8 +33,18 @@ internal static class InputUiaProviderRegressionTests
         return false;
     }
 
-    internal sealed class FEl : IUiaElement
+    internal sealed class FEl : IUiaElement, IUiaSendButton
     {
+        // Counts presses of this element; a Send button is the only element the provider may ever press.
+        internal int Invokes;
+        internal Exception InvokeFault;
+        public void Invoke()
+        {
+            Touch(0);
+            Invokes++;
+            if (InvokeFault != null) throw InvokeFault;
+        }
+
         internal string Key = "rt-1", NameValue = "Ask Copilot", Id = "WpfTextView", Class = "WpfTextView", Parent = "WpfTextViewHost";
         internal bool Offscreen, EnabledValue = true, Focus = true, Password, Value = true, TextP = true, Invokable;
         internal bool? ReadOnly = false;
@@ -166,9 +177,11 @@ internal static class InputUiaProviderRegressionTests
         internal UiaMutationGuard Guard(UiaComposerObservation obs, UiaMechanism mechanism = UiaMechanism.ValuePattern) =>
             new UiaMutationGuard(mechanism, Origin, obs.InstanceId, obs.ProcessId, obs.ProcessStartTicks, obs.Window, obs.PromptId, obs.Revision);
 
-        internal UiaDraftHelper Helper(bool accept = true, int attempts = 3) =>
-            new UiaDraftHelper(Provider.Observer, Provider.Writers, null,
-                new UiaInsertionOptions(enabled: true, acceptBestEffortGuard: accept, readBackAttempts: attempts, readBackInterval: TimeSpan.Zero), d => Pauses++);
+        internal UiaDraftHelper Helper(bool accept = true, int attempts = 3, bool allowBusy = false, IUiaSendInvoker sender = null, bool sendAuthorized = false,
+            bool allowNonEmpty = false) =>
+            new UiaDraftHelper(Provider.Observer, Provider.Writers, sender,
+                new UiaInsertionOptions(enabled: true, allowNonEmptyDraft: allowNonEmpty, acceptBestEffortGuard: accept, readBackAttempts: attempts,
+                    readBackInterval: TimeSpan.Zero, allowBusyDraft: allowBusy, sendAuthorized: sendAuthorized), d => Pauses++);
 
         public void Dispose() => Provider?.Dispose();
     }
@@ -1123,6 +1136,104 @@ internal static class InputUiaProviderRegressionTests
         return directory;
     }
 
+    // The provider's guarded Send: presses exactly one visible Send button, once, only when everything still matches and the chat is idle.
+    private static void SendInvocation()
+    {
+        Func<Action<Rig>, Rig, SendStatus> invoke = (arrange, rig) =>
+        {
+            rig.Input.Text = "Dictated text";
+            UiaComposerObservation o = rig.Observe();
+            UiaMutationGuard guard = rig.Guard(o);
+            arrange(rig);
+            return rig.Provider.InvokeSend(guard);
+        };
+        using (var rig = new Rig())
+        {
+            Check(invoke(r => { }, rig) == SendStatus.Accepted && rig.Send.Invokes == 1 && rig.Input.Sets.Count == 0, "A fully matching idle chat did not press Send once.");
+        }
+        var rejections = new (string Name, Action<Rig> Arrange)[]
+        {
+            ("busy", r => r.Tree.Buttons.Add(new FEl { NameValue = "Stop", Key = "busy-stop" })),
+            ("cancel-button", r => r.Tree.Buttons.Add(new FEl { NameValue = "Cancel", Key = "busy-cancel" })),
+            ("no focus", r => r.Input.Focus = false),
+            ("foreground", r => r.Desktop.Foreground = new IntPtr(0x3000)),
+            ("draft edited", r => r.Input.Text = "Dictated text plus more"),
+            ("draft emptied", r => r.Input.Text = ""),
+            ("send disabled", r => r.Send.EnabledValue = false),
+            ("send not invokable", r => r.Send.Invokable = false),
+            ("two send buttons", r => r.Tree.Buttons.Add(new FEl { NameValue = "Send", Key = "send-2", Invokable = true })),
+            ("no buttons", r => r.Tree.Buttons.Clear()),
+            ("offscreen send", r => r.Send.Offscreen = true),
+            ("read only", r => r.Input.ReadOnly = true),
+            ("disabled input", r => r.Input.EnabledValue = false),
+            ("second pane", r => r.Tree.Inputs.Add(new FEl { Key = "rt-2" })),
+            ("stale input", r => r.Input.Stale = true),
+            ("stale send", r => r.Send.Stale = true),
+            ("re-owned window", r => r.Desktop.Owners[Win] = Pid + 1)
+        };
+        foreach (var item in rejections)
+            using (var rig = new Rig())
+            {
+                Check(invoke(item.Arrange, rig) == SendStatus.Rejected, "A changed chat did not reject Send: " + item.Name);
+                Check(rig.Send.Invokes == 0 && rig.Tree.Buttons.All(b => ((FEl)b).Invokes == 0), "A rejected Send still pressed a button: " + item.Name);
+            }
+        // Steer/Stop/Cancel are never pressed, even when they are the only buttons.
+        using (var rig = new Rig())
+        {
+            var stop = new FEl { NameValue = "Stop", Key = "only-stop", Invokable = true };
+            rig.Tree.Buttons.Clear(); rig.Tree.Buttons.Add(rig.Send); rig.Tree.Buttons.Add(stop);
+            Check(invoke(r => { }, rig) == SendStatus.Rejected && stop.Invokes == 0 && rig.Send.Invokes == 0, "A Stop button was pressed or Send was pressed beside it.");
+        }
+        using (var rig = new Rig())
+        {
+            rig.Send.InvokeFault = new IOException("Synthetic press failure.");
+            Check(invoke(r => { }, rig) == SendStatus.Uncertain && rig.Send.Invokes == 1, "A fault while pressing Send was not uncertain and single.");
+        }
+        // The controller's mutation admission is SINGLE-USE (the paste claims it), so the send must not depend on it. It would
+        // otherwise be refused every time (the original live failure); cancellation is the helper's request-token check instead.
+        using (var rig = new Rig())
+        {
+            bool claimed = false;
+            rig.Provider.MutationAdmission = () => { if (claimed) return false; claimed = true; return true; };
+            Check(rig.Provider.MutationAdmission() && invoke(r => { }, rig) == SendStatus.Accepted && rig.Send.Invokes == 1,
+                "A spent single-use mutation admission blocked the send.");
+        }
+        // Each refusal names a content-free reason through the provider, which the coordinator logs.
+        foreach (var named in new (string Name, Action<Rig> Arrange, UiaProviderRefusal Reason)[]
+        {
+            ("busy", r => r.Tree.Buttons.Add(new FEl { NameValue = "Stop", Key = "n-stop" }), UiaProviderRefusal.ChatBusy),
+            ("no focus", r => r.Input.Focus = false, UiaProviderRefusal.NotFocused),
+            ("foreground", r => r.Desktop.Foreground = new IntPtr(0x3000), UiaProviderRefusal.ForegroundChanged),
+            ("send disabled", r => r.Send.EnabledValue = false, UiaProviderRefusal.SendButtonUnavailable),
+            ("send not invokable", r => r.Send.Invokable = false, UiaProviderRefusal.SendButtonUnavailable),
+            // Two visible Send buttons make the chat state unknown (idle needs exactly one), which is refused before any button check.
+            ("two sends", r => r.Tree.Buttons.Add(new FEl { NameValue = "Send", Key = "n-send2", Invokable = true }), UiaProviderRefusal.ChatStateUnknown),
+            ("no buttons", r => r.Tree.Buttons.Clear(), UiaProviderRefusal.ChatStateUnknown),
+            ("read only", r => r.Input.ReadOnly = true, UiaProviderRefusal.ReadOnly)
+        })
+            using (var rig = new Rig())
+            {
+                Check(invoke(named.Arrange, rig) == SendStatus.Rejected && rig.Provider.LastRefusal == named.Reason,
+                    "The send refusal did not name its reason: " + named.Name + " gave " + rig.Provider.LastRefusal);
+            }
+        using (var rig = new Rig())
+        {
+            invoke(r => { }, rig);
+            Check(rig.Provider.LastRefusal == UiaProviderRefusal.None, "A successful send left a stale refusal.");
+        }
+        using (var rig = new Rig())
+        {
+            rig.Input.Text = "Dictated text";
+            UiaComposerObservation o = rig.Observe();
+            var otherPrompt = new UiaMutationGuard(UiaMechanism.ValuePattern, rig.Origin, o.InstanceId, o.ProcessId, o.ProcessStartTicks, o.Window, "ask-copilot:other", o.Revision);
+            var otherRevision = new UiaMutationGuard(UiaMechanism.ValuePattern, rig.Origin, o.InstanceId, o.ProcessId, o.ProcessStartTicks, o.Window, o.PromptId, o.Revision + 1);
+            var otherInstance = new UiaMutationGuard(UiaMechanism.ValuePattern, rig.Origin, Guid.NewGuid(), o.ProcessId, o.ProcessStartTicks, o.Window, o.PromptId, o.Revision);
+            Check(rig.Provider.InvokeSend(otherPrompt) == SendStatus.Rejected && rig.Provider.InvokeSend(otherRevision) == SendStatus.Rejected &&
+                rig.Provider.InvokeSend(otherInstance) == SendStatus.Rejected && rig.Send.Invokes == 0, "A guard for another prompt, revision or instance pressed Send.");
+            Check(Throws<ArgumentNullException>(() => rig.Provider.InvokeSend(null)), "A null send guard was accepted.");
+        }
+    }
+
     private static void Isolation()
     {
         Check(typeof(UiaChatProvider).Namespace == "VsCopilotChatVoice.Gestures", "Provider namespace wrong.");
@@ -1144,7 +1255,11 @@ internal static class InputUiaProviderRegressionTests
             if (type.IsInterface) continue;
             bool real = typeof(IUiaElement).IsAssignableFrom(type) || typeof(IUiaTree).IsAssignableFrom(type) || typeof(IUiaDesktop).IsAssignableFrom(type);
             if (real) Check(type.DeclaringType == typeof(InputUiaProviderRegressionTests), "A non-fake implements a UIA layer interface: " + type.FullName);
-            Check(!typeof(IUiaSendInvoker).IsAssignableFrom(type) || type.DeclaringType == typeof(InputInsertionAdapterRegressionTests), "A production type invokes Send: " + type.FullName);
+            // Only test fakes may implement the send invoker or the send button inside this executable; the real ones live in
+            // UiaRealSender.cs, which is source-scanned below and is never linked into the tests or the VSIX.
+            Check((!typeof(IUiaSendInvoker).IsAssignableFrom(type) && !typeof(IUiaSendButton).IsAssignableFrom(type)) ||
+                type.DeclaringType == typeof(InputInsertionAdapterRegressionTests) || type.DeclaringType == typeof(InputInsertionCoordinatorRegressionTests) ||
+                type.DeclaringType == typeof(InputUiaProviderRegressionTests), "A production type invokes Send: " + type.FullName);
         }
         Check(typeof(IUiaDraftWriter).IsAssignableFrom(typeof(UiaChatProvider).GetNestedTypes(BindingFlags.NonPublic).Single(t => t.Name == "ValuePatternWriter")), "ValuePatternWriter missing.");
 
@@ -1161,6 +1276,29 @@ internal static class InputUiaProviderRegressionTests
             })
                 Check(source.IndexOf(forbidden, StringComparison.Ordinal) < 0, file + " reaches an effect API: " + forbidden);
             if (file != "UiaDraftAdapter.cs") Check(!source.Contains("IUiaSendInvoker"), file + " mentions a send invoker.");
+        }
+        // The single place that presses a chat button: exactly one InvokePattern press, no other action API, never linked into the
+        // tests, the smoke tool or the VSIX, and reachable only through the provider's guarded InvokeSend.
+        string sender = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "InsertionRuntime", "UiaRealSender.cs"));
+        foreach (string forbidden in new[]
+        {
+            "SetFocus", "SetForegroundWindow", "Clipboard", "SendInput", "SendKeys", "keybd_event", "mouse_event", "ExpandCollapse", "TogglePattern",
+            "SelectionItemPattern", "ScrollItem", "WindowPattern", ".Click", "PostMessage", "SendMessage", "ShowWindow", "BringWindowToTop", "DllImport",
+            "File.", "Console.", "Process.", "NAudio", "Registry", ".SetValue(", "ValuePattern"
+        })
+            Check(sender.IndexOf(forbidden, StringComparison.Ordinal) < 0, "UiaRealSender.cs reaches a forbidden API: " + forbidden);
+        Check(Regex.Matches(sender, @"\.Invoke\(\)").Count == 1 && Regex.Matches(sender, "InvokePattern").Count == 2 &&
+            sender.Contains("InvokePattern.Pattern") && sender.Contains("provider.InvokeSend(guard)") && sender.Contains("EnforcesMutationBoundaryGuard => true"),
+            "UiaRealSender.cs presses in an unexpected number of places or no longer routes through the guarded provider send.");
+        string providerSource = File.ReadAllText(Path.Combine(dir, "UiaChatProvider.cs"));
+        Check(Regex.Matches(providerSource, @"button\.Invoke\(\)").Count == 1 && Regex.Matches(providerSource, @"internal SendStatus InvokeSend\(").Count == 1 &&
+            providerSource.Contains("reading.SendButtons != 1") && providerSource.Contains("obs.Responding != false"),
+            "The provider presses Send in an unexpected place or lost its single-button and idle-chat checks.");
+        foreach (string callerFile in Directory.GetFiles(Path.Combine(root, "src"), "*.cs", SearchOption.AllDirectories))
+        {
+            string text = File.ReadAllText(callerFile);
+            if (text.Contains("InvokePattern") && !callerFile.EndsWith("UiaRealSender.cs", StringComparison.OrdinalIgnoreCase) && !callerFile.EndsWith("UiaRealPlatform.cs", StringComparison.OrdinalIgnoreCase))
+                Check(false, "InvokePattern is used outside the dedicated send binding: " + Path.GetFileName(callerFile));
         }
         string runner = File.ReadAllText(Path.Combine(dir, "UiaSmokeRunner.cs"));
         Check(runner.Contains("sendAuthorized: false") && !runner.Contains("sendAuthorized: true") && !runner.Contains(".Send(") && !runner.Contains("UiaSendInvoker"), "The smoke runner has a send path.");
@@ -1214,7 +1352,7 @@ internal static class InputUiaProviderRegressionTests
         try
         {
             OptionsAndTracker(); WorkerBehavior(); Attach(); Observation(); WriterBehavior(); Capability(); EndToEnd();
-            SmokeParse(); SmokeRunner(); Isolation();
+            SendInvocation(); SmokeParse(); SmokeRunner(); Isolation();
         }
         catch (Exception ex)
         {

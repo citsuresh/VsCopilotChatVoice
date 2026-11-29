@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
@@ -18,6 +20,7 @@ using System.Windows.Shapes;
 using Microsoft.VisualStudio.PlatformUI;
 using ReadAlongTrial;
 using VsCopilotChatVoice.History;
+using VsCopilotChatVoice.Speech;
 
 // The owning WPF dispatcher, not a captured SynchronizationContext, governs every model/view continuation.
 #pragma warning disable VSTHRD001, VSTHRD003, VSTHRD010, VSTHRD109, VSSDK007
@@ -32,10 +35,8 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private readonly Action<Task> observe;
     private readonly ReaderPlaybackController controller;
     private readonly FlowDocument detailedDocument;
-    private readonly FlowDocument? conciseDocument;
     private readonly List<Segment> detailed;
-    private readonly List<Segment>? concise;
-    private readonly RichTextBox reader = new RichTextBox
+    private readonly ReaderTextBox reader = new ReaderTextBox
     {
         IsReadOnly = true, IsReadOnlyCaretVisible = false, BorderThickness = new Thickness(0),
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -44,13 +45,23 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private readonly Button play = new Button();
     private readonly Button stop = new Button();
     private readonly Button follow = new Button();
-    private readonly VersionChoice detailedChoice = new VersionChoice { Content = "Detailed", GroupName = "ReaderVersion" };
-    private readonly VersionChoice conciseChoice = new VersionChoice { Content = "Concise", GroupName = "ReaderVersion" };
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 4) };
     private readonly TextBlock sectionProgress = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4) };
     private readonly TextBlock preferenceNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly TextBlock frameNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly List<Control> controls = new List<Control>();
+    // Voice, speed and volume controls (only when the package published ReaderVoiceBridge.Apply). Changes are applied from the next sentence.
+    private Expander? voiceStrip;
+    private readonly ComboBox voiceBox = new ComboBox { MinWidth = 120 };
+    private readonly Slider rateSlider = new Slider { Minimum = -10, Maximum = 10, TickFrequency = 1, SmallChange = 1, LargeChange = 2, IsSnapToTickEnabled = true, MinWidth = 90 };
+    private readonly Slider volumeSlider = new Slider { Minimum = 0, Maximum = 100, TickFrequency = 5, SmallChange = 5, LargeChange = 10, IsSnapToTickEnabled = true, MinWidth = 90 };
+    private readonly TextBlock rateValue = new TextBlock { MinWidth = 78, TextAlignment = TextAlignment.Right, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly TextBlock volumeValue = new TextBlock { MinWidth = 78, TextAlignment = TextAlignment.Right, Margin = new Thickness(8, 0, 0, 0) };
+    private readonly List<TextBlock> voiceTexts = new List<TextBlock>();
+    private readonly System.Windows.Threading.DispatcherTimer voiceTimer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+    private bool voiceSyncing;
+    private string? pendingVoice;
+    private int? pendingRate, pendingVolume;
     private readonly object forcedTextKey = new object();
     private Run? highlighted;
     private bool following = true;
@@ -80,19 +91,8 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         this.observe = observe ?? throw new ArgumentNullException(nameof(observe));
         detailedDocument = NewDocument();
         detailed = Load(detailedDocument, detailedFixture, plainText);
-        if (conciseFixture != null)
-        {
-            conciseDocument = NewDocument();
-            concise = Load(conciseDocument, conciseFixture);
-            DocumentBuilder.ValidateVersions(detailed, concise);
-        }
-        bool preferredConcise = VoiceRuntimeSettings.ConciseOverride ?? false;
-        try { if (!VoiceRuntimeSettings.ConciseOverride.HasValue) preferredConcise = ReplyVersionPreference.Load(preferencePath); }
-        catch (Exception ex) when (PreferenceFailure(ex))
-        { preferenceNotice.Text = "Could not load reading mode; using Detailed for this reply: " + ex.Message; }
-        if (preferredConcise && concise == null)
-            preferenceNotice.Text = "No Concise version supplied. Showing Detailed; your saved Concise choice is unchanged.";
-        controller = new ReaderPlaybackController(Dispatcher, backend, Guid.NewGuid(), detailed, concise, preferredConcise && concise != null);
+        // There is only one version of a reply to read; a second (Concise) version is not offered or used any more.
+        controller = new ReaderPlaybackController(Dispatcher, backend, Guid.NewGuid(), detailed, null, false);
         controller.Changed += OnChanged;
         controller.BackgroundWork += ObserveBackground;
 
@@ -105,7 +105,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         IdentifyText(frameNotice, "NativeReaderFrameNotice");
         // POC arrangement: header (title left, Follow right), version strip top-left, paragraph rail beside the
         // text, sentence transport centered at the bottom with Stop at the right, then status and notices.
-        var heading = new TextBlock { Text = plainText ? "Manually copied text - completion and source are not verified" : delivered ? "Explicitly delivered reply — automatic capture is not connected" : "Prepared fixture only — not a Copilot reply", TextWrapping = TextWrapping.Wrap,
+        var heading = new TextBlock { Text = plainText ? "Manually copied text - completion and source are not verified" : delivered ? "Explicitly delivered reply — automatic capture is not connected" : "Waiting for a reply", TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center, FontWeight = FontWeights.SemiBold };
         var header = new DockPanel { Margin = new Thickness(8, 6, 8, 4), LastChildFill = true };
         AddButton(header, follow, "Following speech", "NativeReaderFollow", "\uE73E", () => { SetFollowing(!following); return Task.CompletedTask; });
@@ -123,12 +123,6 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         KeyboardNavigation.SetTabIndex(follow, 1);
         KeyboardNavigation.SetTabIndex(close, 2);
         header.Children.Add(heading);
-        var versionChoices = new StackPanel { Orientation = Orientation.Horizontal };
-        var versionStrip = new Border { CornerRadius = new CornerRadius(5), Padding = new Thickness(2), BorderThickness = new Thickness(1), Child = versionChoices,
-            HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(8, 0, 0, 6) };
-        versionStrip.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
-        ConfigureChoice(versionChoices, conciseChoice, "NativeReaderConcise", true);
-        ConfigureChoice(versionChoices, detailedChoice, "NativeReaderDetailed", false);
         var transport = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetAutomationId(transport, "NativeReaderSentenceTransport");
         var previousSentence = new Button();
@@ -155,10 +149,14 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         AddButton(paragraphRail, previousParagraph, "Previous paragraph", "NativeReaderPreviousParagraph", "\uE70E", () => NavigateAsync(-1, true));
         previousParagraph.Margin = new Thickness(1, 0, 1, 8);
         AddButton(paragraphRail, new Button(), "Next paragraph", "NativeReaderNextParagraph", "\uE70D", () => NavigateAsync(1, true));
-        conciseChoice.ToolTip = concise == null ? "No Concise version supplied for this reply." : "Choose the supplied Concise version; stays paused.";
         var layout = new DockPanel();
         DockPanel.SetDock(header, Dock.Top); layout.Children.Add(header);
-        DockPanel.SetDock(versionStrip, Dock.Top); layout.Children.Add(versionStrip);
+        if (ReaderVoiceBridge.Apply != null)
+        {
+            voiceStrip = BuildVoiceStrip();
+            DockPanel.SetDock(voiceStrip, Dock.Top); layout.Children.Add(voiceStrip);
+            SyncVoiceControls();
+        }
         DockPanel.SetDock(frameNotice, Dock.Top); layout.Children.Add(frameNotice);
         DockPanel.SetDock(bottom, Dock.Bottom); layout.Children.Add(bottom);
         DockPanel.SetDock(paragraphRail, Dock.Right); layout.Children.Add(paragraphRail);
@@ -190,7 +188,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         Brush? foreground = reader.Foreground as Brush;
         Brush? background = reader.Background as Brush;
         if (foreground == null || background == null) return;
-        foreach (FlowDocument document in conciseDocument == null ? new[] { detailedDocument } : new[] { detailedDocument, conciseDocument })
+        foreach (FlowDocument document in new[] { detailedDocument })
         {
             document.Foreground = foreground;
             document.Background = background;
@@ -218,12 +216,12 @@ internal sealed class NativeReaderView : UserControl, IDisposable
             return Encoding.UTF8.GetString(stream.ToArray());
         }
         return new NativeReaderView(backend, preferencePath, Json(reply.Detailed),
-            reply.Concise == null ? null : Json(reply.Concise), hide, observe, true, reply.Metadata == CopiedReply.SourceMetadata);
+            null, hide, observe, true, reply.Metadata == CopiedReply.SourceMetadata);
     }
     internal ReaderPlaybackController Controller { get { Dispatcher.VerifyAccess(); return controller; } }
     internal bool Following { get { Dispatcher.VerifyAccess(); return following; } }
     internal bool IsDisposed { get { Dispatcher.VerifyAccess(); return disposed; } }
-    private List<Segment> Segments => controller.IsConcise ? concise! : detailed;
+    private List<Segment> Segments => detailed;
 
     private static FlowDocument NewDocument() => new FlowDocument
     { PagePadding = new Thickness(4), FontFamily = new FontFamily("Segoe UI"), FontSize = 13, ColumnWidth = double.PositiveInfinity };
@@ -243,45 +241,57 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         AutomationProperties.SetLiveSetting(element, live);
     }
 
-    // Mark only the originating Checked event, not nested peer events inside its callbacks.
-    private sealed class VersionChoice : RadioButton
+    private sealed class ReaderTextBox : RichTextBox
     {
-        private bool nativeCheckPending;
-        private bool modelCheckPending;
-        private RoutedEventArgs? ignoredCheck;
-        internal Func<long> BeginClick { get; set; } = null!;
-        internal long? ClickRequest { get; private set; }
-        internal bool IgnoreChecked(RoutedEventArgs args) => ReferenceEquals(ignoredCheck, args);
-        internal void Synchronize(bool selected)
+        protected override AutomationPeer OnCreateAutomationPeer() => new ReaderTextPeer(this);
+        internal void RefreshDocumentAutomation()
         {
-            if (IsChecked == selected) return;
-            bool previous = modelCheckPending;
-            modelCheckPending = selected;
-            try { IsChecked = selected; }
-            finally { modelCheckPending = previous; }
+            if (UIElementAutomationPeer.FromElement(this) is ReaderTextPeer peer) peer.DocumentChanged();
         }
-        protected override void OnClick()
+    }
+
+    private sealed class ReaderTextPeer : RichTextBoxAutomationPeer, ITextProvider
+    {
+        private readonly FlowDocument initialDocument;
+        private readonly Dictionary<FlowDocument, ITextProvider> providers = new Dictionary<FlowDocument, ITextProvider>();
+        // WPF recreates a document's TextSelection each time it is attached, and the native adaptor subscribes to the
+        // selection only when it is built. Every document change therefore starts a new generation of providers so a
+        // revisited document never reuses an adaptor bound to a retired selection.
+        private int generation;
+        internal ReaderTextPeer(RichTextBox owner) : base(owner) { initialDocument = owner.Document; }
+        public override object GetPattern(PatternInterface patternInterface) =>
+            patternInterface == PatternInterface.Text ? this : base.GetPattern(patternInterface);
+
+        // WPF binds its native text provider to one TextContainer. Keep a stable facade over the two variant providers.
+        private ITextProvider CurrentProvider
         {
-            long? previous = ClickRequest;
-            ClickRequest = BeginClick();
-            try { base.OnClick(); }
-            finally { ClickRequest = previous; }
+            get
+            {
+                var owner = (RichTextBox)Owner;
+                FlowDocument document = owner.Document;
+                if (!providers.TryGetValue(document, out ITextProvider provider))
+                {
+                    object native = generation == 0 && ReferenceEquals(document, initialDocument) ? base.GetPattern(PatternInterface.Text) :
+                        new RichTextBoxAutomationPeer(owner) { EventsSource = this }.GetPattern(PatternInterface.Text);
+                    provider = native as ITextProvider ?? throw new InvalidOperationException("Reader text automation is unavailable.");
+                    providers.Add(document, provider);
+                }
+                return provider;
+            }
         }
-        protected override void OnToggle()
+        ITextRangeProvider ITextProvider.DocumentRange => CurrentProvider.DocumentRange;
+        SupportedTextSelection ITextProvider.SupportedTextSelection => CurrentProvider.SupportedTextSelection;
+        ITextRangeProvider[] ITextProvider.GetSelection() => CurrentProvider.GetSelection();
+        ITextRangeProvider[] ITextProvider.GetVisibleRanges() => CurrentProvider.GetVisibleRanges();
+        ITextRangeProvider ITextProvider.RangeFromChild(IRawElementProviderSimple childElement) => CurrentProvider.RangeFromChild(childElement);
+        ITextRangeProvider ITextProvider.RangeFromPoint(Point screenLocation) => CurrentProvider.RangeFromPoint(screenLocation);
+        internal void DocumentChanged()
         {
-            bool previous = nativeCheckPending;
-            nativeCheckPending = IsChecked != true;
-            try { base.OnToggle(); }
-            finally { nativeCheckPending = previous; }
-        }
-        protected override void OnChecked(RoutedEventArgs e)
-        {
-            RoutedEventArgs? previous = ignoredCheck;
-            ignoredCheck = nativeCheckPending || modelCheckPending ? e : null;
-            nativeCheckPending = false;
-            modelCheckPending = false;
-            try { base.OnChecked(e); }
-            finally { ignoredCheck = previous; }
+            generation++;
+            providers.Clear();
+            InvalidatePeer();
+            if (ListenerExists(AutomationEvents.TextPatternOnTextChanged))
+                RaiseAutomationEvent(AutomationEvents.TextPatternOnTextChanged);
         }
     }
 
@@ -301,23 +311,6 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         ToolTipService.SetShowOnDisabled(button, true);
         button.Click += (s, e) => { if (!disposed) Observe(action); };
         controls.Add(button); panel.Children.Add(button);
-    }
-    private void ConfigureChoice(Panel panel, VersionChoice choice, string id, bool useConcise)
-    {
-        choice.Margin = new Thickness(0);
-        choice.Width = 82; choice.Height = 28;
-        choice.FontWeight = FontWeights.SemiBold;
-        string label = (string)choice.Content;
-        choice.Content = ControlText(label);
-        Identify(choice, id, label);
-        choice.BeginClick = RegisterSelection;
-        choice.Checked += (s, e) => { if (!disposed && !choice.IgnoreChecked(e)) Observe(() => ChooseVersionAsync(useConcise)); };
-        choice.Click += (s, e) =>
-        {
-            if (!disposed && choice.ClickRequest is long requestedAt && selectionRequest == requestedAt)
-                Observe(() => ApplyVersionAsync(useConcise, requestedAt));
-        };
-        controls.Add(choice); panel.Children.Add(choice);
     }
     private long RegisterSelection() { Dispatcher.VerifyAccess(); return checked(++selectionRequest); }
     private static void Label(Button button, string value, string? glyph = null)
@@ -410,27 +403,6 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         ReadingPosition? target = ReadingNavigation.FromTextPointer(Segments, pointer);
         return target.HasValue ? SeekAsync(target.Value) : Task.CompletedTask;
     }
-    internal Task ChooseVersionAsync(bool useConcise)
-    {
-        Dispatcher.VerifyAccess();
-        if (disposed) return Task.CompletedTask;
-        return ApplyVersionAsync(useConcise, RegisterSelection());
-    }
-    private Task ApplyVersionAsync(bool useConcise, long requestedAt)
-    {
-        Dispatcher.VerifyAccess();
-        if (disposed || selectionRequest != requestedAt) return Task.CompletedTask;
-        long chosenVersion = controller.Version + (controller.IsConcise == useConcise ? 0 : 1);
-        Task task = controller.SwitchVersionAsync(useConcise);
-        if (disposed || selectionRequest != requestedAt || controller.Version != chosenVersion) return task;
-        SetFollowing(true);
-        if (disposed || selectionRequest != requestedAt || controller.Version != chosenVersion) return task;
-        try { ReplyVersionPreference.Save(preferencePath, useConcise); preferenceNotice.Text = ""; }
-        catch (Exception ex) when (PreferenceFailure(ex))
-        { preferenceNotice.Text = "Could not save reading mode; this choice applies only to this reply: " + ex.Message; }
-        Refresh();
-        return task;
-    }
     internal Task HideAsync(bool hideFrame)
     {
         Dispatcher.VerifyAccess();
@@ -441,7 +413,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         PlaybackStopped?.Invoke();
         return task;
     }
-    internal void FrameClosed() { Dispatcher.VerifyAccess(); if (!disposed) Observe(() => HideAsync(false)); }
+    internal void FrameClosed() { Dispatcher.VerifyAccess(); if (!disposed) { if (!ReaderWindowState.NotifyFrameClosed()) Observe(() => HideAsync(false)); } }
     internal void SetFrameAvailable(bool available, string? reason = null)
     {
         Dispatcher.VerifyAccess();
@@ -464,13 +436,14 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private void Refresh()
     {
         Dispatcher.VerifyAccess();
-        FlowDocument document = controller.IsConcise ? conciseDocument! : detailedDocument;
-        if (reader.Document != document) reader.Document = document;
-        detailedChoice.Synchronize(!controller.IsConcise);
-        conciseChoice.Synchronize(controller.IsConcise);
+        FlowDocument document = detailedDocument;
+        if (reader.Document != document)
+        {
+            reader.Document = document;
+            reader.RefreshDocumentAutomation();
+        }
         ReaderPlaybackPhase phase = controller.Phase;
         foreach (Control control in controls) control.IsEnabled = !disposed;
-        conciseChoice.IsEnabled = !disposed && concise != null;
         play.IsEnabled = !disposed && frameAvailable && phase != ReaderPlaybackPhase.Starting &&
             phase != ReaderPlaybackPhase.Pausing && phase != ReaderPlaybackPhase.Resuming;
         stop.IsEnabled = !disposed && phase != ReaderPlaybackPhase.Stopped;
@@ -490,7 +463,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         }
         ReadingPosition position = controller.Position;
         sectionProgress.Text = "Section " + (position.Segment + 1) + " of " + Segments.Count + ".";
-        status.Text = unexpectedError ?? controller.Error ?? (phase + " — " + (controller.IsConcise ? "Concise" : "Detailed") + ". " +
+        status.Text = unexpectedError ?? controller.Error ?? (phase + ". " +
             (following ? "Following speech." : "Follow suspended.") +
             (phase == ReaderPlaybackPhase.Paused ? " Press Resume to continue." : ""));
         status.SetResourceReference(TextBlock.ForegroundProperty, unexpectedError != null || controller.Error != null ?
@@ -591,7 +564,141 @@ internal sealed class NativeReaderView : UserControl, IDisposable
 
     private void OnRuntimeSettingsChanged(object? sender, EventArgs e)
     {
-        ObserveBackground(Dispatcher.InvokeAsync(() => { if (!disposed) { ApplyTheme(SystemParameters.HighContrast); ApplyResolvedDocumentColors(); Refresh(); } }).Task);
+        ObserveBackground(Dispatcher.InvokeAsync(() => { if (!disposed) { ApplyTheme(SystemParameters.HighContrast); ApplyResolvedDocumentColors(); SyncVoiceControls(); Refresh(); } }).Task);
+    }
+
+    private Expander BuildVoiceStrip()
+    {
+        var grid = new Grid { Margin = new Thickness(8, 2, 8, 6) };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition());
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        for (int i = 0; i < 3; i++) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        TextBlock Label(string text, int row)
+        {
+            var label = new TextBlock { Text = text, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 3, 10, 3) };
+            Grid.SetRow(label, row); grid.Children.Add(label); voiceTexts.Add(label);
+            return label;
+        }
+        Label("Voice", 0); Label("Speed", 1); Label("Volume", 2);
+        Grid.SetRow(voiceBox, 0); Grid.SetColumn(voiceBox, 1); Grid.SetColumnSpan(voiceBox, 2); voiceBox.Margin = new Thickness(0, 2, 0, 2);
+        Grid.SetRow(rateSlider, 1); Grid.SetColumn(rateSlider, 1); rateSlider.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(rateValue, 1); Grid.SetColumn(rateValue, 2); rateValue.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(volumeSlider, 2); Grid.SetColumn(volumeSlider, 1); volumeSlider.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetRow(volumeValue, 2); Grid.SetColumn(volumeValue, 2); volumeValue.VerticalAlignment = VerticalAlignment.Center;
+        foreach (UIElement element in new UIElement[] { voiceBox, rateSlider, rateValue, volumeSlider, volumeValue }) grid.Children.Add(element);
+        voiceTexts.Add(rateValue); voiceTexts.Add(volumeValue);
+        Identify(voiceBox, "NativeReaderVoice", "Voice");
+        Identify(rateSlider, "NativeReaderSpeed", "Speed");
+        Identify(volumeSlider, "NativeReaderVolume", "Volume");
+        voiceBox.ToolTip = "The voice used from the next sentence. It is saved with your Voice settings.";
+        rateSlider.ToolTip = "Speech speed, slower or faster than normal (0). Applies from the next sentence.";
+        volumeSlider.ToolTip = "Speech volume, 0 to 100 percent. Applies from the next sentence.";
+        var strip = new Expander { Header = "Voice, speed and volume", IsExpanded = false, Content = grid, Margin = new Thickness(8, 0, 8, 0) };
+        AutomationProperties.SetAutomationId(strip, "NativeReaderVoiceStrip");
+        // The same themed controls the Settings page uses, so the dropdown and sliders follow the Visual Studio theme.
+        strip.Resources[typeof(ComboBox)] = VsThemedStyles.ComboBox();
+        strip.Resources[typeof(ComboBoxItem)] = VsThemedStyles.ComboBoxItem();
+        strip.Resources[typeof(Slider)] = VsThemedStyles.Slider();
+        controls.Add(strip); controls.Add(voiceBox); controls.Add(rateSlider); controls.Add(volumeSlider);
+        voiceBox.Items.Add("Default voice");
+        voiceBox.SelectedIndex = 0;
+        rateSlider.ValueChanged += (s, e) => { rateValue.Text = RateText((int)rateSlider.Value); QueueVoiceChange(rate: (int)rateSlider.Value); };
+        volumeSlider.ValueChanged += (s, e) => { volumeValue.Text = (int)volumeSlider.Value + "%"; QueueVoiceChange(volume: (int)volumeSlider.Value); };
+        voiceBox.SelectionChanged += (s, e) =>
+        {
+            if (voiceSyncing || voiceBox.SelectedIndex < 0) return;
+            QueueVoiceChange(voice: voiceBox.SelectedIndex == 0 ? "" : voiceBox.SelectedItem as string);
+        };
+        voiceTimer.Tick += (s, e) => FlushVoiceChange();
+        if (ReaderVoiceBridge.Voices == null && !string.IsNullOrEmpty(ReaderVoiceBridge.WorkerPath)) Loaded += (s, e) => { if (!disposed && ReaderVoiceBridge.Voices == null) Observe(LoadVoicesAsync); };
+        return strip;
+    }
+
+    private static string RateText(int rate) => rate == 0 ? "normal" : rate > 0 ? "+" + rate + " faster" : (-rate) + " slower";
+
+    // Shows the effective speech settings (they can also be changed in Settings or by another Reader).
+    internal void SyncVoiceControls()
+    {
+        if (voiceStrip == null || disposed || voiceTimer.IsEnabled) return;
+        voiceSyncing = true;
+        try
+        {
+            SpeechOptionsSnapshot options = VoiceRuntimeSettings.Speech;
+            rateSlider.Value = options.Rate; volumeSlider.Value = options.Volume;
+            rateValue.Text = RateText(options.Rate); volumeValue.Text = options.Volume + "%";
+            FillVoices(options.Voice);
+        }
+        finally { voiceSyncing = false; }
+    }
+
+    private void FillVoices(string current)
+    {
+        voiceBox.Items.Clear();
+        voiceBox.Items.Add("Default voice");
+        bool present = string.IsNullOrEmpty(current);
+        foreach (string name in ReaderVoiceBridge.Voices ?? (IReadOnlyList<string>)new string[0])
+        {
+            voiceBox.Items.Add(name);
+            if (string.Equals(name, current, StringComparison.Ordinal)) present = true;
+        }
+        // A saved voice that is not installed (or not listed yet) still shows, so the control never claims a different voice.
+        if (!present) voiceBox.Items.Add(current);
+        int index = string.IsNullOrEmpty(current) ? 0 : voiceBox.Items.IndexOf(current);
+        voiceBox.SelectedIndex = Math.Max(0, index);
+    }
+
+    private async Task LoadVoicesAsync()
+    {
+        string? worker = ReaderVoiceBridge.WorkerPath;
+        if (string.IsNullOrEmpty(worker)) return;
+        try
+        {
+            SpeechCapabilityReport report = await SpeechCapabilityQuery.QueryAsync(worker!, TimeSpan.FromSeconds(15)).ConfigureAwait(true);
+            var names = new List<string>();
+            foreach (SpeechVoiceCapability voice in report.Voices) if (voice.Enabled) names.Add(voice.Name);
+            names.Sort(StringComparer.OrdinalIgnoreCase);
+            ReaderVoiceBridge.Voices = names;
+            if (!disposed) SyncVoiceControls();
+        }
+        catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is InvalidOperationException || ex is TimeoutException ||
+            ex is UnauthorizedAccessException || ex is Win32Exception || ex is AggregateException)
+        { if (!disposed) preferenceNotice.Text = "Could not list the installed voices: " + ex.Message; }
+    }
+
+    // A slider drag or a quick series of choices is saved once, a moment after the last change.
+    private void QueueVoiceChange(string? voice = null, int? rate = null, int? volume = null)
+    {
+        if (voiceSyncing || disposed) return;
+        if (voice != null) pendingVoice = voice;
+        if (rate.HasValue) pendingRate = rate;
+        if (volume.HasValue) pendingVolume = volume;
+        voiceTimer.Stop(); voiceTimer.Start();
+    }
+
+    internal void FlushVoiceChange()
+    {
+        voiceTimer.Stop();
+        string? voice = pendingVoice; int? rate = pendingRate, volume = pendingVolume;
+        pendingVoice = null; pendingRate = null; pendingVolume = null;
+        if (disposed || (voice == null && !rate.HasValue && !volume.HasValue)) return;
+        bool saved = false;
+        try { saved = ReaderVoiceBridge.Apply?.Invoke(voice, rate, volume) == true; }
+        catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is InvalidDataException || ex is InvalidOperationException || ex is TimeoutException)
+        { preferenceNotice.Text = "Voice settings were not saved: " + ex.Message; }
+        if (!saved && string.IsNullOrEmpty(preferenceNotice.Text)) preferenceNotice.Text = "Voice settings could not be saved.";
+        // Show what is really in effect (this also restores the controls if the change was refused).
+        SyncVoiceControls();
+        // Speech options are taken when each piece of text starts, so while speaking, restart from the current word to make the change
+        // audible now instead of at the next paragraph.
+        if (saved && controller.Phase == ReaderPlaybackPhase.Speaking) Observe(RestartSpeechWithNewVoiceAsync);
+    }
+    private Task RestartSpeechWithNewVoiceAsync()
+    {
+        Dispatcher.VerifyAccess();
+        if (disposed || controller.Phase != ReaderPlaybackPhase.Speaking) return Task.CompletedTask;
+        try { return controller.SeekAsync(controller.Position); }
+        catch (ArgumentOutOfRangeException) { return Task.CompletedTask; }
     }
     private Brush? ResolveBrush(object key)
     {
@@ -625,7 +732,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         reader.SetResourceReference(TextBoxBase.SelectionBrushProperty, HighlightKey);
         reader.SetResourceReference(TextBoxBase.SelectionTextBrushProperty, HighlightTextKey);
         reader.FontSize = appearance.FontSize;
-        foreach (FlowDocument document in conciseDocument == null ? new[] { detailedDocument } : new[] { detailedDocument, conciseDocument })
+        foreach (FlowDocument document in new[] { detailedDocument })
         {
             document.FontSize = appearance.FontSize;
             document.SetResourceReference(FlowDocument.BackgroundProperty, BackgroundKey);
@@ -634,6 +741,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
                 foreach (Inline inline in paragraph.Inlines) inline.SetResourceReference(TextElement.ForegroundProperty, TextKey);
         }
         foreach (TextBlock notice in new[] { preferenceNotice, frameNotice }) notice.SetResourceReference(TextBlock.ForegroundProperty, ErrorKey);
+        foreach (TextBlock text in voiceTexts) text.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
         status.SetResourceReference(TextBlock.ForegroundProperty, unexpectedError != null || controller.Error != null ? ErrorKey : TextKey);
         sectionProgress.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
         var focusShape = new FrameworkElementFactory(typeof(Rectangle));
@@ -645,20 +753,23 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         if (!highContrast && appearance.Theme == 1)
         {
             Background = Brushes.White; Foreground = Brushes.Black; reader.Background = Brushes.White; reader.Foreground = Brushes.Black;
-            foreach (FlowDocument document in conciseDocument == null ? new[] { detailedDocument } : new[] { detailedDocument, conciseDocument })
+            foreach (FlowDocument document in new[] { detailedDocument })
             { document.Background = Brushes.White; document.Foreground = Brushes.Black; }
         }
         else if (!highContrast && appearance.Theme == 2)
         {
             Brush dark = new SolidColorBrush(Color.FromRgb(30, 30, 30)); Brush light = new SolidColorBrush(Color.FromRgb(240, 240, 240));
             Background = dark; Foreground = light; reader.Background = dark; reader.Foreground = light;
-            foreach (FlowDocument document in conciseDocument == null ? new[] { detailedDocument } : new[] { detailedDocument, conciseDocument })
+            foreach (FlowDocument document in new[] { detailedDocument })
             { document.Background = dark; document.Foreground = light; }
         }
         foreach (Control control in controls)
         {
             Type nativeType = control is RadioButton ? typeof(RadioButton) : control.GetType();
-            Style? themed = control is RadioButton ? VsThemedStyles.VersionChoice() : control is Button ? VsThemedStyles.IconButton() : null;
+            // The voice, speed and volume controls sit below the Expander's own resources, which this per-control style would otherwise
+            // replace, so they take the shared themed styles here.
+            Style? themed = control is RadioButton ? VsThemedStyles.VersionChoice() : control is Button ? VsThemedStyles.IconButton() :
+                control is ComboBox ? VsThemedStyles.ComboBox() : control is Slider ? VsThemedStyles.Slider() : null;
             var style = new Style(nativeType, themed ?? TryFindResource(nativeType) as Style);
             style.Setters.Add(new Setter(Control.ForegroundProperty, new DynamicResourceExtension(TextKey)));
             style.Setters.Add(new Setter(TextElement.ForegroundProperty, new DynamicResourceExtension(TextKey)));
@@ -707,6 +818,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         controller.BackgroundWork -= ObserveBackground;
         SystemParameters.StaticPropertyChanged -= OnSystemChanged;
         VoiceRuntimeSettings.Changed -= OnRuntimeSettingsChanged;
+        voiceTimer.Stop();
         VSColorTheme.ThemeChanged -= OnVsThemeChanged;
         Loaded -= OnLoaded;
         reader.RemoveHandler(Mouse.PreviewMouseWheelEvent, new MouseWheelEventHandler(OnWheel));

@@ -15,6 +15,9 @@ internal static class NativeReaderPreview
     internal const string GateVariable = "VSCOPILOTCHATVOICE_READER_PREVIEW";
     internal const string PreferenceVariable = "VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH";
     internal const string SettingsRootVariable = "VSCOPILOTCHATVOICE_SETTINGS_ROOT";
+    // What the Reader shows before any reply has been delivered to it.
+    internal const string WaitingFixture = "[{\"id\":\"waiting\",\"kind\":\"heading\",\"text\":\"Waiting for the next reply\"}," +
+        "{\"id\":\"note\",\"kind\":\"paragraph\",\"text\":\"The next finished Copilot reply is read aloud here. Nothing has been delivered yet.\"}]";
     internal const string DetailedFixture = "[{\"id\":\"intro\",\"kind\":\"heading\",\"text\":\"Prepared native reader fixture — Detailed\"}," +
         "{\"id\":\"presentation\",\"kind\":\"paragraph\",\"text\":\"This labelled reply is a prepared fixture, not a Copilot reply. The native reader presents text while a separate worker speaks.\"}," +
         "{\"id\":\"controls\",\"kind\":\"step\",\"number\":1,\"text\":\"Choose a word, then Play. Pause and Resume keep the same prompt. Sentence and paragraph controls have distinct destinations.\"}," +
@@ -59,7 +62,7 @@ internal static class NativeReaderPreview
         if (!IsEnabled()) throw new InvalidOperationException("The native reader preview requires Debug, /RootSuffix Exp and explicit opt-in.");
         return new NativeReaderView(new ReaderSpeechBackend(workerPath, silent,
                 () => VoiceRuntimeSettings.Speech, () => VoiceRuntimeSettings.Audio), PreferencePath(),
-            DetailedFixture, ConciseFixture, hide, Observe) { OpenSettings = openSettings };
+            WaitingFixture, null, hide, Observe) { OpenSettings = openSettings };
     }
 
     internal static void Observe(Task task) =>

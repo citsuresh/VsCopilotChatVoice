@@ -96,7 +96,9 @@ internal interface IExternalDraftHelper
 internal static class ExternalDraftContract
 {
     // Never retries or redirects. The owning GuardedCommitPolicy supplies deduplication and recovery.
-    internal static DraftInsertResult Append(ExternalDraftRequest request, IExternalDraftHelper helper)
+    // allowBusy (off by default) lets a draft append proceed while the chat is responding: its composer is still editable.
+    // It never relaxes trust, target identity, revision or read-back, and it is not a send authorization.
+    internal static DraftInsertResult Append(ExternalDraftRequest request, IExternalDraftHelper helper, bool allowBusy = false)
     {
         if (request == null) throw new ArgumentNullException(nameof(request));
         if (helper == null) throw new ArgumentNullException(nameof(helper));
@@ -107,14 +109,14 @@ internal static class ExternalDraftContract
         if (current == null || !expected.SameTarget(current) || expected.Trusted != true || current.Trusted != true)
             return new DraftInsertResult(DraftInsertStatus.Unreachable);
         if (current.Revision != expected.Revision) return new DraftInsertResult(DraftInsertStatus.RevisionMismatch);
-        if (expected.Responding != false || current.Responding != false) return new DraftInsertResult(DraftInsertStatus.Busy);
+        if (!allowBusy && (expected.Responding != false || current.Responding != false)) return new DraftInsertResult(DraftInsertStatus.Busy);
         if (current.Backend != ExternalDraftBackend.RevisionGuardedAppend)
             return new DraftInsertResult(DraftInsertStatus.Failed);
 
         ExternalDraftReply? reply = helper.Append(request);
         if (reply == null || reply.RequestId != request.RequestId || !expected.SameTarget(reply.Binding) ||
             reply.Binding.Revision != expected.Revision || reply.Binding.Backend != expected.Backend ||
-            reply.Binding.Trusted != true || reply.Binding.Responding != false)
+            reply.Binding.Trusted != true || (reply.Binding.Responding != false && !allowBusy))
             throw new InvalidDataException("Uncorrelated external draft acknowledgement; insertion is uncertain.");
         switch (reply.Status)
         {

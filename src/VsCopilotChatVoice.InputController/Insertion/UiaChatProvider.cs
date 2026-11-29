@@ -31,7 +31,7 @@ internal sealed class UiaProviderOptions
 {
     internal UiaProviderOptions(TimeSpan? operationTimeout = null, string inputName = "Ask Copilot",
         string inputIdentity = "WpfTextView", string hostAutomationId = "WpfTextViewHost", string sendButtonName = "Send",
-        IReadOnlyList<string>? busyButtonNames = null)
+        IReadOnlyList<string>? busyButtonNames = null, bool allowBusyDraft = false, bool allowNonEmptyDraft = false)
     {
         TimeSpan timeout = operationTimeout ?? TimeSpan.FromSeconds(5);
         if (timeout < UiaStaWorker.MinimumTimeout || timeout > UiaStaWorker.MaximumTimeout)
@@ -45,6 +45,8 @@ internal sealed class UiaProviderOptions
         HostAutomationId = hostAutomationId;
         SendButtonName = sendButtonName;
         BusyButtonNames = busyButtonNames ?? new[] { "Stop", "Cancel" };
+        AllowBusyDraft = allowBusyDraft;
+        AllowNonEmptyDraft = allowNonEmptyDraft;
     }
 
     internal static UiaProviderOptions Default { get; } = new UiaProviderOptions();
@@ -57,6 +59,11 @@ internal sealed class UiaProviderOptions
     internal string SendButtonName { get; }
     // A visible button with one of these names means the chat is responding. Unverified live names; configurable.
     internal IReadOnlyList<string> BusyButtonNames { get; }
+    // Off by default: a responding (or unknown-state) chat refuses every write. On, only draft writes proceed while responding.
+    internal bool AllowBusyDraft { get; }
+    // Off by default: paste is admitted only for an empty draft. On, the paste may APPEND to existing text, but only with the caret
+    // at the very end and nothing selected, and the result must equal the old draft plus the payload exactly.
+    internal bool AllowNonEmptyDraft { get; }
 }
 
 // A poll-based revision: it advances whenever an observation sees different text. It cannot see an edit that was made
@@ -155,6 +162,14 @@ internal sealed class UiaPasteReport
     internal string Stage { get; set; } = "None";
     internal UiaProviderRefusal Refusal { get; set; }
     internal bool ClipboardSaved { get; set; }
+    // The text was typed because the clipboard could not be saved; the clipboard itself was never touched.
+    internal bool TypedFallback { get; set; }
+    // Content-free timing of the typed fallback: how many characters, how long sending them took, and how long the draft was then polled
+    // until it showed the full text.
+    internal int TypedCharacters { get; set; }
+    internal long TypeMilliseconds { get; set; }
+    internal long VerifyMilliseconds { get; set; }
+    internal int VerifyReads { get; set; }
     // True once a clipboard write was attempted (it may have changed the clipboard even when it reported failure).
     internal bool ClipboardChanged { get; set; }
     internal bool KeysSent { get; set; }
@@ -215,6 +230,8 @@ internal sealed class UiaChatProvider : IDisposable
         internal int SendButtons;
         internal bool? SendEnabled;
         internal bool? SendInvokable;
+        // The single visible Send button when exactly one exists; never a Stop, Cancel or Steer button.
+        internal IUiaElement? SendElement;
         internal int BusyButtons;
         internal bool? ValueAndTextAgree;
         internal bool TextReadOnlyKnown;
@@ -243,6 +260,7 @@ internal sealed class UiaChatProvider : IDisposable
     private bool stale;
     private UiaProviderRefusal lastRefusal;
     private UiaPasteReport lastPaste = UiaPasteReport.None;
+    private bool disposed;
 
     private UiaChatProvider(IUiaDesktop desktop, IUiaTree tree, UiaStaWorker worker, bool ownsWorker, UiaProviderOptions options,
         IntPtr window, int ownerProcessId, long ownerStartTicks, CommitOrigin origin, UiaPasteServices? paste)
@@ -337,12 +355,62 @@ internal sealed class UiaChatProvider : IDisposable
                     return UiaProviderRefusal.IdentityMismatch;
                 if (obs.Revision != expected.Revision) return UiaProviderRefusal.RevisionChanged;
                 if (!obs.TextComplete || obs.Text == null) return UiaProviderRefusal.TextIncomplete;
-                if (obs.Text.Length != 0) return UiaProviderRefusal.DraftNotEmpty;
-                if (obs.Trusted != true || obs.Responding != false) return UiaProviderRefusal.ChatBusy;
+                if (obs.Text.Length != 0 && !options.AllowNonEmptyDraft) return UiaProviderRefusal.DraftNotEmpty;
+                if (obs.Trusted != true || (obs.Responding != false && !options.AllowBusyDraft)) return UiaProviderRefusal.ChatBusy;
                 return focuser.Focus(reading.Element, boundKey, window, ownerProcessId, ownerStartTicks, cancellation);
             }, options.OperationTimeout));
         }
         catch (UiaProviderException error) { Note(error.Reason); return error.Reason; }
+    }
+
+    // Presses the Send button once. Everything is re-verified in the SAME STA operation, immediately before the press: the exact
+    // origin identity, a trusted unique composer, an IDLE chat (the busy allowance never applies here), foreground and keyboard
+    // focus, the verified post-insertion revision, a non-empty complete draft, and exactly one enabled invokable Send button with
+    // no visible Stop/Cancel button. A failure before the press is Rejected and names its (content-free) reason through the
+    // provider's last refusal, which the coordinator logs; a fault or timeout after the press began is Uncertain.
+    // Deliberately NOT gated by MutationAdmission: the controller's admission is single-use (the paste claims it), and the send
+    // belongs to the same already-admitted transaction. Cancellation is checked by the helper (its request token) instead.
+    internal SendStatus InvokeSend(UiaMutationGuard guard)
+    {
+        if (guard == null) throw new ArgumentNullException(nameof(guard));
+        bool pressed = false;
+        Note(UiaProviderRefusal.None);
+        SendStatus Rejected(UiaProviderRefusal reason) { Note(reason); return SendStatus.Rejected; }
+        try
+        {
+            return Unwrap(() => worker.Run(() =>
+            {
+                Reading reading = ReadOnWorker(false);
+                UiaComposerObservation? obs = reading.Observation;
+                if (reading.Refusal != UiaProviderRefusal.None || obs == null)
+                    return Rejected(reading.Refusal != UiaProviderRefusal.None ? reading.Refusal : UiaProviderRefusal.ReadFailed);
+                if (guard.InstanceId != obs.InstanceId || guard.ProcessId != obs.ProcessId || guard.ProcessStartTicks != obs.ProcessStartTicks ||
+                    guard.Window != obs.Window || !string.Equals(guard.PromptId, obs.PromptId, StringComparison.Ordinal))
+                    return Rejected(UiaProviderRefusal.IdentityMismatch);
+                if (obs.PromptUnique != true) return Rejected(UiaProviderRefusal.ElementAmbiguous);
+                if (obs.Trusted != true) return Rejected(UiaProviderRefusal.IdentityMismatch);
+                if (obs.Responding == null) return Rejected(UiaProviderRefusal.ChatStateUnknown);
+                if (obs.Responding == true) return Rejected(UiaProviderRefusal.ChatBusy);
+                if (obs.Enabled != true) return Rejected(UiaProviderRefusal.NotEnabled);
+                if (obs.ReadOnly != false) return Rejected(UiaProviderRefusal.ReadOnly);
+                if (obs.ForegroundWindow != obs.Window) return Rejected(UiaProviderRefusal.ForegroundChanged);
+                if (obs.Focused != true) return Rejected(UiaProviderRefusal.NotFocused);
+                if (obs.Revision != guard.ExpectedRevision)
+                {
+                    // Content-free numbers only, so a rejected send (seen after the typing fallback) can be explained from the log.
+                    RecordSend("observed=" + obs.Revision + ",expected=" + guard.ExpectedRevision + ",tracker=" + tracker.Current + ",textLength=" + (obs.Text?.Length ?? -1));
+                    return Rejected(UiaProviderRefusal.RevisionChanged);
+                }
+                if (obs.Text == null || !obs.TextComplete || obs.Text.Length == 0) return Rejected(UiaProviderRefusal.TextIncomplete);
+                if (reading.SendButtons != 1 || reading.SendEnabled != true || reading.SendInvokable != true || reading.BusyButtons != 0)
+                    return Rejected(UiaProviderRefusal.SendButtonUnavailable);
+                if (!(reading.SendElement is IUiaSendButton button)) return Rejected(UiaProviderRefusal.SendButtonUnavailable);
+                pressed = true;
+                try { button.Invoke(); return SendStatus.Accepted; }
+                catch (Exception) { return SendStatus.Uncertain; }
+            }, options.OperationTimeout));
+        }
+        catch (UiaProviderException error) { Note(error.Reason); return pressed ? SendStatus.Uncertain : SendStatus.Rejected; }
     }
 
     // Explicit caller action after a stale or replaced element; the next observation binds afresh and the revision restarts.
@@ -364,8 +432,21 @@ internal sealed class UiaChatProvider : IDisposable
 
     public void Dispose()
     {
-        if (ownsWorker) worker.Dispose();
-        tracker.Reset();
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+        }
+        try
+        {
+            if (paste?.PasteClipboard is IDisposable disposable)
+                Unwrap(() => worker.Run(() => { disposable.Dispose(); return 0; }, options.OperationTimeout));
+        }
+        finally
+        {
+            if (ownsWorker) worker.Dispose();
+            tracker.Reset();
+        }
     }
 
     private static T Unwrap<T>(Func<T> call)
@@ -383,6 +464,14 @@ internal sealed class UiaChatProvider : IDisposable
         lock (gate) lastRefusal = reason;
     }
 
+    // Content-free caret/selection state of the last end-of-draft check (booleans only, never text), so a refusal can be attributed.
+    private string lastCaretDetail = "";
+    private void RecordCaret(string detail) { lock (gate) lastCaretDetail = detail; }
+    internal string LastCaretDetail { get { lock (gate) return lastCaretDetail; } }
+    private string lastSendDetail = "";
+    private void RecordSend(string detail) { lock (gate) lastSendDetail = detail; }
+    internal string LastSendDetail { get { lock (gate) return lastSendDetail; } }
+
     // ---- Observation (runs on the worker) ------------------------------------------------------------------
 
     private static Reading Refused(UiaProviderRefusal reason) => new Reading { Refusal = reason };
@@ -396,7 +485,8 @@ internal sealed class UiaChatProvider : IDisposable
         if (stale) return Refused(UiaProviderRefusal.ElementStale);
 
         UiaTreeFind find;
-        try { find = tree.Find(window, options.InputName, buttonNames); }
+        // Once the prompt box is bound, re-reads search only its chat panel when the tree supports it; binding always uses a full search.
+        try { find = bound != null && tree is IUiaScopedTree scopedTree ? scopedTree.FindScoped(window, options.InputName, buttonNames) : tree.Find(window, options.InputName, buttonNames); }
         catch (Exception) { return Refused(UiaProviderRefusal.ReadFailed); }
 
         var visible = new List<IUiaElement>();
@@ -551,6 +641,7 @@ internal sealed class UiaChatProvider : IDisposable
     {
         int send = 0, busy = 0;
         bool? sendEnabled = null, sendInvokable = null;
+        IUiaElement? sendElement = null;
         bool unknown = false;
         foreach (IUiaElement button in find.Buttons)
         {
@@ -563,6 +654,7 @@ internal sealed class UiaChatProvider : IDisposable
                     send++;
                     sendEnabled = button.IsEnabled;
                     sendInvokable = button.SupportsInvoke;
+                    sendElement = button;
                 }
                 else if (ContainsName(options.BusyButtonNames, name)) busy++;
             }
@@ -572,6 +664,7 @@ internal sealed class UiaChatProvider : IDisposable
         reading.BusyButtons = busy;
         reading.SendEnabled = send == 1 ? sendEnabled : null;
         reading.SendInvokable = send == 1 ? sendInvokable : null;
+        reading.SendElement = send == 1 ? sendElement : null;
         obs.Responding = unknown ? (bool?)null : busy > 0 ? true : send == 1 ? false : (bool?)null;
     }
 
@@ -716,8 +809,11 @@ internal sealed class UiaChatProvider : IDisposable
         }
         if (obs.PromptUnique != true) return UiaProviderRefusal.ElementAmbiguous;
         if (obs.Trusted != true) return UiaProviderRefusal.IdentityMismatch;
-        if (obs.Responding == null) return UiaProviderRefusal.ChatStateUnknown;
-        if (obs.Responding == true) return UiaProviderRefusal.ChatBusy;
+        if (!options.AllowBusyDraft)
+        {
+            if (obs.Responding == null) return UiaProviderRefusal.ChatStateUnknown;
+            if (obs.Responding == true) return UiaProviderRefusal.ChatBusy;
+        }
         if (obs.Enabled != true) return UiaProviderRefusal.NotEnabled;
         if (mechanism == UiaMechanism.ValuePattern)
         {
@@ -766,8 +862,8 @@ internal sealed class UiaChatProvider : IDisposable
                 owner.Note(UiaProviderRefusal.NotSupported);
                 return new UiaWriteReceipt(UiaWriteStatus.Rejected);
             }
-            // Paste is admitted only for a draft that is empty; the provider never appends to existing text this way.
-            if (baseline.Length != 0)
+            // Paste is admitted only for an empty draft unless the caller opted in to appending (caret-at-end and exact-result guards).
+            if (baseline.Length != 0 && !owner.options.AllowNonEmptyDraft)
             {
                 owner.Note(UiaProviderRefusal.DraftNotEmpty);
                 return new UiaWriteReceipt(UiaWriteStatus.Rejected);
@@ -777,20 +873,20 @@ internal sealed class UiaChatProvider : IDisposable
                 owner.Note(UiaProviderRefusal.PayloadInvalid);
                 return new UiaWriteReceipt(UiaWriteStatus.Rejected);
             }
-            UiaPasteOutcome outcome = owner.PasteGuarded(guard, payload);
+            UiaPasteOutcome outcome = owner.PasteGuarded(guard, baseline, payload);
             owner.Note(outcome.Reason);
             return new UiaWriteReceipt(outcome.Status, outcome.ClipboardRestored);
         }
     }
 
-    private UiaPasteOutcome PasteGuarded(UiaMutationGuard guard, string payload)
+    private UiaPasteOutcome PasteGuarded(UiaMutationGuard guard, string baseline, string payload)
     {
         UiaPasteServices? services = paste;
         if (services == null) return new UiaPasteOutcome(UiaWriteStatus.Rejected, UiaProviderRefusal.NotSupported, null);
         if (!origin.Equals(guard.Origin)) return new UiaPasteOutcome(UiaWriteStatus.Rejected, UiaProviderRefusal.IdentityMismatch, null);
         try
         {
-            return Unwrap(() => worker.Run(() => PasteOnWorker(services, payload, guard.ExpectedRevision, guard), options.OperationTimeout));
+            return Unwrap(() => worker.Run(() => PasteOnWorker(services, baseline, payload, guard.ExpectedRevision, guard), options.OperationTimeout));
         }
         catch (UiaProviderException ex)
         {
@@ -804,10 +900,10 @@ internal sealed class UiaChatProvider : IDisposable
         }
     }
 
-    private UiaPasteOutcome PasteOnWorker(UiaPasteServices services, string payload, long expectedRevision, UiaMutationGuard guard)
+    private UiaPasteOutcome PasteOnWorker(UiaPasteServices services, string baseline, string payload, long expectedRevision, UiaMutationGuard guard)
     {
         var report = new UiaPasteReport();
-        try { return PasteCore(services, payload, expectedRevision, guard, report); }
+        try { return PasteCore(services, baseline, payload, expectedRevision, guard, report); }
         catch (Exception)
         {
             // Anything unexpected after a clipboard or key effect is uncertain, never a no-effect refusal.
@@ -819,11 +915,36 @@ internal sealed class UiaChatProvider : IDisposable
         finally { StorePaste(report); }
     }
 
-    private UiaPasteOutcome PasteCore(UiaPasteServices s, string payload, long expectedRevision, UiaMutationGuard guard, UiaPasteReport report)
+    private UiaPasteOutcome PasteCore(UiaPasteServices s, string baseline, string payload, long expectedRevision, UiaMutationGuard guard, UiaPasteReport report)
     {
+        // For an existing draft the caret must be at the very end with nothing selected, or Ctrl+V would land mid-text.
+        bool appending = baseline.Length != 0;
         report.Stage = "Preflight";
-        UiaProviderRefusal refusal = PastePreflight("", expectedRevision, guard);
+        UiaProviderRefusal refusal = PastePreflight(baseline, expectedRevision, guard, false);
         if (refusal != UiaProviderRefusal.None) return PasteRejected(report, refusal, null);
+        if (appending)
+        {
+            report.Stage = "CaretCheck";
+            refusal = PastePreflight(baseline, expectedRevision, guard, true);
+            if (refusal == UiaProviderRefusal.CaretNotAtEnd)
+            {
+                // The caret is somewhere else, text is selected, or the editor will not say. Dictation means "append", so move the
+                // caret to the end: Ctrl+End changes no text and clears a selection. The end-of-text requirement is then verified
+                // again, and anything still not at the end is refused exactly as before (nothing was pasted, the clipboard is untouched).
+                report.Stage = "CaretToEnd";
+                UiaKeySendResult moved;
+                try { moved = s.Keys.Send(UiaKeyChord.CaretToEnd, window); }
+                catch (Exception) { moved = UiaKeySendResult.Uncertain; }
+                if (moved == UiaKeySendResult.NotSent) return PasteRejected(report, UiaProviderRefusal.CaretNotAtEnd, null);
+                for (int attempt = 0; attempt < s.VerifyAttempts; attempt++)
+                {
+                    if (attempt > 0) s.Sleep(s.VerifyInterval);
+                    refusal = PastePreflight(baseline, expectedRevision, guard, true);
+                    if (refusal != UiaProviderRefusal.CaretNotAtEnd) break;
+                }
+            }
+            if (refusal != UiaProviderRefusal.None) return PasteRejected(report, refusal, null);
+        }
 
         // Refuse before touching anything when the clipboard cannot be faithfully put back.
         report.Stage = "ClipboardSave";
@@ -832,8 +953,13 @@ internal sealed class UiaChatProvider : IDisposable
         catch (Exception) { return PasteRejected(report, UiaProviderRefusal.ClipboardFailed, null); }
         if (save == null || save.Status == UiaClipboardSaveStatus.Failed || save.Snapshot == null && save.Status == UiaClipboardSaveStatus.Saved)
             return PasteRejected(report, UiaProviderRefusal.ClipboardFailed, null);
-        if (save.Status == UiaClipboardSaveStatus.UnsupportedFormats) return PasteRejected(report, UiaProviderRefusal.ClipboardUnsupportedFormats, null);
-        if (save.Status == UiaClipboardSaveStatus.Busy) return PasteRejected(report, UiaProviderRefusal.ClipboardBusy, null);
+        // A clipboard that cannot be saved (or is held by another program) is never touched. If a typer is available the text is typed
+        // into the composer instead; otherwise nothing happens and the transcript goes to recovery as before.
+        if (save.Status == UiaClipboardSaveStatus.UnsupportedFormats || save.Status == UiaClipboardSaveStatus.Busy)
+        {
+            UiaProviderRefusal blocked = save.Status == UiaClipboardSaveStatus.Busy ? UiaProviderRefusal.ClipboardBusy : UiaProviderRefusal.ClipboardUnsupportedFormats;
+            return s.Typer == null ? PasteRejected(report, blocked, null) : TypeInstead(s, s.Typer, baseline, payload, expectedRevision, guard, report, appending, blocked);
+        }
         if (save.Status != UiaClipboardSaveStatus.Saved || save.Snapshot == null) return PasteRejected(report, UiaProviderRefusal.ClipboardFailed, null);
         UiaClipboardSnapshot snapshot = save.Snapshot;
         report.ClipboardSaved = true;
@@ -848,7 +974,7 @@ internal sealed class UiaChatProvider : IDisposable
 
         // Focus or the draft can change while the clipboard was being prepared: check again immediately before the keys.
         report.Stage = "Recheck";
-        refusal = PastePreflight("", expectedRevision, guard);
+        refusal = PastePreflight(baseline, expectedRevision, guard, appending);
         if (refusal != UiaProviderRefusal.None) return PasteRejected(report, refusal, TryRestore(s, snapshot));
 
         report.Stage = "Keys";
@@ -861,7 +987,7 @@ internal sealed class UiaChatProvider : IDisposable
 
         // The previous clipboard may only come back after the paste was consumed, which the draft read-back proves.
         report.Stage = "Verify";
-        bool verified = VerifyDraft(s, payload, "");
+        bool verified = VerifyDraft(s, baseline + payload, baseline);
         report.DraftVerified = verified;
         if (!verified)
         {
@@ -876,6 +1002,63 @@ internal sealed class UiaChatProvider : IDisposable
         report.LeftForRecovery = !restored;
         report.Stage = "Done";
         return new UiaPasteOutcome(UiaWriteStatus.Attempted, UiaProviderRefusal.None, restored);
+    }
+
+    // Typing fallback. Runs the same checks as the paste (identity, revision, caret at the end, admission, a fresh preflight right
+    // before the keys) and then types the text; the clipboard is never read or written, so it is reported as unchanged. Text that
+    // cannot be typed safely (controls, line breaks, too long) is refused with the original clipboard reason and nothing is typed.
+    private UiaPasteOutcome TypeInstead(UiaPasteServices s, IUiaTextTyper typer, string baseline, string payload, long expectedRevision,
+        UiaMutationGuard guard, UiaPasteReport report, bool appending, UiaProviderRefusal blocked)
+    {
+        report.Stage = "TypeFallback";
+        report.TypedFallback = true;
+        if (!UiaTextTyping.IsTypeable(payload)) return PasteRejected(report, blocked, null);
+        if (MutationAdmission?.Invoke() == false) return PasteRejected(report, UiaProviderRefusal.Cancelled, null);
+        UiaProviderRefusal refusal = PastePreflight(baseline, expectedRevision, guard, appending);
+        if (refusal != UiaProviderRefusal.None) return PasteRejected(report, refusal, null);
+
+        report.Stage = "Type";
+        UiaKeySendResult sent;
+        report.TypedCharacters = payload.Length;
+        int typingStart = Environment.TickCount;
+        try { sent = typer.Type(payload, window); }
+        catch (Exception) { sent = UiaKeySendResult.Uncertain; }
+        report.TypeMilliseconds = unchecked(Environment.TickCount - typingStart);
+        if (sent == UiaKeySendResult.NotSent) return PasteRejected(report, UiaProviderRefusal.KeySendFailed, null);
+        report.KeysSent = sent == UiaKeySendResult.Sent;
+        report.KeysUncertain = sent != UiaKeySendResult.Sent;
+
+        // Typed characters arrive over time, so a text that is a growing prefix of the expected result is still in progress.
+        report.Stage = "Verify";
+        string expected = baseline + payload;
+        int attempts = Math.Min(200, s.VerifyAttempts + payload.Length / 8);
+        bool verified = false;
+        int verifyStart = Environment.TickCount;
+        for (int attempt = 0; attempt < attempts && !verified; attempt++)
+        {
+            if (attempt > 0) s.Sleep(s.VerifyInterval);
+            report.VerifyReads = attempt + 1;
+            Reading reading;
+            try { reading = ReadOnWorker(false); }
+            catch (Exception) { continue; }
+            UiaComposerObservation? obs = reading.Observation;
+            if (obs == null || reading.Element == null || obs.Text == null || !obs.TextComplete) continue;
+            if (string.Equals(obs.Text, expected, StringComparison.Ordinal)) { verified = true; break; }
+            if (!(obs.Text.Length < expected.Length && expected.StartsWith(obs.Text, StringComparison.Ordinal) && obs.Text.StartsWith(baseline, StringComparison.Ordinal))) break;
+        }
+        report.VerifyMilliseconds = unchecked(Environment.TickCount - verifyStart);
+        report.DraftVerified = verified;
+        // The clipboard was never touched, so it counts as unchanged either way.
+        report.ClipboardRestored = true;
+        if (!verified)
+        {
+            report.LeftForRecovery = true;
+            report.Refusal = report.KeysUncertain ? UiaProviderRefusal.KeySendFailed : UiaProviderRefusal.None;
+            return new UiaPasteOutcome(report.KeysUncertain ? UiaWriteStatus.Uncertain : UiaWriteStatus.Attempted, report.Refusal, true);
+        }
+        report.LeftForRecovery = false;
+        report.Stage = "Done";
+        return new UiaPasteOutcome(UiaWriteStatus.Attempted, UiaProviderRefusal.None, true);
     }
 
     private static UiaPasteOutcome PasteRejected(UiaPasteReport report, UiaProviderRefusal reason, bool? restored)
@@ -893,13 +1076,21 @@ internal sealed class UiaChatProvider : IDisposable
     }
 
     // One fresh observation compared with the frozen guard. Runs on the worker; reads only.
-    private UiaProviderRefusal PastePreflight(string expectedBaseline, long expectedRevision, UiaMutationGuard? guard)
+    private UiaProviderRefusal PastePreflight(string expectedBaseline, long expectedRevision, UiaMutationGuard? guard, bool requireCaretAtEnd = false)
     {
         Reading reading;
         try { reading = ReadOnWorker(false); }
         catch (Exception) { return UiaProviderRefusal.ReadFailed; }
         if (reading.Observation == null || reading.Element == null) return reading.Refusal == UiaProviderRefusal.None ? UiaProviderRefusal.ReadFailed : reading.Refusal;
-        return Preflight(reading.Observation, expectedBaseline, expectedRevision, guard, UiaMechanism.TextPatternClipboard);
+        UiaProviderRefusal refusal = Preflight(reading.Observation, expectedBaseline, expectedRevision, guard, UiaMechanism.TextPatternClipboard);
+        if (refusal != UiaProviderRefusal.None || !requireCaretAtEnd) return refusal;
+        // Appending to existing text: an unknown caret or any selection is refused (never assumed), checked right before the keys.
+        UiaCaretRead caret;
+        try { caret = reading.Element.ReadCaret(); }
+        catch (Exception) { RecordCaret("read-failed"); return UiaProviderRefusal.CaretNotAtEnd; }
+        RecordCaret("atEnd=" + (caret.AtEnd.HasValue ? caret.AtEnd.Value.ToString() : "unknown") + ",selection=" +
+            (caret.HasSelection.HasValue ? caret.HasSelection.Value.ToString() : "unknown"));
+        return caret.AtEnd == true && caret.HasSelection == false ? UiaProviderRefusal.None : UiaProviderRefusal.CaretNotAtEnd;
     }
 
     // Bounded polling for the draft to become exactly `expected`. `pending` is the text meaning "nothing happened yet";

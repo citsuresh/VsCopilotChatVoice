@@ -97,7 +97,13 @@ internal sealed class CapturePill : IDisposable
     internal void Ready() => Call(current => current.Ready());
     internal void Level(double level) => Call(current => current.Level(level));
     internal void Transcribing() => Call(current => current.Transcribing());
+    internal void LimitReached() => Call(current => current.LimitReached());
+    internal void WaitingForWindow() => Call(current => current.WaitingForWindow());
+    internal void Sending() => Call(current => current.Sending());
+    internal void Committing() => Call(current => current.Committing());
+    internal void Preview(string text) => Call(current => current.Preview(text));
     internal void Complete() => Call(current => current.Complete());
+    internal void Inserted() => Call(current => current.Inserted());
     internal void Cancel() => Call(current => current.Cancel());
     internal void Fail(PillFailure failure) => Call(current => current.Fail(failure));
 
@@ -249,7 +255,8 @@ internal sealed class CapturePill : IDisposable
         {
             if (Lost || Volatile.Read(ref closing) != 0) return;
             if (!PillHostProtocol.TryParse(line, out _)) throw new InvalidDataException("Invalid optional pill status.");
-            if (line.StartsWith("level ", StringComparison.Ordinal) && lines.Count > LevelDropThreshold) return;
+            // Levels and previews are superseded by the next one, so they are dropped rather than queued behind a slow host.
+            if ((line.StartsWith("level ", StringComparison.Ordinal) || line.StartsWith("preview ", StringComparison.Ordinal)) && lines.Count > LevelDropThreshold) return;
             bool added;
             try { added = lines.TryAdd(line); }
             catch (InvalidOperationException) { return; }

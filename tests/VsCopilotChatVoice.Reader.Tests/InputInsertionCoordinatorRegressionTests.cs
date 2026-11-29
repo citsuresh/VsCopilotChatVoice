@@ -1,5 +1,6 @@
 #nullable enable
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -54,14 +55,35 @@ internal static class InputInsertionCoordinatorRegressionTests
         internal readonly InputUiaProviderRegressionTests.FEl Input;
         internal readonly Clipboard Clipboard;
         internal bool Mismatch, Refuse;
+        // True models a real composer: Ctrl+V inserts at the caret (the end), appending to existing text, instead of replacing an empty draft.
+        internal bool Append;
+        // Ctrl+End: moves the caret to the end and clears a selection (never changes text). It can be made ineffective or refused.
+        internal bool CaretToEndWorks = true, RefuseCaretKey;
+        internal Action? AfterSend;
         internal Keys(InputUiaProviderRegressionTests.FEl input, Clipboard clipboard) { Input = input; Clipboard = clipboard; }
         public UiaKeySendResult Send(UiaKeyChord chord, IntPtr expectedForeground)
         {
             Sent.Add(chord);
+            if (chord == UiaKeyChord.CaretToEnd)
+            {
+                if (RefuseCaretKey) return UiaKeySendResult.NotSent;
+                if (CaretToEndWorks) { Input.CaretEnd = true; Input.Selection = false; }
+                return UiaKeySendResult.Sent;
+            }
             if (Refuse) return UiaKeySendResult.NotSent;
-            Input.Text = Mismatch ? "SYNTHETIC-MISMATCH" : Clipboard.Text!;
+            Input.Text = Mismatch ? "SYNTHETIC-MISMATCH" : Append ? Input.Text + Clipboard.Text : Clipboard.Text!;
+            AfterSend?.Invoke();
             return UiaKeySendResult.Sent;
         }
+    }
+    // Test-only sender: the production invoker lives in UiaRealSender.cs and is never linked here. It routes through the same
+    // guarded provider send, so these tests exercise the real guard logic against fake UIA elements.
+    private sealed class TestSender : IUiaSendInvoker
+    {
+        private readonly World world;
+        internal TestSender(World world) => this.world = world;
+        public bool EnforcesMutationBoundaryGuard => true;
+        public SendStatus Send(UiaMutationGuard guard) => world.Rig.Provider.InvokeSend(guard);
     }
     private sealed class Clicker : IUiaInputClicker
     {
@@ -98,8 +120,10 @@ internal static class InputInsertionCoordinatorRegressionTests
         {
             this.world = world;
             world.Rig.Provider = UiaChatProvider.Attach(world.Rig.Desktop, world.Rig.Tree, Window, Owner, world.Rig.Origin,
+                world.AllowBusy || world.AllowNonEmpty ? new UiaProviderOptions(allowBusyDraft: world.AllowBusy, allowNonEmptyDraft: world.AllowNonEmpty) : null,
                 paste: new UiaPasteServices(world.PasteClipboard, world.Keys, verifyAttempts: 1, verifyInterval: TimeSpan.Zero));
-            helper = world.Rig.Helper(); Target = new UiaCommitTarget(helper);
+            helper = world.Rig.Helper(allowBusy: world.AllowBusy, sender: world.AutoSend ? new TestSender(world) : null, sendAuthorized: world.AutoSend, allowNonEmpty: world.AllowNonEmpty);
+            Target = new UiaCommitTarget(helper);
         }
         public ICommitTarget Target { get; }
         public UiaInsertionReport Report => helper.LastReport;
@@ -126,16 +150,231 @@ internal static class InputInsertionCoordinatorRegressionTests
         internal int Factories, FocusCalls;
         internal CancellationTokenSource? CancelOnFocus;
         internal InsertionCoordinator Coordinator;
-        internal World(long window = 0x2000)
+        internal readonly bool AllowBusy, AutoSend, AllowNonEmpty;
+        internal World(long window = 0x2000, bool allowBusy = false, bool autoSend = false, bool allowNonEmpty = false)
         {
+            AllowBusy = allowBusy; AutoSend = autoSend; AllowNonEmpty = allowNonEmpty;
             Rig.Input.Value = false; Rig.Input.ReadOnly = null;
-            Resolver = new Resolver(Rig.Origin); Keys = new Keys(Rig.Input, PasteClipboard);
+            Resolver = new Resolver(Rig.Origin); Keys = new Keys(Rig.Input, PasteClipboard) { Append = allowNonEmpty };
             Coordinator = Create("1", "1", window)!;
         }
         internal InsertionCoordinator? Create(string? insert, string? capture, long window = 0x2000) =>
             InsertionCoordinator.Create(insert, capture, Guid.NewGuid(), new IntPtr(window), Owner, Resolver,
-                target => { Factories++; return new Adapter(this); }, RecoveryClipboard, Surfaces, Reports.Add);
+                target => { Factories++; return LastAdapter = new Adapter(this); }, RecoveryClipboard, Surfaces, Reports.Add, allowBusyDraft: AllowBusy, autoSend: AutoSend);
+        internal Adapter? LastAdapter;
         public void Dispose() { Coordinator.Dispose(); Rig.Dispose(); }
+    }
+
+    // A responding chat still has an editable composer: with the busy allowance the transcript is appended to the empty draft
+    // by Paste only, and neither Send nor Steer is ever invoked. Every other guard still refuses to a recoverable failure.
+    private static void BusyInsertCases()
+    {
+        var busyStop = new Func<World, InputUiaProviderRegressionTests.FEl>(w => new InputUiaProviderRegressionTests.FEl { NameValue = "Stop", Key = "busy-stop" });
+        foreach (string phase in new[] { "busy-at-start", "busy-at-complete" })
+        using (var world = new World(allowBusy: true))
+        {
+            bool atStart = phase == "busy-at-start";
+            if (atStart) { world.Resolver.Metadata.Responding = true; world.Rig.Tree.Buttons.Add(busyStop(world)); }
+            world.Coordinator.Prepare(CancellationToken.None);
+            if (!atStart) { world.Resolver.Metadata.Responding = true; world.Rig.Tree.Buttons.Add(busyStop(world)); }
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None),
+                "A responding chat refused a draft insertion: " + phase + " (" + string.Join(" | ", world.Reports) + "; provider refusal " +
+                world.Rig.Provider.LastRefusal + "; adapter report " + world.LastAdapter?.Report.Stage + "/" + world.LastAdapter?.Report.Reason + "; focus calls " + world.FocusCalls + "; keys " + world.Keys.Sent.Count + "; input '" + world.Rig.Input.Text + "')");
+            Check(world.Rig.Input.Text == Payload && world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.Paste }), "Busy insertion sent something other than Paste: " + phase);
+            Check(world.Rig.Send.Sets.Count == 0 && world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available, "Busy insertion sent, steered or displayed recovery: " + phase);
+            Check(world.Reports.All(line => !line.Contains(Payload) && !line.Contains("ChatBusy")), "Busy insertion leaked text or reported a busy refusal: " + phase);
+        }
+        var stillGuarded = new (string Name, Action<World> Before)[]
+        {
+            ("untrusted", w => w.Resolver.Metadata.Trusted = false),
+            ("nonempty", w => w.Rig.Input.Text = "SYNTHETIC-USER-DRAFT"),
+            ("missing", w => w.Resolver.Missing = true),
+            ("not-foreground", w => w.Rig.Desktop.Foreground = new IntPtr(9)),
+        };
+        foreach (var item in stillGuarded)
+        {
+            using var world = new World(allowBusy: true);
+            world.Resolver.Metadata.Responding = true; world.Rig.Tree.Buttons.Add(busyStop(world)); item.Before(world);
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available,
+                "The busy allowance relaxed another guard: " + item.Name);
+            Check(world.Rig.Input.Text != Payload && world.Rig.Send.Sets.Count == 0, "A refused busy insertion changed the draft or sent: " + item.Name);
+        }
+    }
+
+    // Dictating into a composer that already has text appends to it (found live: the draft was refused to recovery). It is appended
+    // only with the caret at the very end and nothing selected, verified as old text plus the payload exactly, and never sent.
+    private static void ExistingDraftCases()
+    {
+        const string Typed = "SYNTHETIC-USER-DRAFT";
+        foreach (bool autoSend in new[] { false, true })
+        using (var world = new World(allowBusy: true, autoSend: autoSend, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None), "A typed draft was refused instead of appended to (auto-send " + autoSend + ").");
+            Check(world.Rig.Input.Text == Typed + " " + Payload && world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.Paste }),
+                "The transcript was not appended after the typed text with a single space (auto-send " + autoSend + ").");
+            Check(world.Rig.Send.Invokes == 0 && world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available,
+                "An existing draft was sent to or routed to recovery (auto-send " + autoSend + ").");
+            Check(world.Reports.Contains("insertion-complete:InsertedNoSend" + (autoSend ? ":ExistingDraft" : "")), "An existing-draft insertion was not reported as inserted only: " +
+                string.Join(" | ", world.Reports));
+        }
+        // A typed draft that ends in whitespace needs no extra space.
+        using (var world = new World(allowBusy: true, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed + " ";
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Typed + " " + Payload, "A trailing-space draft got a doubled space.");
+        }
+        // Found live: a draft whose caret was not at the end, or that had a selection, was refused at the START of recording.
+        // Dictation means "append", so the caret is moved to the end (Ctrl+End changes no text), verified there, and only then pasted.
+        foreach (string state in new[] { "caret-not-at-end", "selection", "caret-not-at-end-and-selection" })
+        using (var world = new World(allowBusy: true, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed;
+            if (state != "selection") world.Rig.Input.CaretEnd = false;
+            if (state != "caret-not-at-end") world.Rig.Input.Selection = true;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Typed + " " + Payload &&
+                world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.CaretToEnd, UiaKeyChord.Paste }) && world.Rig.Send.Invokes == 0 && world.Surfaces.Calls == 0,
+                "A draft with the caret elsewhere or a selection was not normalized and appended: " + state);
+        }
+        // An already-correct caret needs no extra key.
+        using (var world = new World(allowBusy: true, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.Paste }), "A caret already at the end still got an extra key.");
+        }
+        // Anything that still cannot be verified at the end after the move is refused to recovery with nothing pasted or changed.
+        foreach (string state in new[] { "caret-unknown", "key-ineffective", "key-refused" })
+        using (var world = new World(allowBusy: true, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed;
+            world.Rig.Input.CaretEnd = false;
+            if (state == "caret-unknown") world.Rig.Input.CaretFault = true;
+            else if (state == "key-ineffective") world.Keys.CaretToEndWorks = false;
+            else world.Keys.RefuseCaretKey = true;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Typed &&
+                world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.CaretToEnd }) && world.Coordinator.Recovery.Available && world.PasteClipboard.Sets == 0,
+                "An unverifiable caret was pasted into, or the clipboard was touched: " + state);
+        }
+        // The text changing between the check and the keys (a mid-text edit) is refused or recovered, never silently accepted.
+        using (var world = new World(allowBusy: true, allowNonEmpty: true))
+        {
+            world.Rig.Input.Text = Typed;
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Rig.Input.Text = Typed + " more typing";
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Keys.Sent.Count == 0, "A draft edited after the check was pasted into.");
+        }
+        // Without the opt-in a non-empty draft is still refused exactly as before.
+        using (var world = new World(allowBusy: true))
+        {
+            world.Rig.Input.Text = Typed;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Typed && world.Keys.Sent.Count == 0,
+                "The non-empty-draft refusal changed without the opt-in.");
+        }
+    }
+
+    // "Send after inserting": only when the user's setting was on, the composer was verified empty, the chat is idle at that exact
+    // moment, and the draft equals the inserted text. The Send button is pressed once and never retried; Stop/Steer never.
+    private static void AutoSendCases()
+    {
+        var stop = new Func<InputUiaProviderRegressionTests.FEl>(() => new InputUiaProviderRegressionTests.FEl { NameValue = "Stop", Key = "busy-stop" });
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            // The controller's real admission is single-use: the first mutating call (the paste) claims it and every later call is
+            // refused (CaptureControllerServer.Request.AdmitInsertion). The send must work with such a permit; a reusable test permit
+            // hid exactly this bug in the first live run.
+            bool claimed = false;
+            Func<bool> singleUse = () => { if (claimed) return false; claimed = true; return true; };
+            var phases = new List<string>();
+            int sendsWhenPhased = -1;
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None, singleUse, phase => { phases.Add(phase); sendsWhenPhased = world.Rig.Send.Invokes; }), "An idle empty chat refused insertion with auto-send on.");
+            Check(phases.SequenceEqual(new[] { "Sending" }) && sendsWhenPhased == 0 && world.Rig.Input.Text == Payload,
+                "The Sending phase was not announced exactly once, after the text was in and before Send was pressed: " + string.Join(",", phases) + " sends=" + sendsWhenPhased);
+            Check(claimed && world.Rig.Send.Invokes == 1, "A single-use admission starved the send.");
+            Check(world.Rig.Input.Text == Payload && world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.Paste }) && world.Rig.Send.Invokes == 1,
+                "Auto-send did not insert by Paste and press Send exactly once.");
+            Check(world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available && world.Reports.Contains("insertion-complete:InsertedAndSent"),
+                "A sent transcript was routed to recovery or not reported as sent.");
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Send.Invokes == 1, "A replay pressed Send a second time.");
+            Check(world.Reports.All(line => !line.Contains(Payload)), "Auto-send diagnostics leaked a transcript.");
+        }
+        using (var world = new World(allowBusy: true, autoSend: false))
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            var offPhases = new List<string>();
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None, null, offPhases.Add) && world.Rig.Input.Text == Payload && world.Rig.Send.Invokes == 0 &&
+                world.Reports.Contains("insertion-complete:InsertedNoSend"), "With auto-send off an idle chat was sent to.");
+            Check(offPhases.Count == 0, "A Sending phase was announced although nothing is sent.");
+        }
+        // The recording stopped at the maximum length: inserted for the user to finish, never sent, whatever the setting said at the start.
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.SuppressSend();
+            world.Coordinator.SuppressSend();
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Payload && world.Rig.Send.Invokes == 0 &&
+                world.Keys.Sent.SequenceEqual(new[] { UiaKeyChord.Paste }) && world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available,
+                "A recording that hit the limit was sent, or not inserted.");
+            Check(world.Reports.Count(line => line == "insertion-send-suppressed:RecordingLimit") == 1 && world.Reports.Contains("insertion-complete:InsertedNoSend") &&
+                !world.Reports.Contains("insertion-complete:InsertedAndSent"), "The suppressed send was not reported once as inserted only.");
+        }
+        foreach (string phase in new[] { "busy-at-start", "busy-after-insert" })
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            InputUiaProviderRegressionTests.FEl busy = stop();
+            void MakeBusy() { world.Resolver.Metadata.Responding = true; world.Rig.Tree.Buttons.Add(busy); }
+            if (phase == "busy-at-start") MakeBusy(); else world.Keys.AfterSend = MakeBusy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Payload, "A working chat refused a draft-only insertion: " + phase);
+            Check(world.Rig.Send.Invokes == 0 && busy.Invokes == 0 && world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available,
+                "A working chat was sent to, steered, stopped or sent to recovery: " + phase);
+            Check(world.Reports.Any(line => line.StartsWith("insertion-complete:InsertedNoSend", StringComparison.Ordinal)), "A working chat was not reported as inserted only: " + phase);
+        }
+        // The request being cancelled (for example the owner leaving) after the paste but before the press: inserted, never sent.
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            using var lifetime = new CancellationTokenSource();
+            world.Coordinator.Prepare(lifetime.Token);
+            world.Keys.AfterSend = () => lifetime.Cancel();
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Payload && world.Rig.Send.Invokes == 0 &&
+                world.Surfaces.Calls == 0, "A cancelled request sent, or routed inserted text to recovery.");
+        }
+        // A refusal names its reason in the controller diagnostics (content-free), so a live failure is attributable.
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            world.Keys.AfterSend = () => world.Rig.Send.EnabledValue = false;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Send.Invokes == 0 &&
+                world.Reports.Any(line => line.StartsWith("insertion-refused:SendButtonUnavailable", StringComparison.Ordinal)),
+                "A rejected send did not log its reason: " + string.Join(" | ", world.Reports));
+        }
+        // A non-empty composer is never sent (it is refused to recovery by the empty-draft guard, as before).
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            world.Rig.Input.Text = "SYNTHETIC-USER-DRAFT";
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Send.Invokes == 0 && world.Rig.Input.Text == "SYNTHETIC-USER-DRAFT",
+                "A non-empty composer was sent to or overwritten.");
+        }
+        // The press itself failing, or the provider rejecting it, never routes the inserted text to recovery or retries.
+        // (A draft edited after insertion is covered at the provider and adapter level, where the read-back precedes the press.)
+        foreach (string failure in new[] { "press-fault", "send-disabled-after-insert" })
+        using (var world = new World(allowBusy: true, autoSend: true))
+        {
+            if (failure == "press-fault") world.Rig.Send.InvokeFault = new IOException("Synthetic press failure.");
+            else world.Keys.AfterSend = () => world.Rig.Send.EnabledValue = false;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Surfaces.Calls == 0 && !world.Coordinator.Recovery.Available,
+                "A failed or rejected send routed inserted text to recovery: " + failure);
+            Check(world.Rig.Send.Invokes == (failure == "press-fault" ? 1 : 0), "Send was retried, or pressed after the state changed: " + failure);
+        }
     }
 
     private static void CoordinatorCases()
@@ -270,9 +509,10 @@ internal static class InputInsertionCoordinatorRegressionTests
         internal CancellationToken CompleteCancellation;
         internal readonly TaskCompletionSource<bool> Entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        public Task<bool> PrepareAsync(long generation, long? window, CancellationToken cancellation)
-        { Prepared++; return Task.FromResult(AllowStart); }
-        public async Task<bool> CompleteAsync(long generation, string text, CancellationToken cancellation, Func<bool> admitMutation)
+        internal bool AutoSendSeen;
+        public Task<bool> PrepareAsync(long generation, long? window, bool autoSend, CancellationToken cancellation)
+        { Prepared++; AutoSendSeen |= autoSend; return Task.FromResult(AllowStart); }
+        public async Task<bool> CompleteAsync(long generation, string text, CancellationToken cancellation, Func<bool> admitMutation, Action<string> phase = null)
         {
             Completed++; Text = text; CompleteCancellation = cancellation;
             bool admitted = AdmitBeforeWait && admitMutation();
@@ -284,35 +524,53 @@ internal static class InputInsertionCoordinatorRegressionTests
             return Inserted && (admitted || admitMutation());
         }
         public Task CancelAsync(long generation) { Cancelled++; return Task.CompletedTask; }
+        internal int Suppressed;
+        public Task SuppressSendAsync(long generation) { Suppressed++; return Task.CompletedTask; }
+        internal bool RecoveryRetained;
+        public Task<bool> RecoveryPendingAsync(long generation) => Task.FromResult(RecoveryRetained);
     }
-    private static void CaptureCases()
+    private static readonly string[] AllCaptureTests = { "success", "refused", "pending-recovery", "cancel", "owner-exit", "cancel-insertion-preflight",
+        "cancel-after-admission", "cancel-state-before-token", "cancel-with-recovery", "autosend-start" };
+    private static void CaptureCases(string[]? tests = null)
     {
         string root = Path.Combine(Path.GetTempPath(), "vcv-insertion-probe-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         File.WriteAllBytes(Path.Combine(root, "model.bin"), new byte[] { 0x6c, 0x6d, 0x67, 0x67, 1, 2, 3, 4 });
+        const string logVariable = "VSCOPILOTCHATVOICE_FAKE_PILL_LOG", modeVariable = "VSCOPILOTCHATVOICE_FAKE_PILL_MODE";
+        string? previousLog = Environment.GetEnvironmentVariable(logVariable), previousMode = Environment.GetEnvironmentVariable(modeVariable);
         try
         {
-            foreach (string test in new[] { "success", "refused", "pending-recovery", "cancel", "owner-exit", "cancel-insertion-preflight", "cancel-after-admission", "cancel-state-before-token" })
+            Environment.SetEnvironmentVariable(modeVariable, null);
+            foreach (string test in tests ?? AllCaptureTests)
             {
                 int pid = Process.GetCurrentProcess().Id, starts = 0;
-                var adapter = new CaptureAdapter { AllowStart = test != "pending-recovery", Inserted = test != "refused",
+                string pillLog = Path.Combine(root, test + ".pill.log");
+                Environment.SetEnvironmentVariable(logVariable, pillLog);
+                // cancel-with-recovery: insertion fails and a recovery is retained, then a late cancellation (Exp focus loss) arrives.
+                var adapter = new CaptureAdapter { AllowStart = test != "pending-recovery", Inserted = test != "refused" && test != "cancel-with-recovery" && test != "autosend-start",
                     Hold = test.StartsWith("cancel-insertion", StringComparison.Ordinal) || test == "cancel-after-admission",
-                    AdmitBeforeWait = test == "cancel-after-admission", CancelStateBeforeToken = test == "cancel-state-before-token" };
+                    AdmitBeforeWait = test == "cancel-after-admission",
+                    CancelStateBeforeToken = test == "cancel-state-before-token" || test == "cancel-with-recovery",
+                    RecoveryRetained = test == "cancel-with-recovery" };
                 var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 var failures = new List<Exception>();
+                var traces = new ConcurrentQueue<string>();
                 using var cancellation = new CancellationTokenSource();
+                using var pill = new CapturePill(Assembly.GetExecutingAssembly().Location, pid, traces.Enqueue,
+                    handle => handle == 0x2000, () => null, traces.Enqueue);
                 Task host = Task.Run(() => CaptureControllerServer.RunAsync(pid, () =>
                 {
                     Interlocked.Increment(ref starts);
                     return new RecordingOperation(() => new InputBackendRegressionTests.Source(), 30, root,
                         @"Local\VsCopilotChatVoice.Recording.test." + Guid.NewGuid().ToString("N"));
                 }, InputBackendRegressionTests.Engine(root, "ok"), cancellation.Token, () => ready.TrySetResult(true),
-                    error => { lock (failures) failures.Add(error); }, insertion: adapter));
+                    error => { lock (failures) failures.Add(error); }, pill: pill, trace: traces.Enqueue, insertion: adapter));
                 Check(ready.Task.Wait(5000), "Fake insertion capture pipe was not ready.");
                 Guid session = Guid.NewGuid();
                 using var pipe = InputBackendRegressionTests.ConnectPipe(pid, pid, session, InputMessageKind.CaptureWindowMetadata);
                 void Send(InputMessageKind kind) => InputControllerProtocol.WriteAsync(pipe,
-                    new InputMessage(kind, session, 1, pid, kind == InputMessageKind.Start ? 0x2000 : (long?)null), CancellationToken.None).GetAwaiter().GetResult();
+                    new InputMessage(kind, session, 1, pid, kind == InputMessageKind.Start ? 0x2000 : (long?)null, null,
+                        kind == InputMessageKind.Start && test == "autosend-start"), CancellationToken.None).GetAwaiter().GetResult();
                 InputMessageKind Read()
                 {
                     using var timeout = new CancellationTokenSource(12000);
@@ -335,6 +593,11 @@ internal static class InputInsertionCoordinatorRegressionTests
                             if (adapter.Hold)
                             {
                                 Check(adapter.Entered.Task.Wait(6000), "Insertion fake never entered preflight.");
+                                Check(SpinWait.SpinUntil(() => File.Exists(pillLog), 3000), "Fake pill did not start during insertion preflight.");
+                                using (var file = new FileStream(pillLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                using (var reader = new StreamReader(file))
+                                    Check(!reader.ReadToEnd().Split('\n').Any(line => line.StartsWith("inserted ")),
+                                        "Inserted success was published before CompleteAsync returned.");
                                 Send(InputMessageKind.Cancel);
                                 if (adapter.AdmitBeforeWait) Check(Read() == InputMessageKind.Ignored, "Late cancel claimed to undo an admitted mutation.");
                                 else Check(SpinWait.SpinUntil(() => adapter.CompleteCancellation.IsCancellationRequested, 3000),
@@ -342,10 +605,13 @@ internal static class InputInsertionCoordinatorRegressionTests
                                 adapter.Release.TrySetResult(true);
                             }
                             InputMessageKind expected = test == "cancel-insertion-preflight" || test == "cancel-state-before-token" ? InputMessageKind.Cancelled :
-                                test == "refused" ? InputMessageKind.Failed : InputMessageKind.Complete;
+                                test == "refused" || test == "cancel-with-recovery" || test == "autosend-start" ? InputMessageKind.Failed : InputMessageKind.Complete;
                             InputMessageKind actual = Read();
                             Check(actual == expected, "Insertion outcome did not map to terminal status: " + test + " expected " + expected + ", actual " + actual);
                             Check(adapter.Completed == 1 && !string.IsNullOrEmpty(adapter.Text), "Successful transcription was discarded before insertion.");
+                            if (test == "refused")
+                                Check(traces.Any(trace => trace.Contains("terminal=Failed reason=InsertionRecovery pillFailure=RecoveryPending")),
+                                    "An insertion refusal was incorrectly presented as a failed clipboard copy.");
                         }
                     }
                 }
@@ -357,17 +623,42 @@ internal static class InputInsertionCoordinatorRegressionTests
                     catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
                     Check(Directory.GetFiles(root, "vcv-record-*.wav").Length == 0, "Insertion capture retained a WAV.");
                 }
+                pill.Dispose();
+                string[] pillLines = File.Exists(pillLog) ? File.ReadAllLines(pillLog) : Array.Empty<string>();
+                bool insertedSuccess = test == "success" || test == "cancel-after-admission";
+                Check(pillLines.Count(line => line.StartsWith("inserted ")) == (insertedSuccess ? 1 : 0) &&
+                    !pillLines.Any(line => line.StartsWith("complete ")), "Controller published wrong insertion terminal: " + test +
+                    " (pill log kinds: " + string.Join(",", pillLines.Select(line => line.Split(' ')[0])) + "; log exists: " + File.Exists(pillLog) +
+                    "; traces: " + string.Join(" | ", traces.Take(12)) + ")");
+                if (insertedSuccess)
+                {
+                    string id = pillLines.First(line => line.StartsWith("start ")).Substring(6);
+                    Check(pillLines.Contains("inserted " + id) && Array.IndexOf(pillLines, "transcribing " + id) < Array.IndexOf(pillLines, "inserted " + id),
+                        "Inserted terminal lost request identity or transcription ordering.");
+                }
                 if (test == "cancel" || test == "owner-exit") Check(adapter.Cancelled == 1 && adapter.Completed == 0, "Cancelled/owner-exited capture delivered a transcript.");
                 if (test == "cancel-insertion-preflight") Check(adapter.Cancelled == 1, "Cancel during insertion preflight was ignored.");
                 if (test == "cancel-state-before-token") Check(adapter.Cancelled == 1, "Accepted cancellation before token publication skipped cleanup.");
                 if (test == "cancel-after-admission") Check(adapter.Cancelled == 0, "Late cancel misreported a committed insertion.");
+                // The user's send-after-inserting choice reaches the insertion host only through a Start frame that asked for it.
+                Check(adapter.AutoSendSeen == (test == "autosend-start"), "The send-after-inserting choice did not follow the Start frame: " + test);
+                if (test == "cancel-with-recovery")
+                    Check(adapter.Cancelled == 0 && traces.Any(trace => trace.Contains("terminal=Failed reason=InsertionRecovery pillFailure=RecoveryPending")),
+                        "A late cancellation destroyed a pending recovery and its transcript.");
             }
         }
-        finally { Directory.Delete(root, true); }
+        finally
+        {
+            Environment.SetEnvironmentVariable(logVariable, previousLog);
+            Environment.SetEnvironmentVariable(modeVariable, previousMode);
+            Directory.Delete(root, true);
+        }
     }
     internal static int Run()
     {
-        try { CoordinatorCases(); FocusCases(); CaptureCases(); Isolation(); }
+        // The recovery-retention case runs first and alone: its assertions do not depend on the fake pill log, so it stays
+        // meaningful even when the fake pill pipe fails (a pre-existing PipeFailed seen in the "success" case of 0.5.45).
+        try { CoordinatorCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
         Console.WriteLine("PASS: gated insertion coordinator, focus and capture lifecycle, " + assertions + " assertions (fake effects only; no Send or live actions).");
         return 0;

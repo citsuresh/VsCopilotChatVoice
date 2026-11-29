@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Text.RegularExpressions;
 
-namespace VsCopilotChatVoice.Capture
+namespace VsCopilotChatVoice.Transcription
 {
     internal enum EngineValidationStatus
     {
@@ -49,6 +49,11 @@ namespace VsCopilotChatVoice.Capture
         // Arguments placed before the engine's own, for a wrapper or subcommand; never taken from user settings.
         // Restricted to letters, digits, spaces and . _ - so it cannot add quoting or redirect the engine's inputs.
         internal string LeadingArguments { get; set; } = string.Empty;
+
+        // "Faster transcription": when above zero, the final pass limits the engine's audio window to the recording's length plus this many
+        // seconds, for recordings up to FastMaximumSeconds. Zero = off (the engine's normal 30 second window).
+        internal int FastMarginSeconds { get; set; }
+        internal const int FastMaximumSeconds = 20;
     }
 
     internal static class EngineValidator

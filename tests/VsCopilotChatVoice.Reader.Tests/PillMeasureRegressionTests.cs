@@ -166,6 +166,21 @@ internal static class PillMeasureRegressionTests
         Check(ReferenceEquals(cache.Get(3000, 2000), m) && cache.Get(3001, 2000) == null, "The maximum age can be overridden");
         cache.Set(null, 1100);
         Check(cache.Get(1100) == null, "Setting none clears the measurement");
+
+        // GetOrRecent: fresh measurement first, then the last good one for a grace period (slow or failed reads must not hide the pill).
+        PillMeasurementCache grace = new PillMeasurementCache();
+        Check(grace.GetOrRecent(0, 10000, 30000) == null, "An empty cache has no recent measurement");
+        grace.Set(m, 1000);
+        Check(ReferenceEquals(grace.GetOrRecent(1000, 10000, 30000), m) && ReferenceEquals(grace.GetOrRecent(11000, 10000, 30000), m), "A fresh measurement is returned");
+        Check(ReferenceEquals(grace.GetOrRecent(20000, 10000, 30000), m) && ReferenceEquals(grace.GetOrRecent(31000, 10000, 30000), m), "The last good measurement is kept for the grace period");
+        Check(grace.GetOrRecent(31001, 10000, 30000) == null, "The last good measurement expires after the grace period");
+        Check(grace.GetOrRecent(999, 10000, 30000) == null, "A clock that went backwards counts as none");
+        grace.Set(null, 5000);
+        Check(grace.Get(5000) == null && ReferenceEquals(grace.GetOrRecent(5000, 10000, 30000), m), "A failed read does not remove the last good measurement during grace");
+        Check(grace.GetOrRecent(40000, 10000, 10000) == null, "Idle grace is short");
+        PillChatMeasurement m2 = PillChatMeasure.Build(Reading())!;
+        grace.Set(m2, 6000);
+        Check(ReferenceEquals(grace.GetOrRecent(6000, 10000, 30000), m2), "A new successful read replaces the old one");
     }
 
     private static void Poller()

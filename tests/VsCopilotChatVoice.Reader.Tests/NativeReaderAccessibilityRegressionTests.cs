@@ -23,8 +23,6 @@ internal static class NativeReaderAccessibilityRegressionTests
     private const BindingFlags Static = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
     private const string Detailed = "[{\"id\":\"a\",\"kind\":\"paragraph\",\"text\":\"Alpha beta gamma. Next sentence.\"}," +
         "{\"id\":\"b\",\"kind\":\"step\",\"text\":\"First line. Next line.\",\"number\":2}]";
-    private const string Concise = "[{\"id\":\"b\",\"kind\":\"step\",\"text\":\"Brief step.\",\"number\":2}," +
-        "{\"id\":\"a\",\"kind\":\"paragraph\",\"text\":\"Brief alpha.\"}]";
     private static Assembly assembly;
     private static Type viewType, runtimeType;
     private static string directory;
@@ -95,13 +93,13 @@ internal static class NativeReaderAccessibilityRegressionTests
         internal readonly UserControl View;
         internal readonly string Path;
         internal readonly System.Collections.Generic.List<Task> Observed = new System.Collections.Generic.List<Task>();
-        internal Fixture(string preference = null, bool concise = true, string path = null, FakeBackend backend = null)
+        internal Fixture(string preference = null, string path = null, FakeBackend backend = null)
         {
             Path = path ?? System.IO.Path.Combine(directory, Guid.NewGuid().ToString("N") + ".txt");
             if (preference != null) File.WriteAllText(Path, preference);
             Backend = backend ?? new FakeBackend();
             View = (UserControl)Activator.CreateInstance(viewType, Members, null,
-                new object[] { Backend.Proxy, Path, Detailed, concise ? Concise : null, new Action(() => { }), new Action<Task>(Observed.Add) }, null);
+                new object[] { Backend.Proxy, Path, Detailed, null, new Action(() => { }), new Action<Task>(Observed.Add) }, null);
             Call(View, "SetFrameAvailable", true, null);
         }
         internal RichTextBox Reader => Field<RichTextBox>(View, "reader");
@@ -129,8 +127,9 @@ internal static class NativeReaderAccessibilityRegressionTests
     private static void ThemeContrast()
     {
         Appearance(0);
-        using (var f = new Fixture(preference: "invalid preference"))
+        using (var f = new Fixture())
         {
+            Field<TextBlock>(f.View, "preferenceNotice").Text = "Isolated voice settings warning.";
             object vsText = Get(f.View, "TextKey");
             object vsBackground = Get(f.View, "BackgroundKey");
             f.View.Resources[vsText] = Brushes.White;
@@ -205,8 +204,6 @@ internal static class NativeReaderAccessibilityRegressionTests
                 KeyboardNavigation.GetTabIndex(follow) < KeyboardNavigation.GetTabIndex(close), "Header tab order disagrees with actual right-docked visual order.");
             Check(new[] { settings, follow, close }.All(button => button.Focusable && KeyboardNavigation.GetIsTabStop(button)),
                 "A header control was removed from keyboard navigation.");
-            Check(KeyboardNavigation.GetTabIndex(close) < KeyboardNavigation.GetTabIndex(Field<RadioButton>(f.View, "conciseChoice")),
-                "Header tab indices no longer precede the version choices.");
             Check(KeyboardNavigation.GetTabNavigation(f.View) == KeyboardNavigationMode.Continue,
                 "Reader tab scope no longer permits navigation to continue outside the reader.");
         }
@@ -214,7 +211,7 @@ internal static class NativeReaderAccessibilityRegressionTests
 
     private static void ProgressAnnouncements()
     {
-        using (var f = new Fixture(preference: "invalid preference"))
+        using (var f = new Fixture())
         {
             AccessibleText(f.Status, "NativeReaderStatus", AutomationLiveSetting.Polite);
             AccessibleText(f.Progress, "NativeReaderSectionProgress", AutomationLiveSetting.Off);
@@ -242,11 +239,11 @@ internal static class NativeReaderAccessibilityRegressionTests
                 Check(Peer(f.Status).GetName().Contains("Finished"), "Meaningful completion is not announced.");
             }
             finally { name.RemoveValueChanged(f.Status, changed); }
+            Call(f.View, "SetFollowing", true); Settle();
+            f.Start(); f.Start();
             int launches = f.Backend.Launches.Count;
-            Await((Task)Call(f.View, "ChooseVersionAsync", true));
             Check(Get(Get(f.View, "Controller"), "Phase").ToString() == "Paused" && f.Status.Text.Contains("Paused") &&
-                f.Progress.Text == "Section 1 of 2." && f.Backend.Launches.Count == launches, "Current-reply version switching no longer pauses/maps progress without speech.");
-            Check(File.ReadAllText(f.Path).Trim() == "Concise", "Isolated remembered version was not persisted.");
+                f.Progress.Text == "Section 1 of 2.", "Restart then pause no longer leaves the reader paused at section 1.");
             changes = 0;
             name.AddValueChanged(f.Status, changed);
             try
@@ -258,17 +255,11 @@ internal static class NativeReaderAccessibilityRegressionTests
                     if (key == Key.End || key == Key.Down)
                         Check(f.Progress.Text == "Section 2 of 2.", "Paused keyboard section progress did not advance.");
                 }
-                Check(changes == 0, "Counter-only paused navigation changes the polite status announcement.");
+                Check(changes == 0, "Counter-only paused navigation changes the polite status announcement. " + string.Join(" / ", announcements));
             }
             finally { name.RemoveValueChanged(f.Status, changed); }
             Check(f.Progress.Text == "Section 1 of 2." && f.Backend.Launches.Count == launches, "Paused keyboard navigation lost progress or started speech.");
             AccessibleText(Field<TextBlock>(f.View, "preferenceNotice"), "NativeReaderPreferenceNotice", AutomationLiveSetting.Polite);
-            using (var reopened = new Fixture(concise: false, path: f.Path))
-            {
-                TextBlock notice = Field<TextBlock>(reopened.View, "preferenceNotice");
-                Check(notice.Text.Contains("No Concise version") && File.ReadAllText(f.Path).Trim() == "Concise", "Missing version lost the saved Concise choice or warning.");
-                AccessibleText(notice, "NativeReaderPreferenceNotice", AutomationLiveSetting.Polite);
-            }
         }
     }
 }

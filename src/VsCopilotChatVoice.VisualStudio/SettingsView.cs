@@ -12,6 +12,7 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using Microsoft.VisualStudio.PlatformUI;
+using Microsoft.VisualStudio.Threading;
 using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Settings;
 using VsCopilotChatVoice.Speech;
@@ -44,6 +45,12 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly TextBox transcriptionModel = new TextBox { MinWidth = 120 };
     private readonly Button transcriptionModelBrowse = new Button { Content = "Browse..." };
     private readonly TextBlock transcriptionStatus = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+    // "Test dictation": runs the chosen engine and model once on one second of silence and shows whether they work. Only on a click.
+    private readonly Button transcriptionTest = new Button { Content = "Test dictation", HorizontalAlignment = HorizontalAlignment.Left, Padding = new Thickness(10, 2, 10, 2), Margin = new Thickness(0, 0, 0, 4) };
+    private readonly TextBlock transcriptionTestResult = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 6) };
+    private bool transcriptionTesting;
+    // The test itself, a seam so offline tests never start a real engine. Runs on a background thread.
+    internal Func<string, string, EngineCheckResult> RunEngineCheck { get; set; } = (engine, model) => TranscriptionEngineCheck.Run(engine, model);
     private bool transcriptionLoading;
     // Shows the file chooser (title, filter) and returns the chosen path or null. A seam so tests never open a real dialog.
     internal Func<string, string, string?> PickFile { get; set; } = (title, filter) =>
@@ -144,6 +151,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         holdKey.SelectionChanged += (sender, args) => SaveHoldKey();
         micMode.SelectionChanged += (sender, args) => SaveMicMode();
         recordingSource.SelectionChanged += (sender, args) => SaveRecordingSource();
+        transcriptionTest.Click += (sender, args) => StartTranscriptionTest();
         transcriptionEngineBrowse.Click += (sender, args) => BrowseTranscription(true);
         transcriptionModelBrowse.Click += (sender, args) => BrowseTranscription(false);
         foreach (TextBox box in new[] { transcriptionEngine, transcriptionModel })
@@ -301,6 +309,12 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddSpanning(section, transcriptionStatus);
         transcriptionStatus.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
         AutomationProperties.SetName(transcriptionStatus, "Transcription status");
+        AutomationProperties.SetName(transcriptionTest, "Test dictation");
+        transcriptionTest.ToolTip = "Runs the chosen engine and model once on one second of silence (no microphone, nothing is recorded or kept) and tells you whether dictation will work.";
+        AddSpanning(section, transcriptionTest);
+        AddSpanning(section, transcriptionTestResult);
+        transcriptionTestResult.SetResourceReference(TextBlock.ForegroundProperty, EnvironmentColors.CommandBarTextInactiveBrushKey);
+        AutomationProperties.SetName(transcriptionTestResult, "Dictation test result");
         UpdateTranscriptionStatus();
 
         section = Section(panel, "Input gestures", false);
@@ -758,8 +772,47 @@ internal sealed class SettingsView : UserControl, IDisposable
         return message;
     }
 
-    private void UpdateTranscriptionStatus() =>
-        transcriptionStatus.Text = TranscriptionStatusText(transcriptionEngine.Text.Trim(), transcriptionModel.Text.Trim());
+    private void UpdateTranscriptionStatus()
+    {
+        string engine = transcriptionEngine.Text.Trim(), model = transcriptionModel.Text.Trim();
+        transcriptionStatus.Text = TranscriptionStatusText(engine, model);
+        // A new choice has not been tested: the old result no longer applies. The button needs a usable engine and model to run.
+        if (!transcriptionTesting && (engine != testedEngine || model != testedModel)) { transcriptionTestResult.Text = ""; testedEngine = null; testedModel = null; }
+        transcriptionTest.IsEnabled = TranscriptionSetup.Evaluate(engine, model).Ready;
+    }
+
+    private string? testedEngine, testedModel;
+
+    // Runs the engine check on a background thread and shows its plain-sentence result. One test at a time; the result is dropped if the
+    // choice changed meanwhile or the page closed.
+    internal void StartTranscriptionTest()
+    {
+        if (disposed || transcriptionTesting) return;
+        string engine = transcriptionEngine.Text.Trim(), model = transcriptionModel.Text.Trim();
+        if (!TranscriptionSetup.Evaluate(engine, model).Ready) return;
+        // The button stays enabled while the test runs (extra clicks are ignored above): disabling a focused control moves the focus away and
+        // the page scrolls to the top.
+        transcriptionTesting = true;
+        transcriptionTestResult.Text = "Testing the engine and model...";
+        Func<string, string, EngineCheckResult> check = RunEngineCheck;
+        Microsoft.VisualStudio.Shell.ThreadHelper.JoinableTaskFactory.RunAsync(async () =>
+        {
+            EngineCheckResult result;
+            await TaskScheduler.Default;
+            try { result = check(engine, model); }
+            catch (Exception) { result = new EngineCheckResult(EngineCheckStatus.Failed, "Dictation test failed: the test could not run.", 0, -1); }
+            await Microsoft.VisualStudio.Shell.ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            transcriptionTesting = false;
+            if (disposed) return;
+            if (engine == transcriptionEngine.Text.Trim() && model == transcriptionModel.Text.Trim())
+            {
+                testedEngine = engine; testedModel = model;
+                transcriptionTestResult.Text = result.Message;
+            }
+            else transcriptionTestResult.Text = "";
+            UpdateTranscriptionStatus();
+        }).Task.Forget();
+    }
 
     private void BrowseTranscription(bool engine)
     {

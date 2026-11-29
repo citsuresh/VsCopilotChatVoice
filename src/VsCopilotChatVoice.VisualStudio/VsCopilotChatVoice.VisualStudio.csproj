@@ -43,6 +43,7 @@
     <Compile Include="..\Shared\ExplicitReplyInbox.cs" Link="Shared\ExplicitReplyInbox.cs" />
     <Compile Include="..\Shared\TranscriptionEngine.cs" Link="Shared\TranscriptionEngine.cs" />
     <Compile Include="..\Shared\TranscriptionSetup.cs" Link="Shared\TranscriptionSetup.cs" />
+    <Compile Include="..\Shared\TranscriptionEngineCheck.cs" Link="Shared\TranscriptionEngineCheck.cs" />
     <Compile Include="..\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />

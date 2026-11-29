@@ -38,6 +38,7 @@ $specs = [ordered]@{
     '--reply-blocks-probe' = 'plain'
     '--reply-stream-probe' = 'plain'
     '--transcription-setup-probe' = 'plain'
+    '--engine-check-probe' = 'plain'
     '--input-pill-probe' = 'dll'
     '--input-pill-isolation-probe' = 'plain'
     '--input-read-aloud-probe' = 'dll'

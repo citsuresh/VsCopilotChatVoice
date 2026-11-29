@@ -3,7 +3,7 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
-## Current candidate: 0.5.87 (installed in Exp; manual acceptance largely done, 2026-11-29)
+## Current candidate: 0.5.89 (installed in Exp; manual acceptance largely done, 2026-11-29)
 
 This candidate replaces the 0.5.44 state below. Everything runs in the experimental (Exp) instance only; nothing is installed in the
 main Visual Studio instance and nothing is pushed. Speech synthesis, microphone/computer-audio capture and transcription stay in
@@ -55,7 +55,8 @@ The Concise version is removed: the Prefer-Concise setting, the automatic first-
   Already failing before this work and unchanged: `--input-pill-probe`, `--gesture-probe`, `--speech-capabilities-probe` (a timing test) and `--input-read-aloud-probe` (cannot load a Visual Studio assembly in the test environment).
   `--input-insertion-coordinator-probe`, `--voice-runner-probe` and `--input-pill-isolation-probe` fail only while an Exp with its controller is running and passed with Exp closed.
 - Streaming read aloud (0.5.85): while the chat is still writing a reply, its finished paragraphs go to the Reader as one reply that grows; reading waits at the end for more and finishes when the reply does. A paragraph still being written is held back. It saves little with Copilot Chat today, because the chat showed a 1864-character reply in a single step; it pays off only if replies appear in stages. Insertion is about 1.5 s (paste) and 1.9 s (typed) since 0.5.84. 0.5.86: the Reader scrolls to the word being read inside long paragraphs (confirmed live). 0.5.87: when the pill hides because another program covers it, the pill host logs that program's name, window rectangle and the sampled point (no titles); a Brave window over the chat area was confirmed as the cause of a hidden pill. Hold-to-talk and Ctrl combinations (Ctrl+C/V/X/A/Z) were tested live and work.
-- Not done: a "check the engine at setup" test, an extra full-window read just before inserting, Hold-mode chord safety, a persistent Whisper server for the live transcript (see `docs\ROADMAP.md`).
+- Test dictation (0.5.88/0.5.89): a button in Settings > Transcription runs the chosen engine and model once on one second of generated silence (no microphone, nothing kept, stopped after 30 s) and reports in one sentence whether it works, including a hint when the engine cannot load its libraries. It is a diagnostic only and does not gate dictation. Confirmed live; the page no longer scrolls to the top when it runs (the button stays enabled while a test runs).
+- Not done: an extra full-window read just before inserting, Hold-mode chord safety, a persistent Whisper server for the live transcript (see `docs\ROADMAP.md`).
 - Computer audio as the recording source records whatever the PC plays (including other apps); use Microphone to dictate your own voice.
 - Only the Exp instance has been used. Nothing is committed or pushed.
 

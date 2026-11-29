@@ -35,6 +35,7 @@
     <Compile Include="..\..\src\Shared\ExplicitReplyProtocol.cs" Link="Shared\ExplicitReplyProtocol.cs" />
     <Compile Include="..\..\src\Shared\ExplicitReplyInbox.cs" Link="Shared\ExplicitReplyInbox.cs" />
     <Compile Include="..\..\src\Shared\TranscriptionSetup.cs" Link="Shared\TranscriptionSetup.cs" />
+    <Compile Include="..\..\src\Shared\TranscriptionEngineCheck.cs" Link="Shared\TranscriptionEngineCheck.cs" />
     <Compile Include="..\..\src\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
     <Compile Include="..\..\src\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\..\src\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />

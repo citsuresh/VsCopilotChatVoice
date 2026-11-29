@@ -541,6 +541,7 @@ if (args.Length == 1 && args[0] == "--chat-monitor-probe") return ChatMonitorReg
 if (args.Length == 1 && args[0] == "--reply-blocks-probe") return ReplyBlockConverterRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--reply-stream-probe") return ReplyStreamRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--transcription-setup-probe") return TranscriptionSetupRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--engine-check-probe") return EngineCheckRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-anchor-probe") return PillAnchorRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-measure-probe") return PillMeasureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-style-probe") return PillStyleWatcherRegressionTests.Run();

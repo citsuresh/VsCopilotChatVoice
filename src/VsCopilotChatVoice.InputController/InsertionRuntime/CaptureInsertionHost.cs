@@ -98,6 +98,8 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
     public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsync(() =>
     {
         if (!requests.TryGetValue(generation, out InsertionCoordinator? request)) throw new InvalidOperationException("The insertion request was not prepared.");
+        // Bound at the start unless another window was in front then; try again now that the chat window has been brought forward.
+        request.Rebind(cancellation);
         return request.Complete(transcript, cancellation, admitMutation, phase);
     }, cancellation);
 

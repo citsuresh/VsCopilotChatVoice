@@ -129,6 +129,41 @@ internal sealed class InsertionCoordinator : IDisposable
         catch (UiaProviderException error) { Refuse(error.Reason.ToString()); }
     }
 
+    // A recording that started while another window was in front could not be bound: the chat has to be in front for its input to be identified.
+    // When the chat window is brought forward before the text is inserted, binding is tried once more so the text goes into the draft instead of
+    // recovery. Only a refusal about the window not being in front (or the input not having focus) is retried; any other refusal stands.
+    internal bool CanRebind => prepared && !completed && !cancelled && !disposed && binding == null &&
+        (Refusal == "ForegroundChanged" || Refusal == "FocusLost" || Refusal == "NotFocused");
+
+    internal void Rebind(CancellationToken cancellation)
+    {
+        Enter();
+        if (!CanRebind) return;
+        try { adapter?.Dispose(); } catch (Exception) { /* the old attempt held nothing that matters */ }
+        adapter = null; frozen = null; forcedFailure = false; Refusal = "None"; prepared = false;
+        report("insertion-rebind");
+        Prepare(cancellation);
+    }
+
+    // Right after the chat window was brought forward, the input may not have taken keyboard focus yet, and the click that gives it focus is
+    // held back while a mouse button or a modifier key (Shift, Ctrl, Alt, Windows) is down, for example the last key of what the person was
+    // typing. Both pass within a moment, so the focus step is tried a few times before it is refused. Only these two refusals are retried.
+    internal const int FocusRetries = 3;
+    internal const int FocusRetryMilliseconds = 250;
+
+    private UiaProviderRefusal FocusWithRetry(ExternalDraftBinding binding, CancellationToken cancellation)
+    {
+        UiaProviderRefusal result = adapter!.Focus(binding, cancellation);
+        for (int attempt = 1; attempt <= FocusRetries && (result == UiaProviderRefusal.NotFocused || result == UiaProviderRefusal.ForegroundChanged); attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            Thread.Sleep(FocusRetryMilliseconds);
+            result = adapter.Focus(binding, cancellation);
+            report("insertion-focus-retried attempt=" + attempt + " result=" + result);
+        }
+        return result;
+    }
+
     // Called (once, on the insertion thread) when the text is in the draft and the send is about to be pressed, so the pill can say so
     // instead of staying on "Transcribing" until the send has finished. Name only, never content.
     private Action<string>? phase;
@@ -151,7 +186,7 @@ internal sealed class InsertionCoordinator : IDisposable
             else if (!current.State.Reachable || !current.State.Trusted || (current.State.Responding && !allowBusyDraft)) Refuse("ChatBusy");
             else
             {
-                UiaProviderRefusal focused = adapter.Focus(binding, cancellation);
+                UiaProviderRefusal focused = FocusWithRetry(binding, cancellation);
                 if (focused != UiaProviderRefusal.None) Refuse(focused.ToString());
             }
         }

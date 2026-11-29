@@ -58,13 +58,17 @@ internal static class CaptureControllerServer
     // Returns true when it had to wait. Insertion types or pastes into whatever window is in front, and never brings a window forward
     // itself, so the only safe thing to do while another window is in front is to wait for the user to come back. Cancellation (Esc)
     // ends the wait by throwing OperationCanceledException; a timeout simply returns, and the caller then attempts insertion once.
-    internal static async Task<bool> WaitForForegroundAsync(Func<bool> isForeground, int timeoutMilliseconds, int pollMilliseconds, Action? onWaiting, CancellationToken cancel)
+    internal static async Task<bool> WaitForForegroundAsync(Func<bool> isForeground, int timeoutMilliseconds, int pollMilliseconds, Action? onWaiting, CancellationToken cancel,
+        Func<Task>? onPoll = null)
     {
         if (isForeground()) return false;
         onWaiting?.Invoke();
         var clock = Stopwatch.StartNew();
         while (!isForeground() && clock.ElapsedMilliseconds < timeoutMilliseconds)
+        {
             await Task.Delay(pollMilliseconds, cancel).ConfigureAwait(false);
+            if (onPoll != null && !isForeground()) await onPoll().ConfigureAwait(false);
+        }
         return true;
     }
 
@@ -76,7 +80,8 @@ internal static class CaptureControllerServer
     internal static async Task RunAsync(int owner, Func<RecordingOperation> recordingFactory, TranscriptionRunner? engine,
         CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null,
         TimeSpan minimumDuration = default, Action<string>? trace = null, ICaptureInsertion? insertion = null,
-        Func<int, bool, RecordingOperation>? configuredRecordingFactory = null, Action? limitSignal = null, Func<long, bool>? isForeground = null, Func<TranscriptionRunner?>? engineProvider = null)
+        Func<int, bool, RecordingOperation>? configuredRecordingFactory = null, Action? limitSignal = null, Func<long, bool>? isForeground = null, Func<TranscriptionRunner?>? engineProvider = null,
+        Func<long, bool, Task<bool>>? bringForward = null, ForegroundAccess.KeyboardQuiet? keyboard = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
@@ -137,7 +142,7 @@ internal static class CaptureControllerServer
                     if (command.LivePreview && pill != null) active.Recording.Live = new LiveAudioBuffer(active.Recording.MaximumBytes);
                     trace?.Invoke("capture-start generation=" + last + " livePreview=" + (active.Recording.Live != null) + " autoSend=" + command.AutoSend +
                         " source=" + (command.ComputerAudio ? "computer-audio" : "microphone") + " limitSeconds=" + (command.RecordSeconds > 0 ? command.RecordSeconds.ToString() : "default") + " window=" + (command.WindowHandle.HasValue ? "yes" : "no"));
-                    active.Completion = ExecuteAsync(active, connection, runner, lifetime.Token, failed, pill, minimumDuration, trace, insertion, limitSignal, isForeground);
+                    active.Completion = ExecuteAsync(active, connection, runner, lifetime.Token, failed, pill, minimumDuration, trace, insertion, limitSignal, isForeground, bringForward, keyboard);
                 }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce())
                 { connection.EndLevels(active.Generation); continue; }
@@ -160,7 +165,8 @@ internal static class CaptureControllerServer
     }
 
     private static async Task ExecuteAsync(Request request, InputControllerConnection connection, TranscriptionRunner engine,
-        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill, TimeSpan minimumDuration, Action<string>? trace, ICaptureInsertion? insertion, Action? limitSignal = null, Func<long, bool>? isForeground = null)
+        CancellationToken lifetime, Action<Exception> failed, CapturePill? pill, TimeSpan minimumDuration, Action<string>? trace, ICaptureInsertion? insertion, Action? limitSignal = null, Func<long, bool>? isForeground = null,
+        Func<long, bool, Task<bool>>? bringForward = null, ForegroundAccess.KeyboardQuiet? keyboard = null)
     {
         InputMessageKind terminal;
         PillFailure pillFailure = PillFailure.WorkerFailure;
@@ -194,6 +200,8 @@ internal static class CaptureControllerServer
                 {
                     // End any interim pass first so the final pass has the engine (and the processor) to itself.
                     preview?.Stop();
+                    // From here until the text is inserted, typing in another window keeps Visual Studio from being brought forward.
+                    keyboard?.Begin();
                     tooShort = minimumDuration > TimeSpan.Zero && update.Capture != null && update.Capture.Duration < minimumDuration;
                     if (update.Capture != null)
                         trace?.Invoke("capture-stopped generation=" + request.Generation + " seconds=" + update.Capture.Duration.TotalSeconds.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) +
@@ -239,12 +247,26 @@ internal static class CaptureControllerServer
                     if (isForeground != null && request.WindowHandle > 0)
                     {
                         long window = request.WindowHandle;
+                        // With the "bring Visual Studio to the front" setting on, the chat window is brought forward (and restored if minimized)
+                        // when the user is not working elsewhere; otherwise, or if that did not work, the wait below applies as before.
+                        if (bringForward != null && !isForeground(window))
+                        {
+                            try { await bringForward(window, true).ConfigureAwait(false); }
+                            catch (OperationCanceledException) { throw; }
+                            catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception)
+                            { trace?.Invoke("capture-bring-forward-failed reason=" + error.GetType().Name); }
+                        }
                         var waitClock = Stopwatch.StartNew();
                         bool waited = await WaitForForegroundAsync(() => isForeground(window), ForegroundWaitMilliseconds, ForegroundPollMilliseconds, () =>
                         {
                             trace?.Invoke("capture-waiting-for-window generation=" + request.Generation);
                             pill?.WaitingForWindow();
-                        }, request.Cancel.Token).ConfigureAwait(false);
+                        }, request.Cancel.Token, bringForward == null ? (Func<Task>?)null : async () =>
+                        {
+                            // While the user is busy elsewhere, ask again as soon as they have been idle long enough.
+                            try { await bringForward(window, false).ConfigureAwait(false); }
+                            catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { }
+                        }).ConfigureAwait(false);
                         if (waited)
                             trace?.Invoke("capture-window-wait-ended generation=" + request.Generation + " ms=" + waitClock.ElapsedMilliseconds + " foreground=" + isForeground(window));
                     }
@@ -270,6 +292,7 @@ internal static class CaptureControllerServer
             else await insertion.CancelAsync(request.Generation).ConfigureAwait(false);
         }
         transcript = null;
+        keyboard?.End();
         trace?.Invoke("capture-terminal generation=" + request.Generation + " terminal=" + terminal + " reason=" + reason + " pillFailure=" + pillFailure);
         if (terminal == InputMessageKind.Complete)
         {

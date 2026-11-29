@@ -66,6 +66,13 @@ internal static class Program
                 Action<string> trace = message => Console.Error.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture) + " Capture controller: " + message + ".");
                 TranscriptionRunner? engine = null;
                 Func<TranscriptionRunner?>? engineProvider = null;
+                // "Bring Visual Studio to the front when inserting" is on unless the global settings file says bringForward="false"; it is read at the
+                // moment it is needed.
+                string flagRoot = TranscriptionSetup.SettingsRoot();
+                // Typing in another window is watched only between the end of a recording and its insertion (see ForegroundAccess.KeyboardQuiet).
+                var keyboard = new ForegroundAccess.KeyboardQuiet();
+                var bringSession = new ForegroundAccess.Session(() => TranscriptionSetup.ReadGlobalFlag(flagRoot, "bringForward", true), trace, cancel.Token, () => keyboard.QuietMilliseconds);
+                Func<long, bool, System.Threading.Tasks.Task<bool>> bringForward = bringSession.TryAsync;
                 if (!options.SettingsDriven)
                 {
                     var configuration = new EngineConfiguration(recording.EnginePath, recording.ModelPath, recording.Language) { LeadingArguments = recording.LeadingArguments };
@@ -123,7 +130,7 @@ internal static class Program
                             (seconds, computerAudio) => new RecordingOperation(
                                 computerAudio ? (Func<IAudioSource>)(() => new ComputerAudioSource()) : () => new WaveInAudioSource(),
                                 seconds > 0 ? seconds : recording.RecordSeconds, Path.GetTempPath()), LimitBeep,
-                            CaptureControllerServer.IsForegroundWindow, engineProvider).GetAwaiter().GetResult();
+                            CaptureControllerServer.IsForegroundWindow, engineProvider, bringForward, keyboard).GetAwaiter().GetResult();
                         break;
                     }
                     catch (EndOfStreamException) when (!cancel.IsCancellationRequested)

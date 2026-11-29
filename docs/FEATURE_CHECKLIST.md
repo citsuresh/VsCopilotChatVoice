@@ -1,6 +1,6 @@
 # Feature Checklist
 
-**Progress:** `[###############-----] 75%` — 103 of 136 checklist items complete.
+**Progress:** `[###############-----] 75%` — 104 of 137 checklist items complete.
 
 User-curated implementation and acceptance checklist for Phases 1-7. Checked items require repository evidence;
 manual/official or intentionally deferred items remain unchecked until their stated gate is met. Mark an item `[~]` while work on it has started but is not complete (shown in blue on the dashboard;
@@ -52,6 +52,7 @@ Note: full native/live-reply acceptance (real reply reopen, live Concise/Detaile
 - [~] Manual Settings theme, DPI, High Contrast, focus and accessibility acceptance. Prior user acceptance2026-11-22 retained; after Test16 of16 Preview/Stop PASS, the user reports Settings tab order does not follow the UI. Verified Reset first and Preview -> Stop -> Voice instead of the displayed Voice -> Preview -> Stop row. Actual-DLL cancelled-focus probes reproduce7 visual-order mismatches on frozen44/current source with all20 controls enabled,1 with default-disabled controls skipped; other field adjacency follows section order, zero saves/errors and inactive fixtures. Read-only live labels/positions and fresh installed/frozen native hash match pass. Settings tab correction is now implemented locally (Grid child order; actual-DLL test failed before the fix, `--settings-probe` 986 assertions, isolated no-deploy build) but NOT installed or live-accepted; keep it separate from the local in-chat toolbar correction. Installed 0.5.45: Test-SettingsTabOrder.ps1 reports 0 mismatches; the user's manual Tab pass could not be confirmed by eye because non-button controls showed no keyboard focus cue. A local focus-cue fix (ComboBox/CheckBox/Slider/TextBox; settings probe 996) is uninstalled; reverify Tab order and focus visibility live after the next Exp replacement. Test13 solution/toolbar sync PASSED live on 0.5.45.
 - [x] Final local commit review and Phase 3 commit (`8915abb`).
 - [x] Transcription engine and model are chosen by the user in Settings (Global scope, Browse, on-page instructions, validation, engine-name warning, dictation off until both are valid; `--use-settings` controller). Offline: settings 1227, transcription setup 22. Live: user confirmed 2026-11-29.
+- [x] Bring Visual Studio to the front before inserting (0.5.90-0.5.94; on by default, keyboard-only typing guard, re-bind and focus retry; live result: 3 of 4 inserted, the 4th fix awaits a live check).
 - [x] Test dictation button in Settings runs the chosen engine and model once on one second of silence and reports whether they work (0.5.88/0.5.89; confirmed live, the page no longer scrolls to the top).
 - [x] "Show the Reader window while reading" setting: closing the Reader unticks it, the View menu or ticking it shows the window again, unticking hides an open Reader while reading continues; waiting state when nothing is delivered. Live: user confirmed 2026-11-29.
 - [x] Concise removed (setting, automatic excerpt, Reader tabs, saved reading mode); older `concise` and `fastMargin` values tolerated and dropped on the next save. Offline probes updated and passing.

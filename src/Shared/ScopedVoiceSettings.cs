@@ -13,7 +13,7 @@ using ReadAlongTrial;
 namespace VsCopilotChatVoice.Settings;
 
 internal enum SettingOrigin { BuiltIn, Global, Solution, Window }
-internal enum VoiceSetting { SpeakerEnabled, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey, QueuePolicy, MeetingAudio, MeetingDuckPercent, MicMode, AutoSend, LivePreview, RecordLimit, RecordingSource, TranscriptionEngine, TranscriptionModel, ShowReader, FastTranscription }
+internal enum VoiceSetting { SpeakerEnabled, VoiceName, Rate, Volume, AudioPolicy, DuckPercent, Theme, FontSize, PillColor, PillTransparency, HoldKey, QueuePolicy, MeetingAudio, MeetingDuckPercent, MicMode, AutoSend, LivePreview, RecordLimit, RecordingSource, TranscriptionEngine, TranscriptionModel, ShowReader, FastTranscription, BringForward }
 internal enum HoldGestureKey { LeftCtrl, RightCtrl }
 internal enum MicRecordingMode { Toggle, Hold }
 
@@ -65,12 +65,16 @@ internal sealed class VoiceOverrides
     // margin (TranscriptionSetup.FastWindowMarginSeconds), for recordings up to about 20 seconds. Global scope only, like the engine and model.
     // Unset = off. (Older builds also saved a "fastMargin" value; it is read and ignored, and dropped on the next save.)
     internal bool? FastTranscription { get; }
+    // "Bring Visual Studio to the front when inserting dictation": when the text is ready and another window is in front, the chat window is
+    // brought forward (and restored if minimized) before insertion. Global scope only. On unless the settings file says bringForward="false"
+    // (a quiet off switch; there is no Settings entry for it).
+    internal bool? BringForward { get; }
 
     internal VoiceOverrides(bool? speakerEnabled = null,
         string? voiceName = null, int? rate = null, int? volume = null, int? audioPolicy = null,
         int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null,
         HoldGestureKey? holdKey = null, VoiceReplyQueuePolicy? queuePolicy = null,
-        int? meetingAudio = null, int? meetingDuckPercent = null, MicRecordingMode? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, RecordingSource? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null)
+        int? meetingAudio = null, int? meetingDuckPercent = null, MicRecordingMode? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, RecordingSource? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null, bool? bringForward = null)
     {
         if (transcriptionEngine != null && !IsTranscriptionPath(transcriptionEngine)) throw new ArgumentException("Invalid transcription engine path.", nameof(transcriptionEngine));
         if (transcriptionModel != null && !IsTranscriptionPath(transcriptionModel)) throw new ArgumentException("Invalid transcription model path.", nameof(transcriptionModel));
@@ -130,6 +134,7 @@ internal sealed class VoiceOverrides
         TranscriptionEngine = transcriptionEngine;
         TranscriptionModel = transcriptionModel;
         FastTranscription = fastTranscription;
+        BringForward = bringForward;
     }
 
     // A chosen file path: not empty, at most 1000 characters, no control characters, quotes or leading/trailing spaces. Whether the file exists
@@ -182,6 +187,7 @@ internal sealed class EffectiveVoiceSettings
     internal EffectiveSetting<string> TranscriptionEngine { get; }
     internal EffectiveSetting<string> TranscriptionModel { get; }
     internal EffectiveSetting<bool> FastTranscription { get; }
+    internal EffectiveSetting<bool> BringForward { get; }
 
     internal EffectiveVoiceSettings(VoiceOverrides global, VoiceOverrides solution, VoiceOverrides window)
     {
@@ -208,6 +214,7 @@ internal sealed class EffectiveVoiceSettings
         TranscriptionEngine = global.TranscriptionEngine != null ? new EffectiveSetting<string>(global.TranscriptionEngine, SettingOrigin.Global) : new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
         TranscriptionModel = global.TranscriptionModel != null ? new EffectiveSetting<string>(global.TranscriptionModel, SettingOrigin.Global) : new EffectiveSetting<string>("", SettingOrigin.BuiltIn);
         FastTranscription = global.FastTranscription.HasValue ? new EffectiveSetting<bool>(global.FastTranscription.Value, SettingOrigin.Global) : new EffectiveSetting<bool>(false, SettingOrigin.BuiltIn);
+        BringForward = global.BringForward.HasValue ? new EffectiveSetting<bool>(global.BringForward.Value, SettingOrigin.Global) : new EffectiveSetting<bool>(true, SettingOrigin.BuiltIn);
         PillTransparency = Resolve(VoiceOverrides.DefaultPillTransparency, global.PillTransparency, solution.PillTransparency, window.PillTransparency);
         PillColor = window.PillColor != null ? new EffectiveSetting<string>(window.PillColor, SettingOrigin.Window) :
             solution.PillColor != null ? new EffectiveSetting<string>(solution.PillColor, SettingOrigin.Solution) :
@@ -270,7 +277,8 @@ internal sealed class VoiceSettingsPatch
             fields.Contains(VoiceSetting.TranscriptionEngine) ? values.TranscriptionEngine : current.TranscriptionEngine,
             fields.Contains(VoiceSetting.TranscriptionModel) ? values.TranscriptionModel : current.TranscriptionModel,
             fields.Contains(VoiceSetting.ShowReader) ? values.ShowReader : current.ShowReader,
-            fields.Contains(VoiceSetting.FastTranscription) ? values.FastTranscription : current.FastTranscription);
+            fields.Contains(VoiceSetting.FastTranscription) ? values.FastTranscription : current.FastTranscription,
+            fields.Contains(VoiceSetting.BringForward) ? values.BringForward : current.BringForward);
     }
 
     internal bool IsSpeakerOnly => fields.Count == 1 && fields.Contains(VoiceSetting.SpeakerEnabled);
@@ -293,7 +301,7 @@ internal sealed class ScopedSettingsStore
     private readonly string root;
     private readonly string legacyPath;
     private readonly bool importLegacy;
-    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey", "queuePolicy", "meetingAudio", "meetingDuckPercent", "micMode", "autoSend", "livePreview", "recordLimit", "recordingSource", "transcriptionEngine", "transcriptionModel", "showReader", "fastTranscription", "fastMargin" };
+    private static readonly string[] Attributes = { "version", "revision", "speaker", "concise", "voice", "rate", "volume", "audioPolicy", "duckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "holdKey", "queuePolicy", "meetingAudio", "meetingDuckPercent", "micMode", "autoSend", "livePreview", "recordLimit", "recordingSource", "transcriptionEngine", "transcriptionModel", "showReader", "fastTranscription", "fastMargin", "bringForward" };
     internal static string DefaultRoot => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Settings");
     internal static string DefaultLegacyPath => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");
 
@@ -415,7 +423,8 @@ internal sealed class ScopedSettingsStore
                     ParseRecordingSource(reader.GetAttribute("recordingSource")),
                     ReadPath(reader.GetAttribute("transcriptionEngine")), ReadPath(reader.GetAttribute("transcriptionModel")),
                     reader.GetAttribute("showReader") is string showReader ? XmlConvert.ToBoolean(showReader) : (bool?)null,
-                    reader.GetAttribute("fastTranscription") is string fastTranscription ? XmlConvert.ToBoolean(fastTranscription) : (bool?)null);
+                    reader.GetAttribute("fastTranscription") is string fastTranscription ? XmlConvert.ToBoolean(fastTranscription) : (bool?)null,
+                    reader.GetAttribute("bringForward") is string bringForward ? XmlConvert.ToBoolean(bringForward) : (bool?)null);
                 bool empty = reader.IsEmptyElement;
                 reader.ReadStartElement();
                 if (!empty) reader.ReadEndElement();
@@ -504,6 +513,7 @@ internal sealed class ScopedSettingsStore
                     if (values.TranscriptionEngine != null) writer.WriteAttributeString("transcriptionEngine", values.TranscriptionEngine);
                     if (values.TranscriptionModel != null) writer.WriteAttributeString("transcriptionModel", values.TranscriptionModel);
                     if (values.FastTranscription.HasValue) writer.WriteAttributeString("fastTranscription", XmlConvert.ToString(values.FastTranscription.Value));
+                    if (values.BringForward.HasValue) writer.WriteAttributeString("bringForward", XmlConvert.ToString(values.BringForward.Value));
                     writer.WriteEndElement();
                     writer.Flush();
                     stream.Flush(true);

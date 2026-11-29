@@ -1,8 +1,8 @@
 # VsCopilotChatVoice feature progress
 
-Generated 2026-11-29 18:46 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
+Generated 2026-11-29 20:00 from `docs\FEATURE_CHECKLIST.md` by `scripts\agent\New-FeatureDashboard.ps1`. Do not edit by hand. Same content as `feature-dashboard.html`.
 
-**Overall: 75% (103 of 136 complete, 26 in progress (Phase 3, Phase 4b, Phase 5, Phase 6, Phase 7), 3 blocked (Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦
+**Overall: 75% (104 of 137 complete, 26 in progress (Phase 3, Phase 4b, Phase 5, Phase 6, Phase 7), 3 blocked (Phase 5))**  🟩🟩🟩🟩🟩🟩🟩🟩🟦🟦
 
 Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ complete, 🔵 in progress, 🔴 blocked, ⚪ not started.
 
@@ -45,7 +45,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 | --- | --- | --- | --- |
 | ✅ | Phase 1 - Metadata foundation | 4/4 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | ✅ | Phase 2 - Native reader and external speech | 6/6 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
-| 🔵 | Phase 3 - Settings | 25/28 (+1 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦 89% |
+| 🔵 | Phase 3 - Settings | 26/29 (+1 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦 89% |
 | ✅ | Phase 4a - External capture probe | 9/9 | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟩 100% |
 | 🔵 | Phase 4b - Transcription, pill and model discovery (live acceptance/deferred items remain) | 30/33 (+2 in progress) | 🟩🟩🟩🟩🟩🟩🟩🟩🟩🟦 90% |
 | 🔴 | Phase 5 - Input gestures and safe insertion | 16/30 (+11 in progress) (3 blocked) | 🟩🟩🟩🟩🟩🟦🟦🟦🟦🟥 53% |
@@ -68,7 +68,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Reader keyboard, focus, Follow, frame-lifecycle and cleanup regression coverage.
 - ✅ Exp checks for floating/docking, keyboard navigation, theme/DPI and two-instance behavior.
 
-## 🔵 Phase 3 - Settings - 25/28
+## 🔵 Phase 3 - Settings - 26/29
 
 - 🟦 Manual Settings theme, DPI, High Contrast, focus and accessibility acceptance. Prior user acceptance2026-11-22 retained; after Test16 of16 Preview/Stop PASS, the user reports Settings tab order does not follow the UI. Verified Reset first and Preview -> Stop -> Voice instead of the displayed Voice -> Preview -> Stop row. Actual-DLL cancelled-focus probes reproduce7 visual-order mismatches on frozen44/current source with all20 controls enabled,1 with default-disabled controls skipped; other field adjacency follows section order, zero saves/errors and inactive fixtures. Read-only live labels/positions and fresh installed/frozen native hash match pass. Settings tab correction is now implemented locally (Grid child order; actual-DLL test failed before the fix, `--settings-probe` 986 assertions, isolated no-deploy build) but NOT installed or live-accepted; keep it separate from the local in-chat toolbar correction. Installed 0.5.45: Test-SettingsTabOrder.ps1 reports 0 mismatches; the user's manual Tab pass could not be confirmed by eye because non-button controls showed no keyboard focus cue. A local focus-cue fix (ComboBox/CheckBox/Slider/TextBox; settings probe 996) is uninstalled; reverify Tab order and focus visibility live after the next Exp replacement. Test13 solution/toolbar sync PASSED live on 0.5.45.
 - ⬜ Proposed optional external output-volume boost above100%, separate from the existing System.Speech Volume0..100 contract. Raising the current slider/protocol cap alone is invalid; requires external audio gain/limiting and output-path design preserving word synchronization, pause/resume/Stop, audio policy and cleanup. Default Off, clipping/distortion protection and explicit unsupported/failure handling; review scope/range before implementation. Future proposal only, not implemented/deployed or approved for the current fix batch.
@@ -95,6 +95,7 @@ Legend: 🟩 done, 🟦 in progress, 🟥 blocked, ⬜ open. Phase icons: ✅ co
 - ✅ Reader playback applies the audio policy. The native reader ducks other audio but ducked its own voice from paragraph 2: `IAudioSessionControl2` in `AudioPolicy` omitted two base-interface slots, so `GetProcessId` returned garbage and the worker exclusion never matched; fixed (Exp 0.5.12). Other audio also briefly un-ducked in the paragraph gap; a 2 s release grace now bridges it (Exp 0.5.13). Both verified manually by the user (2026-11-22).
 - ✅ Final local commit review and Phase 3 commit (`8915abb`).
 - ✅ Transcription engine and model are chosen by the user in Settings (Global scope, Browse, on-page instructions, validation, engine-name warning, dictation off until both are valid; `--use-settings` controller). Offline: settings 1227, transcription setup 22. Live: user confirmed 2026-11-29.
+- ✅ Bring Visual Studio to the front before inserting (0.5.90-0.5.94; on by default, keyboard-only typing guard, re-bind and focus retry; live result: 3 of 4 inserted, the 4th fix awaits a live check).
 - ✅ Test dictation button in Settings runs the chosen engine and model once on one second of silence and reports whether they work (0.5.88/0.5.89; confirmed live, the page no longer scrolls to the top).
 - ✅ "Show the Reader window while reading" setting: closing the Reader unticks it, the View menu or ticking it shows the window again, unticking hides an open Reader while reading continues; waiting state when nothing is delivered. Live: user confirmed 2026-11-29.
 - ✅ Concise removed (setting, automatic excerpt, Reader tabs, saved reading mode); older `concise` and `fastMargin` values tolerated and dropped on the next save. Offline probes updated and passing.

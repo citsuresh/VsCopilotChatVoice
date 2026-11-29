@@ -57,6 +57,29 @@ namespace VsCopilotChatVoice.Transcription
             }
         }
 
+        // Reads one true/false attribute from the global settings file (the controller reads these at the moment it needs them). Missing, unreadable
+        // or malformed means the default.
+        internal static bool ReadGlobalFlag(string settingsRoot, string attribute, bool defaultValue)
+        {
+            try
+            {
+                string path = Path.Combine(settingsRoot, "global.xml");
+                if (!File.Exists(path)) return defaultValue;
+                var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, IgnoreComments = true };
+                using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (XmlReader reader = XmlReader.Create(stream, settings))
+                {
+                    if (!reader.ReadToFollowing("voiceSettings")) return defaultValue;
+                    string? text = reader.GetAttribute(attribute);
+                    return text == null ? defaultValue : XmlConvert.ToBoolean(text);
+                }
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is XmlException || error is FormatException || error is OverflowException)
+            {
+                return defaultValue;
+            }
+        }
+
         // Where the settings are stored: the explicit root from the environment when one is set (isolated test runs), otherwise the
         // normal per-user folder, the same one the extension's settings store uses.
         internal static string SettingsRoot(string? environmentRoot = null)

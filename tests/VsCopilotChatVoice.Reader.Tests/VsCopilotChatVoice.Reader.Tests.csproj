@@ -50,6 +50,7 @@
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\RecoveryActionController.cs" Link="InputController\RecoveryActionController.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\InputControllerConnection.cs" Link="InputController\InputControllerConnection.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\CaptureControllerServer.cs" Link="InputController\CaptureControllerServer.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.InputController\ForegroundAccess.cs" Link="InputController\ForegroundAccess.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\LivePreview.cs" Link="InputController\LivePreview.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.InputController\CapturePill.cs" Link="InputController\CapturePill.cs" />
     <Compile Include="..\..\src\Shared\ExternalCaptureDriver.cs" Link="Shared\ExternalCaptureDriver.cs" />

@@ -1,10 +1,10 @@
 # Project state
 
-Updated: 2026-11-29. The work of 2026-11-28/29 (candidates 0.5.45 through 0.5.89) is committed on `main` (not pushed).
-Candidate 0.5.89 is installed in the Exp instance of Visual Studio (instance 063a2394, `/RootSuffix Exp`); nothing is installed in the main instance and
-nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.89") for the behavior, settings keys, measured timings and known gaps.
+Updated: 2026-11-29. The work of 2026-11-28/29 (candidates 0.5.45 through 0.5.94) is committed on `main` (not pushed).
+Candidate 0.5.94 is installed in the Exp instance of Visual Studio (instance 063a2394, `/RootSuffix Exp`); nothing is installed in the main instance and
+nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.94") for the behavior, settings keys, measured timings and known gaps.
 
-## Session 2026-11-29 (0.5.45 -> 0.5.89), summary
+## Session 2026-11-29 (0.5.45 -> 0.5.94), summary
 
 - Reading replies aloud now runs inside Visual Studio (`ReplyMonitor`, `ChatTranscriptReader`, shared `ChatTranscriptAnalyzer`, `ReplyCompletionTracker`,
   `ReplyBlockConverter`): no watcher script. Replies are read only if the monitor saw the chat respond after its baseline; chat switches retake the baseline.
@@ -20,8 +20,8 @@ nothing is pushed. See the top of `README.md` ("Current candidate: 0.5.89") for 
 - 0.5.85/0.5.86: streaming read aloud (`ReplyStream.cs`, reader append/wait, inbox admits only registered streamed replies while the chat responds) and follow-scrolling inside long paragraphs. New route `--reply-stream-probe`.
 - 0.5.87: the pill host logs which program covers the pill when it hides (name, rectangle, point; no titles). Live: a Brave window over the chat hid the pill by design. Open gap: no cue while the pill is hidden.
 - 0.5.88/0.5.89: "Test dictation" button (`TranscriptionEngineCheck.cs`, route `--engine-check-probe`); the real engine passed in about 2 s.
-- Open: Hold-mode chord safety, a persistent Whisper server (roadmap),
-  bringing Visual Studio forward before inserting (refused today, by design, into recovery).
+- 0.5.90-0.5.94: Visual Studio is brought forward (restored if minimized) before inserting, on by default (`ForegroundAccess.cs`, route `--foreground-access-probe`); keyboard-only typing guard, re-bind of a start behind another window, and a focus retry (`InsertionCoordinator`).
+- Open: Hold-mode chord safety, a persistent Whisper server (roadmap), a cue while the pill is hidden, the computer-audio recording source.
 - 0.5.83/0.5.84: the typed fallback and paste verification poll the bound input with a light read, and the read-back after a write no longer searches the
   window again (the chat state of the last full read is kept; Send still does a full read). Measured live in Exp: paste about 1.5 s, typed about 1.9 s per insertion.
 - Local housekeeping: build output and private test settings live in untracked `.n*` folders at the repository root (now ignored by `.gitignore`).

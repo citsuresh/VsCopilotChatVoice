@@ -311,13 +311,13 @@ internal static class SettingsRegressionTests
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, string? voice = null, int? rate = null, int? volume = null,
             int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null, int? queuePolicy = null,
-            int? meetingAudio = null, int? meetingDuckPercent = null, int? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, int? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null) =>
+            int? meetingAudio = null, int? meetingDuckPercent = null, int? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, int? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null, bool? bringForward = null) =>
             Construct(values, speaker, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
                 holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null,
                 queuePolicy.HasValue ? Enum.ToObject(Type("VoiceReplyQueuePolicy"), queuePolicy.Value) : null,
                 meetingAudio, meetingDuckPercent,
                 micMode.HasValue ? Enum.ToObject(Type("MicRecordingMode"), micMode.Value) : null, autoSend, livePreview, recordLimit,
-                recordingSource.HasValue ? Enum.ToObject(Type("RecordingSource"), recordingSource.Value) : null, transcriptionEngine, transcriptionModel, showReader, fastTranscription);
+                recordingSource.HasValue ? Enum.ToObject(Type("RecordingSource"), recordingSource.Value) : null, transcriptionEngine, transcriptionModel, showReader, fastTranscription, bringForward);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -1522,6 +1522,16 @@ internal static class SettingsRegressionTests
         Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 4, "A profile with the removed fastMargin attribute did not load.");
         c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 30), "Volume"));
         Check(!File.ReadAllText(f.Global).Contains("fastMargin") && File.ReadAllText(f.Global).Contains("fastTranscription=\"true\""), "The removed fastMargin attribute was kept or the faster-transcription choice was lost.");
+        // "Bring Visual Studio to the front before inserting": a global-only choice, on unless the file says false (no Settings entry), saved and read back by name.
+        File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' rate='5'/>");
+        Check(Context.Value<bool?>(c.Call(store, "ReadGlobal"), "BringForward") == null, "Bring-forward was set in a profile that never chose it.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(bringForward: false), "BringForward"));
+        Check(File.ReadAllText(f.Global).Contains("bringForward=\"false\"") && Context.Value<bool?>(c.Call(store, "ReadGlobal"), "BringForward") == false &&
+            Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 5, "The bring-forward off switch was not saved and read back beside the other values.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 40), "Volume"));
+        Check(File.ReadAllText(f.Global).Contains("bringForward=\"false\""), "Saving another value dropped the bring-forward off switch.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "BringForward"));
+        Check(!File.ReadAllText(f.Global).Contains("bringForward"), "Clearing the bring-forward choice left the attribute behind.");
         // A profile saved by an older build may still carry the removed reading-mode attribute: it loads, is ignored, and is dropped on the next save.
         File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' concise='true' rate='3'/>");
         Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 3, "A profile with the removed reading-mode attribute did not load.");

@@ -165,6 +165,63 @@ internal static class InputInsertionCoordinatorRegressionTests
         public void Dispose() { Coordinator.Dispose(); Rig.Dispose(); }
     }
 
+    // The focus step is tried again a few times (a click held back by a key still down, a window still taking focus) before it is refused.
+    private static void FocusRetryCases()
+    {
+        using (var world = new World())
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Rig.Input.Focus = false; world.Clicker.Ok = false;
+            world.Clicker.After = () => { if (world.Clicker.Calls >= 2) world.Clicker.Ok = true; };
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Clicker.Calls == 3 && world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available,
+                "A focus that took two retries was not inserted: calls=" + world.Clicker.Calls + " " + string.Join(" | ", world.Reports));
+            Check(world.Reports.Count(line => line.StartsWith("insertion-focus-retried")) == 2, "The focus retries were not logged.");
+        }
+        using (var world = new World())
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Rig.Input.Focus = false; world.Clicker.Ok = false;
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available && world.Clicker.Calls == 1 + InsertionCoordinator.FocusRetries &&
+                world.Coordinator.Refusal == "NotFocused", "A focus that never worked was not limited to the retries and sent to recovery: calls=" + world.Clicker.Calls);
+        }
+    }
+
+    // A recording that started while another window was in front could not be bound. Once the chat window is in front again, binding is
+    // retried once before the text is inserted; any other refusal stands.
+    private static void RebindCases()
+    {
+        using (var world = new World())
+        {
+            IntPtr front = world.Rig.Desktop.Foreground;
+            world.Rig.Desktop.Foreground = new IntPtr(9);
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(world.Coordinator.Refusal == "ForegroundChanged" && world.Coordinator.CanRebind, "A start behind another window was not marked for re-binding: " + world.Coordinator.Refusal);
+            world.Coordinator.Rebind(CancellationToken.None);
+            Check(world.Coordinator.Refusal == "ForegroundChanged" && world.Coordinator.CanRebind, "Re-binding while still behind another window did not stay refused.");
+            world.Rig.Desktop.Foreground = front;
+            world.Coordinator.Rebind(CancellationToken.None);
+            Check(world.Coordinator.Refusal == "None" && !world.Coordinator.CanRebind && world.Reports.Contains("insertion-rebind"), "Re-binding with the chat in front did not bind: " + world.Coordinator.Refusal);
+            Check(world.Coordinator.Complete(Payload, CancellationToken.None) && world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available,
+                "The text was not inserted after re-binding: " + string.Join(" | ", world.Reports));
+        }
+        using (var world = new World())
+        {
+            world.Resolver.Metadata.Trusted = false;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.CanRebind, "An untrusted start was marked for re-binding.");
+            world.Coordinator.Rebind(CancellationToken.None);
+            Check(!world.Reports.Contains("insertion-rebind") && !world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available,
+                "An untrusted start was retried instead of going to recovery.");
+        }
+        using (var world = new World())
+        {
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.CanRebind, "A successful start was marked for re-binding.");
+            world.Coordinator.Rebind(CancellationToken.None);
+            Check(!world.Reports.Contains("insertion-rebind") && world.Coordinator.Complete(Payload, CancellationToken.None), "A bound start was re-bound.");
+        }
+    }
+
     // A responding chat still has an editable composer: with the busy allowance the transcript is appended to the empty draft
     // by Paste only, and neither Send nor Steer is ever invoked. Every other guard still refuses to a recoverable failure.
     private static void BusyInsertCases()
@@ -658,7 +715,7 @@ internal static class InputInsertionCoordinatorRegressionTests
     {
         // The recovery-retention case runs first and alone: its assertions do not depend on the fake pill log, so it stays
         // meaningful even when the fake pill pipe fails (a pre-existing PipeFailed seen in the "success" case of 0.5.45).
-        try { CoordinatorCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
+        try { CoordinatorCases(); RebindCases(); FocusRetryCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
         Console.WriteLine("PASS: gated insertion coordinator, focus and capture lifecycle, " + assertions + " assertions (fake effects only; no Send or live actions).");
         return 0;

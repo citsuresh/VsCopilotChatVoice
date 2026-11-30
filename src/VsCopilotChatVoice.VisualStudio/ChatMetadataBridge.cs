@@ -35,10 +35,7 @@ internal sealed class ChatMetadataBridge : IDisposable
     {
 #if DEBUG
         args = args ?? Environment.GetCommandLineArgs();
-        return (optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_METADATA_POC")) == "1" &&
-            Enumerable.Range(0, Math.Max(0, args.Length - 1)).Any(i =>
-                string.Equals(args[i], "/RootSuffix", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(args[i + 1], "Exp", StringComparison.OrdinalIgnoreCase));
+        return (optIn ?? FeatureGates.Value("VSCOPILOTCHATVOICE_METADATA_POC")) == "1" && DebugInstanceGate.IsAllowed(args);
 #else
         return false;
 #endif

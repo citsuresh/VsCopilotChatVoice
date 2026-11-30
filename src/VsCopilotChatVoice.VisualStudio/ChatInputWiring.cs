@@ -39,12 +39,13 @@ internal sealed class ChatInputWiring : IDisposable
     private InputMessage latestLevel;
     private bool levelPosted;
     private double microphoneLevel;
+    private InputPillStyle? lastPillStyle;
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null) =>
         ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_OFFLINE") ?? "");
 
     internal static bool IsCaptureEnabled(string[]? args = null, string? optIn = null) =>
-        ChatGesturePoc.IsEnabled(args, optIn ?? Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_INPUT_CAPTURE") ?? "");
+        ChatGesturePoc.IsEnabled(args, optIn ?? FeatureGates.Value("VSCOPILOTCHATVOICE_INPUT_CAPTURE") ?? "");
 
 #pragma warning disable VSTHRD010 // The delegated constructor verifies the owning dispatcher.
     internal ChatInputWiring(ChatToolbarIntegration toolbar, GestureKey control, Action<string> report, Action<Exception> reportError)
@@ -96,6 +97,9 @@ internal sealed class ChatInputWiring : IDisposable
             }
         }
         UpdateMic();
+        // Without the voice toolbar there is no Mic to enable, and the controller is not running (the extension starts it only while the toolbar is
+        // shown), so do not try to connect: it would only time out and log a failure every few seconds while no chat is open.
+        if (mic == null) return;
         if (connection != null && !connection.IsCompleted) return;
         if (connection?.IsFaulted == true) Failure(connection.Exception!.GetBaseException());
         if (client != null) Availability(false);
@@ -164,7 +168,30 @@ internal sealed class ChatInputWiring : IDisposable
     {
         if (disposed) return;
         coordinator.SetRecordingMode(VoiceRuntimeSettings.MicMode == MicRecordingMode.Toggle ? GestureMode.Toggle : GestureMode.Hold);
+        RefreshPillStyle();
         UpdateMic();
+    }
+
+    private void RefreshPillStyle()
+    {
+        if (disposed || !captureBackend || client?.Connected != true || !client.SupportsPillStyle) return;
+        InputPillStyle style = VoiceRuntimeSettings.PillStyle;
+        if (lastPillStyle?.Color == style.Color && lastPillStyle.Transparency == style.Transparency) return;
+        lastPillStyle = style;
+        _ = SendPillStyleAsync(client, style);
+    }
+
+    private async Task SendPillStyleAsync(InputControllerClient destination, InputPillStyle style)
+    {
+        try { await destination.SendPillStyleAsync(style); }
+        catch (Exception error) when (error is IOException || error is InvalidOperationException || error is OperationCanceledException)
+        {
+            if (!disposed && client == destination)
+            {
+                lastPillStyle = null;
+                Failure(error);
+            }
+        }
     }
 
     private static string MicModeLabel(GestureMode mode) => mode == GestureMode.Toggle ? "Click-to-toggle (default)" : "Hold-to-talk";
@@ -186,6 +213,8 @@ internal sealed class ChatInputWiring : IDisposable
 
     private void Availability(bool available)
     {
+        lastPillStyle = null;
+        if (available) RefreshPillStyle();
         if (disposed) return;
         if (available)
         {

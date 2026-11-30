@@ -4,6 +4,9 @@
     <UseWPF>true</UseWPF>
     <LangVersion>12</LangVersion>
     <Nullable>enable</Nullable>
+    <Version>0.5.100</Version>
+    <AssemblyVersion>1.0.0.0</AssemblyVersion>
+    <FileVersion>0.5.100.0</FileVersion>
     <VSSDKBuildToolsAutoSetup>true</VSSDKBuildToolsAutoSetup>
     <GeneratePkgDefFile>true</GeneratePkgDefFile>
     <UseCodebase>true</UseCodebase>
@@ -13,12 +16,21 @@
     <IncludeDebugSymbolsInVSIXContainer>false</IncludeDebugSymbolsInVSIXContainer>
     <ReaderPayloadDirectory Condition="'$(OutDir)' != ''">$(OutDir)</ReaderPayloadDirectory>
     <ReaderPayloadDirectory Condition="'$(ReaderPayloadDirectory)' == ''">..\VsCopilotChatVoice.Reader\bin\$(Configuration)\net48\</ReaderPayloadDirectory>
+    <!-- The capture controller and pill host are built into the same folder as the extension (or into their own bin folders) and shipped under Controller\. -->
+    <ControllerPayloadDirectory Condition="'$(OutDir)' != ''">$(OutDir)</ControllerPayloadDirectory>
+    <ControllerPayloadDirectory Condition="'$(ControllerPayloadDirectory)' == ''">..\VsCopilotChatVoice.InputController\bin\$(Configuration)\net48\</ControllerPayloadDirectory>
+    <PillHostPayloadDirectory Condition="'$(OutDir)' != ''">$(OutDir)</PillHostPayloadDirectory>
+    <PillHostPayloadDirectory Condition="'$(PillHostPayloadDirectory)' == ''">..\VsCopilotChatVoice.PillHost\bin\$(Configuration)\net48\</PillHostPayloadDirectory>
   </PropertyGroup>
   <ItemGroup>
     <Reference Include="System.Runtime.Serialization" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
     <PackageReference Include="Microsoft.VisualStudio.SDK" Version="17.14.40265" ExcludeAssets="runtime" />
     <PackageReference Include="Microsoft.VSSDK.BuildTools" Version="18.9.820" PrivateAssets="all" />
     <ProjectReference Include="..\VsCopilotChatVoice.Reader\VsCopilotChatVoice.Reader.csproj" ReferenceOutputAssembly="false" IncludeInVSIX="false" />
+    <ProjectReference Include="..\VsCopilotChatVoice.InputController\VsCopilotChatVoice.InputController.csproj" ReferenceOutputAssembly="false" IncludeInVSIX="false" />
+    <ProjectReference Include="..\VsCopilotChatVoice.PillHost\VsCopilotChatVoice.PillHost.csproj" ReferenceOutputAssembly="false" IncludeInVSIX="false" />
   </ItemGroup>
   <ItemGroup>
     <Compile Include="..\Shared\SpeechOptions.cs" Link="Shared\SpeechOptions.cs" />
@@ -44,11 +56,12 @@
     <Compile Include="..\Shared\TranscriptionEngine.cs" Link="Shared\TranscriptionEngine.cs" />
     <Compile Include="..\Shared\TranscriptionSetup.cs" Link="Shared\TranscriptionSetup.cs" />
     <Compile Include="..\Shared\TranscriptionEngineCheck.cs" Link="Shared\TranscriptionEngineCheck.cs" />
+    <Compile Include="..\Shared\ControllerLifecycle.cs" Link="Shared\ControllerLifecycle.cs" />
+    <Compile Include="..\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />
     <Compile Include="..\Shared\InputGestureCoordinator.cs" Link="Shared\InputGestureCoordinator.cs" />
-    <Compile Include="..\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\Shared\InputControllerClient.cs" Link="Shared\InputControllerClient.cs" />
     <Compile Include="..\Shared\RecordingOwnership.cs" Link="Shared\RecordingOwnership.cs" />
     <Compile Include="..\Shared\SpeechWorkerProtocol.cs" Link="Shared\SpeechWorkerProtocol.cs" />
@@ -61,5 +74,21 @@
     <None Update="source.extension.vsixmanifest" SubType="Designer" />
     <Content Include="$(ReaderPayloadDirectory)VsCopilotChatVoice.Reader.exe" Link="Reader\VsCopilotChatVoice.Reader.exe" IncludeInVSIX="true" />
     <Content Include="$(ReaderPayloadDirectory)VsCopilotChatVoice.Reader.exe.config" Link="Reader\VsCopilotChatVoice.Reader.exe.config" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)VsCopilotChatVoice.InputController.exe" Link="Controller\VsCopilotChatVoice.InputController.exe" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)VsCopilotChatVoice.InputController.exe.config" Link="Controller\VsCopilotChatVoice.InputController.exe.config" IncludeInVSIX="true" />
+    <Content Include="$(PillHostPayloadDirectory)VsCopilotChatVoice.PillHost.exe" Link="Controller\VsCopilotChatVoice.PillHost.exe" IncludeInVSIX="true" />
+    <Content Include="$(PillHostPayloadDirectory)VsCopilotChatVoice.PillHost.exe.config" Link="Controller\VsCopilotChatVoice.PillHost.exe.config" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)VsCopilotChatVoice.Capture.dll" Link="Controller\VsCopilotChatVoice.Capture.dll" IncludeInVSIX="true" />
+    <Content Include="$(PillHostPayloadDirectory)VsCopilotChatVoice.Pill.dll" Link="Controller\VsCopilotChatVoice.Pill.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.dll" Link="Controller\NAudio.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.Core.dll" Link="Controller\NAudio.Core.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.Asio.dll" Link="Controller\NAudio.Asio.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.Midi.dll" Link="Controller\NAudio.Midi.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.Wasapi.dll" Link="Controller\NAudio.Wasapi.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.WinForms.dll" Link="Controller\NAudio.WinForms.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)NAudio.WinMM.dll" Link="Controller\NAudio.WinMM.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)Microsoft.Win32.Registry.dll" Link="Controller\Microsoft.Win32.Registry.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)System.Security.AccessControl.dll" Link="Controller\System.Security.AccessControl.dll" IncludeInVSIX="true" />
+    <Content Include="$(ControllerPayloadDirectory)System.Security.Principal.Windows.dll" Link="Controller\System.Security.Principal.Windows.dll" IncludeInVSIX="true" />
   </ItemGroup>
 </Project>

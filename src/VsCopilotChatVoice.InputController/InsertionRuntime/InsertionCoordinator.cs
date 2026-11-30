@@ -106,7 +106,7 @@ internal sealed class InsertionCoordinator : IDisposable
     internal CommitNotice? Notice { get; private set; }
     internal RecoveryView Recovery { get { thread.Enter(); return session?.View ?? RecoveryView.Empty; } }
 
-    internal void Prepare(CancellationToken cancellation)
+    internal void Prepare(CancellationToken cancellation, InsertionTargetModel? expected = null)
     {
         Enter();
         if (prepared) throw new InvalidOperationException("Insertion was already prepared.");
@@ -115,6 +115,8 @@ internal sealed class InsertionCoordinator : IDisposable
         frozen = window == IntPtr.Zero ? null : resolver.Resolve(window, owner, cancellation);
         if (frozen == null) { Refuse("OriginUnavailable"); return; }
         if (frozen.Window != window || frozen.OwnerPid != owner) { frozen = null; Refuse("OriginMismatch"); return; }
+        if (expected != null && !expected.SameOrigin(frozen)) { Refuse("OriginChanged"); return; }
+        if (expected != null && expected.Revision != frozen.Revision) { Refuse("DraftChanged"); return; }
         if (!frozen.State.Reachable || !frozen.State.Trusted || (frozen.State.Responding && !allowBusyDraft))
         { Refuse(frozen.State.Responding && !allowBusyDraft ? "ChatBusy" : "OriginUnavailable"); return; }
         try
@@ -168,7 +170,8 @@ internal sealed class InsertionCoordinator : IDisposable
     // instead of staying on "Transcribing" until the send has finished. Name only, never content.
     private Action<string>? phase;
 
-    internal bool Complete(string transcript, CancellationToken cancellation, Func<bool>? admitMutation = null, Action<string>? phase = null)
+    internal bool Complete(string transcript, CancellationToken cancellation, Func<bool>? admitMutation = null, Action<string>? phase = null,
+        bool presentRecovery = true)
     {
         Enter();
         this.phase = phase;
@@ -209,7 +212,7 @@ internal sealed class InsertionCoordinator : IDisposable
             Notice.Outcome == CommitOutcome.SendUncertain;
         if (!textInDraft)
         {
-            if (session.View.Available)
+            if (presentRecovery && session.View.Available)
                 RefreshRecovery();
             report("insertion-recovery:" + Refusal + ":" + Notice.Reason);
             return false;
@@ -220,13 +223,46 @@ internal sealed class InsertionCoordinator : IDisposable
         return true;
     }
 
+    internal Func<RecoveryRetryResult>? RetryInsertion { get; set; }
+
+    // Keep the original identity and draft revision across retries. A new provider reruns desktop guards, but must never rebind to another chat.
+    internal RecoveryRetryResult TryAgain(Func<bool> bringForward, CancellationToken cancellation)
+    {
+        Enter();
+        RecoveryView recovery = Recovery;
+        if (!recovery.Available) return new RecoveryRetryResult("NothingToRecover");
+        if (recovery.TextMayBeInDraft) return new RecoveryRetryResult("InsertUnverified", true);
+        if (frozen == null) return new RecoveryRetryResult("OriginUnavailable");
+        InsertionCoordinator? fresh = null;
+        try
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!bringForward()) return new RecoveryRetryResult("ForegroundChanged");
+            using (fresh = new InsertionCoordinator(Guid.NewGuid(), window, owner, resolver, factory, clipboard, surfaces, report, allowBusyDraft, autoSend: false))
+            {
+                fresh.Prepare(cancellation, frozen);
+                if (fresh.Refusal != "None") return new RecoveryRetryResult(fresh.Refusal);
+                bool inserted = fresh.Complete(recovery.Transcript!, cancellation, presentRecovery: false);
+                return new RecoveryRetryResult(inserted ? null : fresh.Refusal != "None" ? fresh.Refusal : fresh.Notice?.Reason ?? "InsertFailed",
+                    fresh.Recovery.TextMayBeInDraft);
+            }
+        }
+        catch (Exception error) when (error is InvalidOperationException || error is System.IO.IOException ||
+            error is System.ComponentModel.Win32Exception || error is OperationCanceledException)
+        {
+            report("insertion-retry-failed:" + error.GetType().Name);
+            return new RecoveryRetryResult("InsertFailed", fresh?.completed == true);
+        }
+    }
+
     internal void RefreshRecovery()
     {
         Enter();
         if (session?.View.Available != true || binding == null) return;
         try
         {
-            presenter ??= new OriginRecoveryPresenter(binding, session, new Surface(surfaces.Create(binding), clipboard));
+            presenter ??= new OriginRecoveryPresenter(binding, session, new Surface(surfaces.Create(binding), clipboard),
+                RetryInsertion == null || frozen == null ? (Func<RecoveryRetryResult>?)null : () => RetryInsertion());
             presenter.Refresh();
         }
         catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception || error is System.IO.IOException)
@@ -295,7 +331,7 @@ internal sealed class InsertionCoordinator : IDisposable
                 try { value.Copy(); }
                 finally { clipboard.Manual = false; }
             };
-            surface.Present(new RecoveryPresentation(value.View, value.Notice, copy, value.Dismiss));
+            surface.Present(new RecoveryPresentation(value.View, value.Notice, copy, value.Dismiss, value.Retry));
         }
     }
 }

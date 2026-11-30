@@ -44,7 +44,12 @@ internal static class ChatTranscriptReader
         var markers = new HashSet<string>(StringComparer.Ordinal);
         int budget = MaxRowNodes;
         CollectIds(row, markers, 0, ref budget);
-        return new ChatItemInfo(row.GetName() ?? string.Empty, markers, row.GetChildren()?.Count ?? 0);
+        object? identity = row is ItemAutomationPeer item ? item.Item :
+            row is FrameworkElementAutomationPeer element && element.Owner is FrameworkElement owner ? owner.DataContext : null;
+        // Containers and peers can be recycled; only the underlying reference-type item can anchor a missing header.
+        if (identity is FrameworkElement container) identity = container.DataContext;
+        if (identity is string || identity?.GetType().IsValueType == true) identity = null;
+        return new ChatItemInfo(row.GetName() ?? string.Empty, markers, row.GetChildren()?.Count ?? 0, identity);
     }
 
     internal static List<ChatItemInfo> ReadItems(FrameworkElement sessionList)
@@ -59,10 +64,7 @@ internal static class ChatTranscriptReader
         foreach (AutomationPeer row in rows)
         {
             if (!string.Equals(row.GetClassName(), ItemClassName, StringComparison.Ordinal)) continue;
-            var markers = new HashSet<string>(StringComparer.Ordinal);
-            int budget = MaxRowNodes;
-            CollectIds(row, markers, 0, ref budget);
-            items.Add(new ChatItemInfo(row.GetName() ?? string.Empty, markers, row.GetChildren()?.Count ?? 0));
+            items.Add(Describe(row));
         }
         return items;
     }

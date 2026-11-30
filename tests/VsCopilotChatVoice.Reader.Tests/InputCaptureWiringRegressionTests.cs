@@ -56,9 +56,9 @@ internal static class InputCaptureWiringRegressionTests
             new InputMessage(kind, session, generation, Pid), CancellationToken.None).GetAwaiter().GetResult();
         try
         {
-            bool levels = scenario.StartsWith("levels") && scenario != "levels-unadvertised";
+            bool levels = scenario == "pill-style" || scenario.StartsWith("levels") && scenario != "levels-unadvertised";
             Send(scenario == "offline" ? InputMessageKind.Offline : scenario == "window-metadata" ? InputMessageKind.CaptureWindowMetadata :
-                levels ? InputMessageKind.CaptureLevels : InputMessageKind.CaptureBackend, Guid.Empty, 0);
+                scenario == "pill-style" ? InputMessageKind.CaptureWindowLevelsStyle : levels ? InputMessageKind.CaptureLevels : InputMessageKind.CaptureBackend, Guid.Empty, 0);
             InputMessage bind = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
             Check(bind.Kind == (levels ? InputMessageKind.BindLevels : InputMessageKind.Bind) && bind.Peer == owner, "Fake capture binding malformed.");
             Send(InputMessageKind.Bound, bind.Session, 0);
@@ -69,8 +69,13 @@ internal static class InputCaptureWiringRegressionTests
             {
                 InputMessage command = InputControllerProtocol.ReadAsync(pipe, CancellationToken.None).GetAwaiter().GetResult();
                 Check(command.Session == bind.Session && command.Peer == owner, "Capture command lost its origin.");
+                if (scenario == "pill-style" && command.Kind == InputMessageKind.PillStyle)
+                {
+                    File.AppendAllText(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_STYLE_FILE")!, command.PillStyle!.Color + "|" + command.PillStyle.Transparency + "\n");
+                    continue;
+                }
                 Check(InputControllerProtocol.Format(command).Split('|').Length ==
-                    (scenario == "window-metadata" && command.Kind == InputMessageKind.Start ? 6 : 5), "Capture command contains data beyond negotiated status/metadata fields.");
+                    (command.Kind == InputMessageKind.Start ? scenario == "pill-style" ? 8 : scenario == "window-metadata" ? 6 : 5 : 5), "Capture command contains data beyond negotiated status/metadata fields.");
                 if (command.Kind == InputMessageKind.Start && active == 0 && command.Generation > last)
                 {
                     if (scenario == "window-metadata")
@@ -136,8 +141,9 @@ internal static class InputCaptureWiringRegressionTests
         bool retired = process.HasExited || process.WaitForExit(5000);
         if (!retired) { process.Kill(); process.WaitForExit(5000); }
         int exitCode = process.ExitCode;
+        string errors = process.StandardError.ReadToEnd();
         process.Dispose();
-        Check(retired && exitCode == 0, "Fake controller did not exit cleanly after its owned pipe closed.");
+        Check(retired && exitCode == 0, "Fake controller did not exit cleanly after its owned pipe closed: " + errors);
     }
 
     private static void Client()
@@ -293,7 +299,14 @@ internal static class InputCaptureWiringRegressionTests
         return assertions - before;
     }
 
-    private static void Extension(string path, bool metadata = false)
+    internal static int AppearanceExtension(string path)
+    {
+        int before = assertions;
+        Extension(path, appearance: true);
+        return assertions - before;
+    }
+
+    private static void Extension(string path, bool metadata = false, bool appearance = false)
     {
         Assembly assembly = Assembly.LoadFrom(Path.GetFullPath(path));
         Type wiringType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatInputWiring", true)!;
@@ -336,8 +349,13 @@ internal static class InputCaptureWiringRegressionTests
         Check((bool)setupStateType.GetProperty("Ready", Flags)!.GetValue(notSetUp)! == false, "Dictation was ready before any engine and model were chosen.");
         transcriptionField.SetValue(null, readySetup);
         object originalMode = runtimeMode.GetValue(null)!;
-        foreach (string scenario in metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "keyboard-toggle", "keyboard-toggle-early", "keyboard-toggle-mode-change", "keyboard-hold-mode-change", "early", "toggle", "toggle-early", "toggle-mode-change", "hold-mode-change", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session", "levels", "levels-cancel", "levels-failed", "levels-disconnect", "levels-teardown" })
+        FieldInfo pillStyleField = runtime.GetField("pillStyle", BindingFlags.Static | BindingFlags.NonPublic)!;
+        object originalPillStyle = pillStyleField.GetValue(null)!;
+        string stylePath = Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_FAKE_STYLE_FILE") ?? "";
+        foreach (string scenario in appearance ? new[] { "pill-style", "pill-style" } : metadata ? new[] { "window-metadata" } : new[] { "success", "keyboard", "keyboard-toggle", "keyboard-toggle-early", "keyboard-toggle-mode-change", "keyboard-hold-mode-change", "early", "toggle", "toggle-early", "toggle-mode-change", "hold-mode-change", "fail-start", "fail-listening", "fail-transcribing", "cancel-listening", "cancel-transcribing", "cancel-complete", "future", "ceiling", "bad-complete", "wrong-session", "levels", "levels-cancel", "levels-failed", "levels-disconnect", "levels-teardown" })
         {
+            if (appearance) File.WriteAllText(stylePath, "");
+            transcriptionField.SetValue(null, readySetup);
             using Process child = Start(scenario);
             var picker = new HarnessToolPicker(); var input = new WpfTextViewHost { Text = "" };
             var panel = new StackPanel { DataContext = new HarnessSessionViewModel() };
@@ -370,6 +388,12 @@ internal static class InputCaptureWiringRegressionTests
                 Check(!mic.IsEnabled && AutomationProperties.GetHelpText(mic).Contains("Capture input unavailable") && Guidance(mic, "Left Ctrl"),
                     "The unavailable mic lost its explanation or hold-key guidance.");
                 Wait(() => reports.Any(report => report.StartsWith("Capture input controller connected;")), "Actual DLL capture client did not bind.", dispatcher: true);
+                if (appearance)
+                {
+                    Wait(() => File.ReadAllLines(stylePath).Length == 1, "Initial effective pill style was not sent on connection/reconnection.", dispatcher: true);
+                    Check(File.ReadAllLines(stylePath)[0] == Property(originalPillStyle, "Color") + "|" + Property(originalPillStyle, "Transparency"), "Connection sent the wrong effective style.");
+                    Call(wiring, "RefreshRecordingMode"); Pump();
+                }
                 Check(mic.IsEnabled && AutomationProperties.GetName(mic).Contains("Capture backend") && !AutomationProperties.GetName(mic).Contains("Offline"),
                     "Loaded fake chat did not enable a distinctly labeled capture mic.");
                 Check(AutomationProperties.GetHelpText(mic).Contains("Capture backend lifecycle") && Guidance(mic, "Left Ctrl") && !AutomationProperties.GetName(mic).Contains("Ctrl"),
@@ -418,6 +442,16 @@ internal static class InputCaptureWiringRegressionTests
                 if (!immediate)
                 {
                     Wait(() => State() == "Listening", "Capture DLL did not reach Listening.", dispatcher: true);
+                    if (appearance)
+                    {
+                        Check(File.ReadAllLines(stylePath).Length == 1, "Unchanged settings redundantly sent pill styles.");
+                        object selected = Activator.CreateInstance(originalPillStyle.GetType(), Flags, null, new object[] { "#FF8040", 80 }, null)!;
+                        pillStyleField.SetValue(null, selected);
+                        runtime.GetMethod("SetAudio", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
+                            new[] { runtime.GetProperty("Audio", BindingFlags.Static | BindingFlags.NonPublic)!.GetValue(null) });
+                        Wait(() => File.ReadAllLines(stylePath).Contains("#FF8040|80"), "Runtime style change was not sent while listening.", dispatcher: true);
+                        Check(State() == "Listening", "Live pill appearance interrupted recording state.");
+                    }
                     if (toggle) Check(((Border)Field(toolbar, "microphoneRecording")).Visibility == Visibility.Visible &&
                         AutomationProperties.GetHelpText(mic).Contains(keyboard ? "tap the recording key again to stop." : "Click Mic again to stop."), "First Toggle release did not keep Listening visibly latched with correct stop guidance.");
                     if (scenario.StartsWith("levels"))
@@ -503,7 +537,7 @@ internal static class InputCaptureWiringRegressionTests
             finally
             {
                 try { if (wiring != null) ((IDisposable)wiring).Dispose(); ((IDisposable)toolbar).Dispose(); window.Close(); Finish(child); }
-                finally { runtimeMode.SetValue(null, originalMode); }
+                finally { runtimeMode.SetValue(null, originalMode); pillStyleField.SetValue(null, originalPillStyle); transcriptionField.SetValue(null, notSetUp); }
             }
         }
     }

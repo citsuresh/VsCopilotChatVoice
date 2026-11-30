@@ -1,4 +1,5 @@
 using System;
+using VsCopilotChatVoice.Input;
 using VsCopilotChatVoice.Settings;
 using VsCopilotChatVoice.Speech;
 using VsCopilotChatVoice.Transcription;
@@ -23,6 +24,7 @@ internal static class VoiceRuntimeSettings
     private static SpeechOptionsSnapshot speech = new SpeechOptionsSnapshot("", 0, 100);
     private static AudioPolicySettings audio = new AudioPolicySettings(OtherAudioPolicy.Off, 25);
     private static VoiceAppearanceSettings appearance = new VoiceAppearanceSettings(0, 13);
+    private static InputPillStyle pillStyle = new InputPillStyle(VoiceOverrides.DefaultPillColor, VoiceOverrides.DefaultPillTransparency);
     private static bool speakerEnabled;
     private static VoiceReplyQueuePolicy queuePolicy = VoiceReplyQueuePolicy.FinishCurrentThenLatest;
     private static MicRecordingMode micMode = MicRecordingMode.Toggle;
@@ -38,6 +40,11 @@ internal static class VoiceRuntimeSettings
     internal static SpeechOptionsSnapshot Speech
     {
         get { lock (Sync) return speech; }
+    }
+
+    internal static InputPillStyle PillStyle
+    {
+        get { lock (Sync) return pillStyle; }
     }
 
     internal static AudioPolicySettings Audio
@@ -165,6 +172,7 @@ internal static class VoiceRuntimeSettings
         showReader = effective.ShowReader.Value;
         recordLimit = effective.RecordLimit.Value;
         recordingSource = effective.RecordingSource.Value;
+        pillStyle = new InputPillStyle(effective.PillColor.Value.Length == 0 ? VoiceOverrides.DefaultPillColor : effective.PillColor.Value, effective.PillTransparency.Value);
         transcription = TranscriptionSetup.Evaluate(effective.TranscriptionEngine.Value, effective.TranscriptionModel.Value);
         meetingAudio = new MeetingAudioSettings((MeetingAudioMode)effective.MeetingAudio.Value, effective.MeetingDuckPercent.Value);
         audio = audioSettings;

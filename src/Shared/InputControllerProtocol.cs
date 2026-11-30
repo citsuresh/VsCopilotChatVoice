@@ -9,13 +9,28 @@ using System.Threading.Tasks;
 
 namespace VsCopilotChatVoice.Input;
 
-internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored, CaptureBackend, Failed, CaptureWindowMetadata, CaptureLevels, CaptureWindowLevels, Level, BindLevels }
+internal enum InputMessageKind { Offline, Bind, Bound, Start, Ready, Stop, Stopped, Complete, Cancel, Cancelled, Ignored, CaptureBackend, Failed, CaptureWindowMetadata, CaptureLevels, CaptureWindowLevels, Level, BindLevels, CaptureWindowLevelsStyle, PillStyle }
+
+internal sealed class InputPillStyle
+{
+    internal string Color { get; }
+    internal int Transparency { get; }
+    internal InputPillStyle(string color, int transparency)
+    {
+        if (color == null || color.Length != 7 || color[0] != '#' ||
+            !uint.TryParse(color.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out _) ||
+            transparency < 0 || transparency > 80)
+            throw new ArgumentException("Invalid pill colour or transparency.");
+        Color = color.ToUpperInvariant();
+        Transparency = transparency;
+    }
+}
 
 internal readonly struct InputMessage
 {
     internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer) : this(kind, session, generation, peer, null) { }
 
-    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer, long? windowHandle, int? level = null, bool autoSend = false, bool livePreview = false, int recordSeconds = 0, bool computerAudio = false)
+    internal InputMessage(InputMessageKind kind, Guid session, long generation, int peer, long? windowHandle, int? level = null, bool autoSend = false, bool livePreview = false, int recordSeconds = 0, bool computerAudio = false, InputPillStyle? pillStyle = null)
     {
         if (!Enum.IsDefined(typeof(InputMessageKind), kind) || peer <= 0 || generation < 0 ||
             (windowHandle.HasValue && (kind != InputMessageKind.Start || windowHandle.Value <= 0)) ||
@@ -28,11 +43,12 @@ internal readonly struct InputMessage
             // The recording limit (seconds, 0 = the controller's own default) is also Start-only and needs the window; 10..300 otherwise.
             (recordSeconds != 0 && (kind != InputMessageKind.Start || !windowHandle.HasValue || recordSeconds < MinimumRecordSeconds || recordSeconds > MaximumRecordSeconds)) ||
             (kind == InputMessageKind.Level ? !level.HasValue || level.Value < 0 || level.Value > 1000 : level.HasValue) ||
+            (kind == InputMessageKind.PillStyle ? pillStyle == null : pillStyle != null) ||
             (kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata ||
-             kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels ? session != Guid.Empty || generation != 0 :
-                session == Guid.Empty || ((kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound) ? generation != 0 : generation == 0)))
+             kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels || kind == InputMessageKind.CaptureWindowLevelsStyle ? session != Guid.Empty || generation != 0 :
+                session == Guid.Empty || ((kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound || kind == InputMessageKind.PillStyle) ? generation != 0 : generation == 0)))
             throw new ArgumentException("Invalid input-controller message.");
-        Kind = kind; Session = session; Generation = generation; Peer = peer; WindowHandle = windowHandle; Level = level; AutoSend = autoSend; LivePreview = livePreview; RecordSeconds = recordSeconds; ComputerAudio = computerAudio;
+        Kind = kind; Session = session; Generation = generation; Peer = peer; WindowHandle = windowHandle; Level = level; AutoSend = autoSend; LivePreview = livePreview; RecordSeconds = recordSeconds; ComputerAudio = computerAudio; PillStyle = pillStyle;
     }
     internal const int MinimumRecordSeconds = 10;
     internal const int MaximumRecordSeconds = 300;
@@ -42,6 +58,7 @@ internal readonly struct InputMessage
     internal int Peer { get; }
     internal long? WindowHandle { get; }
     internal int? Level { get; }
+    internal InputPillStyle? PillStyle { get; }
     // Start only: the user's effective "send after inserting" choice at the moment recording starts. Never part of any other frame.
     internal bool AutoSend { get; }
     // Start only: show an interim transcript on the pill while recording. The flag never carries text; only the final pass is inserted.
@@ -52,7 +69,7 @@ internal readonly struct InputMessage
     internal bool ComputerAudio { get; }
 }
 
-// Status-only protocol: Level is a bounded amplitude scalar, never PCM, transcript, paths or draft content.
+// Status/appearance protocol: Level and negotiated PillStyle carry bounded scalars/RGB, never PCM, transcript, paths or draft content.
 internal static class InputControllerProtocol
 {
     internal const int MaximumFrameBytes = 128;
@@ -63,7 +80,8 @@ internal static class InputControllerProtocol
     }
     internal static string Format(InputMessage value) => "1|" + value.Kind + "|" + value.Session.ToString("N") + "|" +
         value.Generation.ToString(CultureInfo.InvariantCulture) + "|" + value.Peer.ToString(CultureInfo.InvariantCulture) +
-        (value.WindowHandle.HasValue ? "|" + value.WindowHandle.Value.ToString(CultureInfo.InvariantCulture) + StartFlags(value) :
+        (value.PillStyle != null ? "|" + value.PillStyle.Color + "|" + value.PillStyle.Transparency.ToString(CultureInfo.InvariantCulture) :
+         value.WindowHandle.HasValue ? "|" + value.WindowHandle.Value.ToString(CultureInfo.InvariantCulture) + StartFlags(value) :
          value.Level.HasValue ? "|" + value.Level.Value.ToString(CultureInfo.InvariantCulture) : "");
 
     // The optional seventh Start field: "1" send after inserting, "2" live preview, "3" both. Absent when neither is on.
@@ -86,6 +104,14 @@ internal static class InputControllerProtocol
             !long.TryParse(fields[3], NumberStyles.None, CultureInfo.InvariantCulture, out long generation) ||
             !int.TryParse(fields[4], NumberStyles.None, CultureInfo.InvariantCulture, out int peer))
             throw new InvalidDataException("Invalid input-controller frame.");
+        if (kind == InputMessageKind.PillStyle)
+        {
+            if (fields.Length != 7 || !int.TryParse(fields[6], NumberStyles.None, CultureInfo.InvariantCulture, out int transparency) ||
+                fields[6] != transparency.ToString(CultureInfo.InvariantCulture))
+                throw new InvalidDataException("Invalid input-controller pill style.");
+            try { return new InputMessage(kind, session, generation, peer, null, pillStyle: new InputPillStyle(fields[5], transparency)); }
+            catch (ArgumentException error) { throw new InvalidDataException("Invalid input-controller pill style.", error); }
+        }
         long? windowHandle = null;
         int? level = null;
         bool autoSend = false, livePreview = false, computerAudio = false;

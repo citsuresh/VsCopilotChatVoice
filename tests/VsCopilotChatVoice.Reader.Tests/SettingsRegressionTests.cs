@@ -15,6 +15,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using VsCopilotChatVoice.Settings;
 
@@ -173,7 +174,7 @@ internal static class SettingsRegressionTests
             string[] visualOrder =
             {
                 "scope", "voice", "preview", "stop", "rate", "volume", "speaker", "showReader", "queuePolicy", "transcriptionEngine", "transcriptionEngineBrowse", "transcriptionModel", "transcriptionModelBrowse", "micMode", "holdKey", "recordingSource", "recordLimit", "autoSend", "livePreview",
-                "audioPolicy", "duckPercent", "meetingAudio", "meetingDuckPercent", "theme", "fontSize", "pillColor", "pillTransparency", "reset"
+                "audioPolicy", "duckPercent", "meetingAudio", "meetingDuckPercent", "theme", "fontSize", "pillColor", "pillColorChoose", "pillTransparency", "reset"
             };
             var controls = visualOrder.ToDictionary(name => name, name => EditorField<UIElement>(editor, name));
             // Preview/Stop start disabled without a worker; enable them so the full visual sequence is probed.
@@ -304,20 +305,20 @@ internal static class SettingsRegressionTests
             identity = Type("SettingsIdentity"); values = Type("VoiceOverrides"); effective = Type("EffectiveVoiceSettings");
             patch = Type("VoiceSettingsPatch"); field = Type("VoiceSetting"); store = Type("ScopedSettingsStore");
         }
-        private Type Type(string name) => assembly.GetType("VsCopilotChatVoice.Settings." + name, true)!;
+        internal Type Type(string name) => assembly.GetType("VsCopilotChatVoice.Settings." + name, true)!;
         private static object Construct(Type type, params object?[] args) =>
             Invoke(type.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 .Single(constructor => constructor.GetParameters().Length == args.Length), null, args) ?? throw new InvalidOperationException("Missing settings instance.");
         internal string Key(string path) => (string)Invoke(identity.GetMethod("SolutionKey", Members)!, null, path)!;
         internal object Values(bool? speaker = null, string? voice = null, int? rate = null, int? volume = null,
             int? audioPolicy = null, int? duckPercent = null, int? theme = null, int? fontSize = null, string? pillColor = null, int? pillTransparency = null, int? holdKey = null, int? queuePolicy = null,
-            int? meetingAudio = null, int? meetingDuckPercent = null, int? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, int? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null, bool? bringForward = null) =>
+            int? meetingAudio = null, int? meetingDuckPercent = null, int? micMode = null, bool? autoSend = null, bool? livePreview = null, int? recordLimit = null, int? recordingSource = null, string? transcriptionEngine = null, string? transcriptionModel = null, bool? showReader = null, bool? fastTranscription = null, bool? bringForward = null, bool? voiceFeatures = null) =>
             Construct(values, speaker, voice, rate, volume, audioPolicy, duckPercent, theme, fontSize, pillColor, pillTransparency,
                 holdKey.HasValue ? Enum.ToObject(Type("HoldGestureKey"), holdKey.Value) : null,
                 queuePolicy.HasValue ? Enum.ToObject(Type("VoiceReplyQueuePolicy"), queuePolicy.Value) : null,
                 meetingAudio, meetingDuckPercent,
                 micMode.HasValue ? Enum.ToObject(Type("MicRecordingMode"), micMode.Value) : null, autoSend, livePreview, recordLimit,
-                recordingSource.HasValue ? Enum.ToObject(Type("RecordingSource"), recordingSource.Value) : null, transcriptionEngine, transcriptionModel, showReader, fastTranscription, bringForward);
+                recordingSource.HasValue ? Enum.ToObject(Type("RecordingSource"), recordingSource.Value) : null, transcriptionEngine, transcriptionModel, showReader, fastTranscription, bringForward, voiceFeatures);
         internal object Effective(object global, object solution, object window) => Construct(effective, global, solution, window);
         internal object Patch(object desired, params string[] names)
         {
@@ -637,6 +638,9 @@ internal static class SettingsRegressionTests
         foreach (int invalid in new[] { -1, 4 }) Refused<ArgumentException>(() => c.Values(theme: invalid), "Invalid theme accepted.");
         foreach (int invalid in new[] { 9, 29 }) Refused<ArgumentException>(() => c.Values(fontSize: invalid), "Invalid font size accepted.");
         foreach (int invalid in new[] { -1, 101 }) Refused<ArgumentException>(() => c.Values(volume: invalid), "Invalid volume accepted.");
+        // The default shown in Settings is the pill's own default colour (without the alpha byte).
+        Check((string)c.Type("VoiceOverrides").GetField("DefaultPillColor", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!.GetRawConstantValue()! ==
+            "#" + (VsCopilotChatVoice.Pill.PillAppearance.DefaultArgb & 0xFFFFFFu & 0x00FFFFFFu).ToString("X6", System.Globalization.CultureInfo.InvariantCulture), "The default pill colour shown in Settings drifted from the pill's own default.");
         Check(Context.EffectiveValue<int>(baseline, "PillTransparency") == 30 && Context.Origin(baseline, "PillTransparency") == "BuiltIn" && Context.EffectiveValue<string>(baseline, "PillColor") == "", "Pill defaults changed (30 percent transparent, default colour).");
         object pillGlobal = c.Values(pillColor: "#006064", pillTransparency: 50), pillSolution = c.Values(pillTransparency: 0);
         object pills = c.Effective(pillGlobal, pillSolution, empty);
@@ -766,7 +770,7 @@ internal static class SettingsRegressionTests
     {
         if (c.Dll == null) return;
         Type runtime = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.VoiceRuntimeSettings", true)!;
-        string[] fields = { "speech", "audio", "speakerEnabled", "queuePolicy", "micMode" };
+        string[] fields = { "speech", "audio", "speakerEnabled", "queuePolicy", "micMode", "pillStyle" };
         object?[] original = fields.Select(name => runtime.GetField(name, Members)!.GetValue(null)).ToArray();
         int notifications = 0;
         EventHandler changed = (sender, args) => notifications++;
@@ -791,6 +795,17 @@ internal static class SettingsRegressionTests
             Set(c.Effective(c.Values(), c.Values(), c.Values()));
             Check(Value("MicMode").ToString() == "Toggle", "Runtime failed the built-in Mic default.");
             Check(!(bool)Value("SpeakerEnabled") && Value("QueuePolicy").ToString() == "FinishCurrentThenLatest" && notifications == 4, "Runtime built-in defaults activate Speaker or change queue default.");
+            foreach (var sample in new[] {
+                (Global: c.Values(pillColor: "#112233", pillTransparency: 10), Solution: c.Values(pillColor: "#FF8040", pillTransparency: 30), Window: c.Values(pillColor: "#0080FF", pillTransparency: 80), Color: "#0080FF", Transparency: 80),
+                (Global: c.Values(pillColor: "#112233", pillTransparency: 10), Solution: c.Values(pillColor: "#FF8040", pillTransparency: 30), Window: c.Values(), Color: "#FF8040", Transparency: 30),
+                (Global: c.Values(pillColor: "#112233", pillTransparency: 10), Solution: c.Values(), Window: c.Values(), Color: "#112233", Transparency: 10),
+                (Global: c.Values(), Solution: c.Values(), Window: c.Values(), Color: "#283593", Transparency: 30) })
+            {
+                Set(c.Effective(sample.Global, sample.Solution, sample.Window));
+                object style = Value("PillStyle");
+                Check(Property<string>(style, "Color") == sample.Color && Property<int>(style, "Transparency") == sample.Transparency,
+                    "Runtime pill appearance did not follow scoped precedence/reset/defaults.");
+            }
         }
         finally
         {
@@ -1021,6 +1036,171 @@ internal static class SettingsRegressionTests
     private static T EditorField<T>(object editor, string name) =>
         (T)(editor.GetType().GetField(name, Members) ?? throw new MissingFieldException(name)).GetValue(editor)!;
 
+    private static void VerifyPillColorPreview(object editor)
+    {
+        var view = (FrameworkElement)editor;
+        var color = EditorField<TextBox>(editor, "pillColor");
+        var transparency = EditorField<Slider>(editor, "pillTransparency");
+        var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+        string originalText = color.Text;
+        double originalTransparency = transparency.Value;
+        object originalBackground = view.ReadLocalValue(Control.BackgroundProperty);
+        MethodInfo apply = editor.GetType().GetMethod("ApplyPillColorPreview", Members)!;
+        Color Fill() => ((SolidColorBrush)color.Background).Color;
+        Color Ink() => ((SolidColorBrush)color.Foreground).Color;
+        try
+        {
+            bool pending = timer.IsEnabled;
+            Invoke(apply, editor, false);
+            Check(Fill() == Color.FromArgb(128, 0, 96, 100), "Loaded pill colour/transparency was not previewed in the textbox.");
+            Check(timer.IsEnabled == pending, "Refreshing the pill preview queued a settings write.");
+            foreach (var sample in new[] {
+                (Text: "#000000", Transparency: 0, Backdrop: Colors.White, Ink: Colors.White),
+                (Text: "#FFFFFF", Transparency: 0, Backdrop: Colors.Black, Ink: Colors.Black),
+                (Text: "#00FF00", Transparency: 0, Backdrop: Colors.Black, Ink: Colors.Black),
+                (Text: "#FF0000", Transparency: 0, Backdrop: Colors.White, Ink: Colors.Black),
+                (Text: "#000000", Transparency: 80, Backdrop: Colors.White, Ink: Colors.Black),
+                (Text: "#FFFFFF", Transparency: 80, Backdrop: Colors.Black, Ink: Colors.White) })
+            {
+                view.SetValue(Control.BackgroundProperty, new SolidColorBrush(sample.Backdrop));
+                color.Text = sample.Text;
+                transparency.Value = sample.Transparency;
+                Invoke(apply, editor, false);
+                Check(Ink() == sample.Ink, "Pill preview text contrast ignored the composited background: " + sample.Text + "/" + sample.Transparency);
+                Check(color.Opacity == 1 && Ink().A == 255 && ((SolidColorBrush)color.CaretBrush).Color == Ink(),
+                    "Pill transparency faded the text/caret or made the caret unreadable.");
+            }
+            color.Text = "#123456";
+            transparency.Value = 30;
+            Invoke(apply, editor, false);
+            Check(Fill() == Color.FromArgb(178, 18, 52, 86), "Pill colour preview did not use 30-percent transparency.");
+            transparency.Value = 80;
+            if (!SystemParameters.HighContrast)
+                Check(Fill() == Color.FromArgb(51, 18, 52, 86), "Moving the transparency slider did not immediately update the preview alpha.");
+            color.Text = "#ABCDEF";
+            if (!SystemParameters.HighContrast)
+                Check(Fill() == Color.FromArgb(51, 171, 205, 239), "Typing a valid hex colour did not immediately update the preview RGB.");
+            color.Text = "#ZZZZZZ";
+            Invoke(apply, editor, false);
+            Check(Fill() == Color.FromArgb(51, 0, 96, 100), "An invalid colour did not keep the previously saved colour in the preview.");
+            color.Text = "";
+            Invoke(apply, editor, false);
+            Check(Fill() == Color.FromArgb(51, 40, 53, 147), "Clearing the colour did not preview the inherited/default colour.");
+            color.Text = originalText;
+            Invoke(apply, editor, true);
+            Check(Fill() == SystemColors.WindowColor && Ink() == SystemColors.WindowTextColor &&
+                ((SolidColorBrush)color.CaretBrush).Color == SystemColors.WindowTextColor,
+                "High Contrast did not replace the alpha preview with opaque system colours.");
+            Invoke(apply, editor, false);
+            Check(Fill() == Color.FromArgb(51, 0, 96, 100) && color.Text == originalText && transparency.Value == 80,
+                "Leaving High Contrast lost the selected colour/transparency or kept the system fill.");
+        }
+        finally
+        {
+            if (originalBackground == DependencyProperty.UnsetValue) view.ClearValue(Control.BackgroundProperty);
+            else view.SetValue(Control.BackgroundProperty, originalBackground);
+            color.Text = originalText;
+            transparency.Value = originalTransparency;
+            Invoke(editor.GetType().GetMethod("UpdatePillColorLook", Members)!, editor);
+        }
+    }
+
+    private static void VerifyPillColorPicker(Context c)
+    {
+        if (c.Dll == null) return;
+        using var f = new Fixture();
+        SynchronizationContext? originalContext = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        object? editor = null;
+        try
+        {
+            if (Application.Current == null) new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            object store = c.Store(f.Root, f.Legacy), window = c.Values();
+            string solution = @"C:\Examples\ColourPicker\Workspace.slnx";
+            c.Call(store, "UpdateGlobal", c.Patch(c.Values(pillColor: "#006064", pillTransparency: 50, rate: 3), "PillColor", "PillTransparency", "Rate"));
+            string globalBefore = File.ReadAllText(f.Global);
+            Type valuesType = window.GetType();
+            Func<object> getWindow = () => window;
+            Delegate provider = Expression.Lambda(typeof(Func<>).MakeGenericType(valuesType),
+                Expression.Convert(Expression.Invoke(Expression.Constant(getWindow)), valuesType)).Compile();
+            Action<object> setWindow = value => window = value;
+            Delegate setter = Delegate.CreateDelegate(typeof(Action<>).MakeGenericType(valuesType), setWindow.Target, setWindow.Method);
+            int notifications = 0, calls = 0;
+            var errors = new List<Exception>();
+            Type editorType = Assembly.LoadFrom(c.Dll).GetType("VsCopilotChatVoice.VisualStudio.SettingsView", true)!;
+            editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
+                store, solution, Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
+                new Action(() => notifications++), new Action<Exception>(errors.Add))!;
+            var color = EditorField<TextBox>(editor, "pillColor");
+            var button = EditorField<Button>(editor, "pillColorChoose");
+            var scope = EditorField<ComboBox>(editor, "scope");
+            var transparency = EditorField<Slider>(editor, "pillTransparency");
+            PropertyInfo picker = editorType.GetProperty("PickPillColor", Members)!;
+            Check(AutomationProperties.GetName(button) == "Choose pill colour" && button.IsEnabled &&
+                ((string)button.ToolTip).Contains("custom RGB"), "Pill colour picker lacks an enabled, accessible custom-colour action.");
+            picker.SetValue(editor, new Func<string, string?>(initial => { calls++; Check(initial == "#006064", "Picker did not start with the inherited colour."); return null; }));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(calls == 1 && notifications == 0 && color.Text == "#006064" && transparency.Value == 50 && File.ReadAllText(f.Global) == globalBefore,
+                "Cancelling the colour picker changed settings or the preview controls.");
+            picker.SetValue(editor, new Func<string, string?>(_ => "#abcdef"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            object saved = c.Call(store, "ReadSolution", solution);
+            Check(color.Text == "#ABCDEF" && Context.Value<string?>(saved, "PillColor") == "#ABCDEF" && notifications == 1,
+                "Choosing a custom colour did not update and save the selected Solution scope once.");
+            Check(Context.Value<int?>(saved, "PillTransparency") == null && transparency.Value == 50 && File.ReadAllText(f.Global) == globalBefore,
+                "Choosing a colour overrode inherited transparency or wrote Global settings.");
+            var timer = EditorField<DispatcherTimer>(editor, "saveTimer");
+            color.Text = "";
+            Check(timer.IsEnabled, "Clearing a saved override did not queue the debounced edit.");
+            Invoke(editorType.GetMethod("RestorePillColorDisplay", Members)!, editor);
+            Check(Context.Value<string?>(c.Call(store, "ReadSolution", solution), "PillColor") == null &&
+                color.Text == "#006064" && (color.Tag as string) == "inherited" && notifications == 2,
+                "Focus loss before debounce restored the saved override instead of persisting its explicit clear.");
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            Invoke(editorType.GetMethod("RestorePillColorDisplay", Members)!, editor);
+            Check(Context.Value<string?>(c.Call(store, "ReadSolution", solution), "PillColor") == null && notifications == 2 &&
+                File.ReadAllText(f.Global) == globalBefore && Context.Value<int?>(c.Call(store, "ReadSolution", solution), "PillTransparency") == null,
+                "The inherited display became an override or focus restoration saved unrelated settings.");
+            scope.SelectedIndex = 0;
+            picker.SetValue(editor, new Func<string, string?>(_ => "#112233"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Context.Value<string?>(c.Call(store, "ReadGlobal"), "PillColor") == "#112233" &&
+                Context.Value<int?>(c.Call(store, "ReadGlobal"), "PillTransparency") == 50 && Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 3,
+                "Global colour selection lost transparency or an unrelated setting.");
+            scope.SelectedIndex = 2;
+            picker.SetValue(editor, new Func<string, string?>(_ => "#123456"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(Property<string?>(window, "PillColor") == "#123456" && Property<int?>(window, "PillTransparency") == null,
+                "Temporary Window colour selection was not a narrow override.");
+            int beforeFailure = notifications;
+            picker.SetValue(editor, new Func<string, string?>(_ => throw new System.ComponentModel.Win32Exception("Synthetic colour dialog failure.")));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(errors.Count == 1 && notifications == beforeFailure && color.Text == "#123456" &&
+                EditorField<TextBlock>(editor, "status").Text.StartsWith("Pill colour could not be chosen:", StringComparison.Ordinal),
+                "Colour dialog failure was hidden or changed the existing colour.");
+            picker.SetValue(editor, new Func<string, string?>(_ => "invalid"));
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(errors.Count == 2 && errors[1] is InvalidDataException && notifications == beforeFailure && color.Text == "#123456",
+                "An invalid picker result was accepted or silently ignored.");
+            picker.SetValue(editor, new Func<string, string?>(_ => { calls++; return "#FFFFFF"; }));
+            ((IDisposable)editor).Dispose();
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Check(calls == 1 && notifications == beforeFailure && File.ReadAllText(f.Legacy) == "Concise",
+                "Disposed picker opened a dialog, saved settings or changed the isolated reading preference.");
+        }
+        finally
+        {
+            try { if (editor is IDisposable disposable) disposable.Dispose(); }
+            finally
+            {
+                AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+                SynchronizationContext.SetSynchronizationContext(originalContext);
+            }
+        }
+    }
+
     private static void VerifyHoldKeyEditor(Context c)
     {
         if (c.Dll == null) return;
@@ -1096,6 +1276,21 @@ internal static class SettingsRegressionTests
 
             scope.SelectedIndex = 2;
             Check(!key.IsEnabled, "Window-scope selector is not read-only.");
+            // The colour box shows the colour in use (here the global one) when this scope sets none, dimmed, and leaving it unchanged saves nothing.
+            var shownColor = EditorField<TextBox>(editor, "pillColor");
+            Check(shownColor.Text == "#006064" && (shownColor.Tag as string) == "inherited", "The pill colour box did not show the inherited colour: '" + shownColor.Text + "'.");
+            Check(shownColor.FontStyle == FontStyles.Italic, "Inherited pill colour is not distinguishable without dimming the preview text.");
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            Check(windowWrites == 0 && !timer.IsEnabled, "Showing the inherited colour saved something.");
+            shownColor.Text = "#112233";
+            Check((shownColor.Tag as string) == null && timer.IsEnabled, "Typing a colour did not clear the inherited look or queue a save.");
+            shownColor.Text = "#006064";
+            Check((shownColor.Tag as string) == "inherited", "Typing the inherited colour back did not restore the inherited look.");
+            timer.Stop();
+            shownColor.Text = "";
+            Invoke(editorType.GetMethod("RestorePillColorDisplay", Members)!, editor);
+            Check(shownColor.Text == "#006064" && (shownColor.Tag as string) == "inherited", "A cleared colour box did not go back to showing the inherited colour.");
+            timer.Stop();
             long revision = Property<long>(c.Call(store, "ReadSolution", solution), "Revision");
             int before = notifications;
             key.SelectedIndex = 1;
@@ -1125,6 +1320,11 @@ internal static class SettingsRegressionTests
                 "A successful unrelated save hid invalid-colour fallback or replaced the previous colour.");
             color.Text = oldColor ?? "";
             Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            VerifyPillColorPreview(editor);
+            Invoke(editorType.GetMethod("FlushPendingSave", Members)!, editor);
+            Check(Context.Value<string?>(c.Call(store, "ReadGlobal"), "PillColor") == oldColor &&
+                Context.Value<int?>(c.Call(store, "ReadGlobal"), "PillTransparency") == 50,
+                "Preview refresh or restoring its controls changed the saved pill appearance.");
             string validGlobal = File.ReadAllText(f.Global);
             File.WriteAllText(f.Global, "<broken-settings>");
             int errorsBeforeLoad = errors.Count;
@@ -1532,6 +1732,16 @@ internal static class SettingsRegressionTests
         Check(File.ReadAllText(f.Global).Contains("bringForward=\"false\""), "Saving another value dropped the bring-forward off switch.");
         c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "BringForward"));
         Check(!File.ReadAllText(f.Global).Contains("bringForward"), "Clearing the bring-forward choice left the attribute behind.");
+        // The extension switches its voice features on by itself; only voiceFeatures="false" in the global file turns that off (no Settings entry).
+        File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' rate='5'/>");
+        Check(Context.Value<bool?>(c.Call(store, "ReadGlobal"), "VoiceFeatures") == null, "Voice features were set in a profile that never chose it.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(voiceFeatures: false), "VoiceFeatures"));
+        Check(File.ReadAllText(f.Global).Contains("voiceFeatures=\"false\"") && Context.Value<bool?>(c.Call(store, "ReadGlobal"), "VoiceFeatures") == false &&
+            Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 5, "The voice-features off switch was not saved and read back beside the other values.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(volume: 45), "Volume"));
+        Check(File.ReadAllText(f.Global).Contains("voiceFeatures=\"false\""), "Saving another value dropped the voice-features off switch.");
+        c.Call(store, "UpdateGlobal", c.Patch(c.Values(), "VoiceFeatures"));
+        Check(!File.ReadAllText(f.Global).Contains("voiceFeatures"), "Clearing the voice-features choice left the attribute behind.");
         // A profile saved by an older build may still carry the removed reading-mode attribute: it loads, is ignored, and is dropped on the next save.
         File.WriteAllText(f.Global, "<voiceSettings version='1' revision='1' concise='true' rate='3'/>");
         Check(Context.Value<int?>(c.Call(store, "ReadGlobal"), "Rate") == 3, "A profile with the removed reading-mode attribute did not load.");
@@ -1716,7 +1926,7 @@ internal static class SettingsRegressionTests
             foreach (string? dll in args.Length == 2 ? new string?[] { null, args[1] } : new string?[] { null })
             {
                 var c = new Context(dll);
-                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyMeetingAudio(c); VerifyHoldKey(c); Context.VerifyMicMode(c); Context.VerifyAutoSend(c); Context.VerifyLivePreview(c); Context.VerifyRecordLimit(c); Context.VerifyRecordingSource(c); VerifyQueuePolicy(c); VerifyQueueRuntime(c); VerifyNativeSolutionRuntime(c); VerifyHoldKeyEditor(c); VerifyMicModeEditor(c); VerifyTabOrderEditor(c); VerifyQueuePolicyEditor(c); VerifySpeakerEnableEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
+                VerifyPreviewSettings(c); VerifyIdentity(c); VerifyValues(c); VerifyMeetingAudio(c); VerifyHoldKey(c); Context.VerifyMicMode(c); Context.VerifyAutoSend(c); Context.VerifyLivePreview(c); Context.VerifyRecordLimit(c); Context.VerifyRecordingSource(c); VerifyQueuePolicy(c); VerifyQueueRuntime(c); VerifyNativeSolutionRuntime(c); VerifyHoldKeyEditor(c); VerifyPillColorPicker(c); VerifyMicModeEditor(c); VerifyTabOrderEditor(c); VerifyQueuePolicyEditor(c); VerifySpeakerEnableEditor(c); VerifyStore(c); VerifyWatch(c); VerifyProcesses(c);
             }
             Console.WriteLine("PASS: " + assertions + " scoped-settings assertions; isolated files/processes, no VS/audio or production preferences.");
             return 0;

@@ -8,7 +8,7 @@ the pair chosen in Settings and dictation is off until both are chosen; nothing 
 ExpStartupSeconds, optional paired SettingsRoot/PreferencePath for isolated voice preferences.
 Modifies: Starts Exp (existing preferences unless private paths are supplied), the external controller and optionally the watcher,
 and sets launch-only environment variables for those children. No installation, no main-instance VS, no Send.
-Microphone: OFF unless -EnableMic is passed, which is the explicit live-test start. Even then nothing records at
+Microphone: OFF unless -EnableMic or -PackageController is passed. Even then nothing records at
 launch: the controller opens the default microphone ONLY while the in-chat Mic button/hold key is actively
 recording (VSCOPILOTCHATVOICE_CAPTURE_HW=1 is set for that child only). Auto-read completion is heuristic UIA.
 #>
@@ -24,6 +24,8 @@ param(
     [string]$EngineArguments = '-bs 8 -bo 8 -mc 0',
     [switch]$AutoRead,
     [switch]$EnableMic,
+    # The extension starts and stops the controller itself (from its own Controller folder, while the chat toolbar is shown); this script then starts none.
+    [switch]$PackageController,
     [switch]$NoInsert,
     [ValidateRange(10, 300)][int]$ExpStartupSeconds = 90,
     [string]$SettingsRoot,
@@ -63,12 +65,15 @@ Get-ChildItem Env: | Where-Object { $_.Name.StartsWith('VSCOPILOTCHATVOICE_') } 
 Remove-Item Env:DOTNET_ROOT -ErrorAction SilentlyContinue
 $env:VSCOPILOTCHATVOICE_READER_PREVIEW = '1'
 $env:VSCOPILOTCHATVOICE_EXPLICIT_REPLIES = '1'
+# This script starts the controller itself (-EnableMic): the extension must not also start one for this Visual Studio.
+if ($EnableMic -and -not $PackageController) { $env:VSCOPILOTCHATVOICE_NO_CONTROLLER = '1' }
+$env:VSCOPILOTCHATVOICE_INPUT_CAPTURE = if ($EnableMic -or $PackageController) { '1' } else { '0' }
+if ($NoInsert) { $env:VSCOPILOTCHATVOICE_INPUT_INSERT = '0' }
 $env:VSCOPILOTCHATVOICE_METADATA_POC = '1'
 if ($SettingsRoot) {
     $env:VSCOPILOTCHATVOICE_SETTINGS_ROOT = $SettingsRoot
     $env:VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH = $PreferencePath
 }
-if ($EnableMic) { $env:VSCOPILOTCHATVOICE_INPUT_CAPTURE = '1' }
 $runDir = Join-Path $env:TEMP ('vcv-session-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 New-Item -ItemType Directory -Path $runDir | Out-Null
 Write-Output "Diagnostics folder: $runDir (Exp activity log, controller output)"
@@ -80,7 +85,7 @@ Get-ChildItem Env: | Where-Object { $_.Name.StartsWith('VSCOPILOTCHATVOICE_') } 
 Write-Output "Exp started: PID $($exp.Id), window '$($exp.MainWindowTitle)'"
 
 $result = [ordered]@{ RunDirectory = $runDir; ExpPid = $exp.Id; ControllerPid = $null; WatcherPid = $null }
-if ($EnableMic) {
+if ($EnableMic -and -not $PackageController) {
     $env:VSCOPILOTCHATVOICE_CAPTURE_HW = '1'
     $env:VSCOPILOTCHATVOICE_INPUT_CAPTURE = '1'
     $env:VSCOPILOTCHATVOICE_METADATA_POC = '1'

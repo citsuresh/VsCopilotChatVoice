@@ -114,6 +114,7 @@ internal static class Program
                 trace: message => { try { Console.Error.WriteLine("Pill host: " + message + "."); } catch (Exception) { } });
 
             Dispatcher dispatcher = Dispatcher.CurrentDispatcher;
+            bool controllerStyle = false;
             void Finish(int code)
             {
                 if (exitCode == 0) exitCode = code;
@@ -153,6 +154,7 @@ internal static class Program
                     dispatcher.BeginInvoke(new Action(() =>
                     {
                         if (!PillHostProtocol.TryParse(current, out PillHostCommand command)) return;
+                        if (captureLifecycle && command.Kind == PillHostCommandKind.Style) controllerStyle = true;
                         bool running = PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, v => Volatile.Write(ref level, v), SystemHighContrast, captureLifecycle);
                         if (controller.Current.IsVisible)
                         {
@@ -183,6 +185,8 @@ internal static class Program
                         if (styles.TryPoll(out string styleLine))
                             dispatcher.BeginInvoke(new Action(() =>
                             {
+                                // The owning VS resolves all scopes, including temporary Window overrides. Its style wins over disk polling.
+                                if (controllerStyle) return;
                                 if (!PillHostProtocol.TryParse(styleLine, out PillHostCommand command)) return;
                                 PillHostProtocol.Dispatch(controller, command, clock.ElapsedMilliseconds, null, SystemHighContrast);
                                 if (controller.Faulted) Finish(2);

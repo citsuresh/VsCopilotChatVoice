@@ -37,6 +37,18 @@ internal sealed class RecoveryView
     internal bool TextMayBeInDraft { get; }
 }
 
+internal sealed class RecoveryRetryResult
+{
+    internal RecoveryRetryResult(string? failure, bool textMayBeInDraft = false)
+    {
+        Failure = failure;
+        TextMayBeInDraft = textMayBeInDraft;
+    }
+
+    internal string? Failure { get; }
+    internal bool TextMayBeInDraft { get; }
+}
+
 internal sealed class CommitNotice
 {
     internal CommitNotice(Guid requestId, CommitOutcome outcome, string reason, string message, int noticeSeconds,
@@ -81,6 +93,24 @@ internal static class CommitMessages
 
     internal static string Describe(string reason) => Lookup(reason) ?? Fallback;
 
+    // Why "Try inserting again" did not work, in plain words and without any transcript text.
+    internal static string DescribeRetryFailure(string reason)
+    {
+        string why;
+        switch (reason)
+        {
+            case "ForegroundChanged": why = "Visual Studio could not be brought to the front"; break;
+            case "NotFocused":
+            case "FocusLost": why = "the chat box could not be given focus"; break;
+            case "DraftChanged":
+            case "RevisionChanged": why = "the chat draft changed"; break;
+            case "ChatBusy": case "TargetBusy": why = "the chat is busy"; break;
+            case "ElementNotFound": case "OriginUnavailable": case "OriginChanged": case "OriginMismatch": why = "the chat could not be found"; break;
+            default: why = "the chat could not be written to"; break;
+        }
+        return "Trying again did not work: " + why + ". Nothing was inserted and the transcript is kept.";
+    }
+
     private static string? Lookup(string reason)
     {
         switch (reason)
@@ -118,6 +148,8 @@ internal static class CommitMessages
             case "CancelledBeforeCommit": return "Recording cancelled.";
             case OriginMismatch: return "This transcript belongs to another chat and was refused.";
             case RecoveryDismissed: return "The kept transcript was discarded.";
+            case "RecoveryRetried": return "The transcript was inserted into the draft. Review it and send when ready.";
+            case "RetryFailed": return "Trying again did not work, and nothing was inserted. The transcript is kept.";
             case CancelIgnored: return "Nothing to cancel; the request was already handled.";
             default: return null;
         }
@@ -178,6 +210,32 @@ internal sealed class ChatCommitSession
             return Notice(Guid.Empty, CommitOutcome.Discarded, CommitMessages.RecoveryDismissed, GuardedCommitPolicy.CancelNoticeSeconds, false, false);
         }
         return Notice(Guid.Empty, CommitOutcome.Refused, "NothingToRecover", GuardedCommitPolicy.ErrorNoticeSeconds, false, false);
+    }
+
+    // "Try inserting again" worked: the text is in the draft now, so the retained copy is released (it is not discarded unread: it was inserted).
+    internal CommitNotice RetryInserted(Guid requestId)
+    {
+        if (!policy.HasRecovery || policy.RecoveryRequestId != requestId)
+            return Notice(requestId, CommitOutcome.Refused, CommitMessages.AlreadyDecided, GuardedCommitPolicy.ErrorNoticeSeconds, false, false);
+        if (policy.ClearRecovery())
+        {
+            ResetRecovery();
+            return Notice(requestId, CommitOutcome.Inserted, "RecoveryRetried", GuardedCommitPolicy.CancelNoticeSeconds, false, false);
+        }
+        return Notice(Guid.Empty, CommitOutcome.Refused, "NothingToRecover", GuardedCommitPolicy.ErrorNoticeSeconds, false, false);
+    }
+
+    // "Try inserting again" did not work: the text stays retained and the notice says why (the reason is a code, never text).
+    internal CommitNotice RetryFailed(Guid requestId, string reason, bool textMayBeInDraft)
+    {
+        if (!policy.HasRecovery || policy.RecoveryRequestId != requestId)
+            return Notice(requestId, CommitOutcome.Refused, CommitMessages.AlreadyDecided, GuardedCommitPolicy.ErrorNoticeSeconds, false, false);
+        recoveryMayBeInDraft |= textMayBeInDraft;
+        recoveryReason = recoveryMayBeInDraft ? "InsertUnverified" : "RetryFailed";
+        RecoveryView view = BuildView();
+        string message = recoveryMayBeInDraft ? CommitMessages.Describe("InsertUnverified") : CommitMessages.DescribeRetryFailure(reason);
+        return new CommitNotice(view.RequestId, CommitOutcome.Refused, "RetryFailed", message,
+            GuardedCommitPolicy.ErrorNoticeSeconds, recoveryMayBeInDraft, false, view);
     }
 
     // Cancelling the request that owns the retained text is an explicit dismissal; any other id is a plain cancel

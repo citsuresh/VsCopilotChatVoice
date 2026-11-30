@@ -70,7 +70,7 @@ internal sealed class RecoveryActionController
                 notice = new CommitNotice(notice.RequestId, notice.Outcome, notice.Reason,
                     notice.Message + " Clipboard refusal: " + clipboard.LastReason + ".", notice.NoticeSeconds,
                     notice.TextMayBeInDraft, notice.IsDuplicate, notice.View);
-            surface.Present(new RecoveryPresentation(presentation.View, notice, presentation.Copy, presentation.Dismiss));
+            surface.Present(new RecoveryPresentation(presentation.View, notice, presentation.Copy, presentation.Dismiss, presentation.Retry));
         }
     }
 }

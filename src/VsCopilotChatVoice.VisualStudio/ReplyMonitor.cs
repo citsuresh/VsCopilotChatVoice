@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using Microsoft.VisualStudio.Shell;
 using Microsoft.VisualStudio.Threading;
@@ -17,7 +18,7 @@ namespace VsCopilotChatVoice.VisualStudio;
 
 // Watches the Copilot Chat transcript from inside Visual Studio while read aloud is on, and hands each newly finished reply to the Reader
 // through the same admission path an explicitly delivered reply takes. It reads the WPF tree directly (no UI Automation client, no
-// helper process, no keys or clicks), looks once a second, and offers a reply only after it has been finished and unchanged on two
+// helper process, no keys or clicks), looks every 300 ms, and offers a reply only after it has been finished and unchanged on three
 // consecutive looks. Whatever reply is on screen when watching starts is never read. Replies are offered once; if the chat is still
 // responding when the reply is handed over, it is offered again on a later look. UI thread only.
 internal sealed class ReplyMonitor : IDisposable
@@ -33,6 +34,7 @@ internal sealed class ReplyMonitor : IDisposable
     // can appear while the reply text is still filling in (a look saw 76 characters and one second later 273), and delivery also checks
     // that the chat is no longer responding.
     private readonly ReplyCompletionTracker tracker = new ReplyCompletionTracker(3);
+    private readonly ChatTranscriptBuffer transcript = new ChatTranscriptBuffer();
     private DispatcherTimer? timer;
     private FrameworkElement? chat;
     private DateTime lastDiscovery = DateTime.MinValue;
@@ -85,6 +87,7 @@ internal sealed class ReplyMonitor : IDisposable
         if (enabled && timer == null)
         {
             needBaseline = true;
+            transcript.Reset();
             observedList = null; observedContext = null; settleKey = null; settleCount = 0; sawResponding = false; observationRequestedFor = null;
             lastSummary = string.Empty;
             chat = null;
@@ -99,6 +102,7 @@ internal sealed class ReplyMonitor : IDisposable
     private void Stop()
     {
         EndStream("monitor stopped");
+        transcript.Reset();
         DispatcherTimer? old = timer;
         timer = null; chat = null;
         if (old == null) return;
@@ -125,19 +129,16 @@ internal sealed class ReplyMonitor : IDisposable
         {
             FrameworkElement? list = FindChat();
             if (list == null) return;
-            var items = ChatTranscriptReader.ReadTail(list, out int totalRows);
-            ChatReplySnapshot? snapshot = ChatTranscriptAnalyzer.LastReply(items);
-            string summary = "rows=" + totalRows + " tail=" + items.Count + " named=" + items.Count(item => item.Name.Length != 0) +
-                (snapshot == null ? " no-assistant-turn" : " reply bodies=" + snapshot.BodyCount + " tools=" + snapshot.ToolItems + " footer=" + snapshot.HasFooter +
-                    " later=" + snapshot.LaterTurns + " chars=" + snapshot.Text.Length);
-            if (summary != lastSummary) { lastSummary = summary; log("reply monitor sees " + summary); }
             if (!ReferenceEquals(list, observedList) || !ReferenceEquals(list.DataContext, observedContext))
             {
                 if (observedList != null) log("reply monitor: the chat was switched; replies already shown in it are not read");
                 EndStream("chat switched");
+                transcript.Reset();
                 observedList = list; observedContext = list.DataContext;
                 needBaseline = true; settleKey = null; settleCount = 0; sawResponding = false;
             }
+            var items = ChatTranscriptReader.ReadTail(list, out int totalRows);
+            ChatReplySnapshot? snapshot = transcript.Observe(items, DateTime.UtcNow);
             // Attach the chat's responding observation once per chat; it is read synchronously on every look afterwards.
             if (!ReferenceEquals(observationRequestedFor, list))
             {
@@ -146,6 +147,16 @@ internal sealed class ReplyMonitor : IDisposable
                     .FileAndForget("vscopilotchatvoice/reply-monitor-observe");
             }
             bool? responding = delivery.IsResponding(list);
+            string summary = "rows=" + totalRows + " tail=" + items.Count + " named=" + items.Count(item => item.Name.Length != 0) +
+                (snapshot == null ? " no-assistant-turn" : " reply bodies=" + snapshot.BodyCount + " tools=" + snapshot.ToolItems + " footer=" + snapshot.HasFooter +
+                    " later=" + snapshot.LaterTurns + " chars=" + snapshot.Text.Length) + " source=" + transcript.Status +
+                " logical=" + (list is ItemsControl control ? control.Items.Count : -1) +
+                " rawBodies=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer)) +
+                " rawTools=" + items.Count(item => item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) +
+                " rawFooters=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.LikeButton)) + " " + transcript.RecoveryDetail +
+                " responding=" + (responding.HasValue ? responding.Value.ToString() : "Unknown") + " baseline=" + needBaseline + " saw=" + sawResponding +
+                " stream=" + (streamId != null) + " mismatch=" + streamMismatch + " failed=" + streamFailed + " sent=" + streamSent.Count;
+            if (summary != lastSummary) { lastSummary = summary; log("reply monitor sees " + summary); }
             if (needBaseline)
             {
                 tracker.Baseline(snapshot);
@@ -162,6 +173,13 @@ internal sealed class ReplyMonitor : IDisposable
                 return;
             }
             if (responding == true) sawResponding = true;
+            if (snapshot == null && streamId != null && !streamMismatch && transcript.ExtractionExpired(DateTime.UtcNow))
+            {
+                streamMismatch = true;
+                streams.Close(streamId);
+                log("reply monitor stopped streaming: transcript identity was unavailable for " + ChatTranscriptBuffer.ExtractionLossLimit.TotalSeconds +
+                    " s; the stream is incomplete and unread text is not guessed");
+            }
             if (snapshot != null && snapshot.LaterTurns > 0)
             {
                 // A newer question: whatever was streaming has ended, and the next reply may be streamed.

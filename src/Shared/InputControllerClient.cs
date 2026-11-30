@@ -30,6 +30,7 @@ internal sealed class InputControllerClient : IDisposable
     private volatile bool connected;
     private bool windowMetadata;
     private bool levels;
+    internal bool SupportsPillStyle { get; private set; }
     private long levelGeneration;
     private readonly object pendingLock = new object();
     private readonly Dictionary<(InputMessageKind, long), long> awaiting = new Dictionary<(InputMessageKind, long), long>();
@@ -63,11 +64,12 @@ internal sealed class InputControllerClient : IDisposable
                 handshake.CancelAfter(TimeSpan.FromSeconds(5));
                 InputMessage hello = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
                 if (!(captureBackend ? hello.Kind == InputMessageKind.CaptureBackend || hello.Kind == InputMessageKind.CaptureWindowMetadata ||
-                    hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels :
+                    hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels || hello.Kind == InputMessageKind.CaptureWindowLevelsStyle :
                     hello.Kind == InputMessageKind.Offline) || hello.Peer != server)
                     throw new InvalidDataException(captureBackend ? "An explicit capture input controller is required." : "An explicit offline input controller is required.");
-                windowMetadata = hello.Kind == InputMessageKind.CaptureWindowMetadata || hello.Kind == InputMessageKind.CaptureWindowLevels;
-                levels = hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels;
+                SupportsPillStyle = hello.Kind == InputMessageKind.CaptureWindowLevelsStyle;
+                windowMetadata = hello.Kind == InputMessageKind.CaptureWindowMetadata || hello.Kind == InputMessageKind.CaptureWindowLevels || SupportsPillStyle;
+                levels = hello.Kind == InputMessageKind.CaptureLevels || hello.Kind == InputMessageKind.CaptureWindowLevels || SupportsPillStyle;
                 await InputControllerProtocol.WriteAsync(current, new InputMessage(levels ? InputMessageKind.BindLevels : InputMessageKind.Bind, Session, 0, owner), handshake.Token).ConfigureAwait(false);
                 InputMessage bound = await InputControllerProtocol.ReadAsync(current, handshake.Token).ConfigureAwait(false);
                 if (bound.Kind != InputMessageKind.Bound || bound.Session != Session || bound.Peer != server)
@@ -213,6 +215,29 @@ internal sealed class InputControllerClient : IDisposable
     }
 
     internal const int StartAnswerSeconds = 25;
+
+    internal async Task SendPillStyleAsync(InputPillStyle style)
+    {
+        if (style == null) throw new ArgumentNullException(nameof(style));
+        if (!SupportsPillStyle) throw new InvalidOperationException("The input controller does not support live pill appearance.");
+        if (Interlocked.Increment(ref pendingWrites) > 16)
+        {
+            Interlocked.Decrement(ref pendingWrites);
+            throw new InvalidOperationException("Input controller command queue is full.");
+        }
+        try
+        {
+            await writer.WaitAsync(lifetime.Token).ConfigureAwait(false);
+            try
+            {
+                NamedPipeClientStream current = pipe ?? throw new IOException("Input controller unavailable.");
+                if (!Connected) throw new IOException("Input controller unavailable.");
+                await InputControllerProtocol.WriteAsync(current, new InputMessage(InputMessageKind.PillStyle, Session, 0, owner, null, pillStyle: style), lifetime.Token).ConfigureAwait(false);
+            }
+            finally { writer.Release(); }
+        }
+        finally { Interlocked.Decrement(ref pendingWrites); }
+    }
 
     private void SetResponseDeadline()
     {

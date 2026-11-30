@@ -81,20 +81,26 @@ internal static class CaptureControllerServer
         CancellationToken cancel, Action ready, Action<Exception> failed, CapturePill? pill = null,
         TimeSpan minimumDuration = default, Action<string>? trace = null, ICaptureInsertion? insertion = null,
         Func<int, bool, RecordingOperation>? configuredRecordingFactory = null, Action? limitSignal = null, Func<long, bool>? isForeground = null, Func<TranscriptionRunner?>? engineProvider = null,
-        Func<long, bool, Task<bool>>? bringForward = null, ForegroundAccess.KeyboardQuiet? keyboard = null)
+        Func<long, bool, Task<bool>>? bringForward = null, ForegroundAccess.KeyboardQuiet? keyboard = null, ControllerActivity? activity = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         using var connection = new InputControllerConnection(owner);
-        await connection.BindAsync(pill == null && insertion == null ? InputMessageKind.CaptureLevels : InputMessageKind.CaptureWindowLevels,
+        await connection.BindAsync(pill != null ? InputMessageKind.CaptureWindowLevelsStyle : insertion != null ? InputMessageKind.CaptureWindowLevels : InputMessageKind.CaptureLevels,
             lifetime.Token, ready).ConfigureAwait(false);
         pill?.Prewarm();
         Request? active = null;
         long last = 0;
+        if (activity != null) activity.IsBusy = () => active != null && !active.Completion.IsCompleted;
         try
         {
             while (!lifetime.IsCancellationRequested)
             {
                 InputMessage command = await connection.ReadAsync(lifetime.Token).ConfigureAwait(false);
+                if (command.Kind == InputMessageKind.PillStyle)
+                {
+                    pill?.SetStyle(command.PillStyle!);
+                    continue;
+                }
                 if (active != null && (active.Retired || active.Completion.IsCompleted))
                 {
                     await active.Completion.ConfigureAwait(false);
@@ -103,46 +109,51 @@ internal static class CaptureControllerServer
                 }
                 if (command.Kind == InputMessageKind.Start && active == null && command.Generation > last)
                 {
-                    last = command.Generation;
-                    // The user's engine and model (Settings) must be valid at the moment of the start; otherwise nothing starts, and the pill says why.
-                    TranscriptionRunner? runner = engineProvider != null ? engineProvider() : engine;
-                    if (runner == null)
+                    if (activity != null && !activity.TryBeginStart()) return;
+                    try
                     {
+                        last = command.Generation;
+                        // The user's engine and model (Settings) must be valid at the moment of the start; otherwise nothing starts, and the pill says why.
+                        TranscriptionRunner? runner = engineProvider != null ? engineProvider() : engine;
+                        if (runner == null)
+                        {
+                            pill?.Begin(command.WindowHandle);
+                            pill?.Fail(PillFailure.NotConfigured);
+                            trace?.Invoke("capture-refused generation=" + last + " reason=TranscriptionNotSetUp");
+                            await connection.SendAsync(InputMessageKind.Failed, last, lifetime.Token).ConfigureAwait(false);
+                            continue;
+                        }
+                        bool prepared = true, pendingRecovery = false;
+                        // Show the pill at once: preparing the chat can take seconds, and a pill that only appears afterwards looks like a
+                        // flash (or nothing) when the start is abandoned. Any failure below is then shown on it.
                         pill?.Begin(command.WindowHandle);
-                        pill?.Fail(PillFailure.NotConfigured);
-                        trace?.Invoke("capture-refused generation=" + last + " reason=TranscriptionNotSetUp");
-                        await connection.SendAsync(InputMessageKind.Failed, last, lifetime.Token).ConfigureAwait(false);
-                        continue;
+                        if (insertion != null)
+                        {
+                            var prepareClock = Stopwatch.StartNew();
+                            try { prepared = await insertion.PrepareAsync(last, command.WindowHandle, command.AutoSend, lifetime.Token).ConfigureAwait(false); pendingRecovery = !prepared; }
+                            catch (Exception error) when (error is IOException || error is InvalidOperationException || error is UiaProviderException)
+                            { failed(error); prepared = false; }
+                            // Content-free timing so a slow start can be attributed (the owner waits a bounded time for Ready).
+                            trace?.Invoke("capture-prepare generation=" + last + " ms=" + prepareClock.ElapsedMilliseconds + " prepared=" + prepared);
+                        }
+                        if (!prepared)
+                        {
+                            // A transcript from an earlier failed insertion is still waiting for Copy or Dismiss; say so instead of ignoring the press silently.
+                            pill?.Fail(pendingRecovery ? PillFailure.RecoveryPending : PillFailure.StartFailed);
+                            await connection.SendAsync(InputMessageKind.Failed, last, lifetime.Token).ConfigureAwait(false);
+                            continue;
+                        }
+                        // The user's maximum recording length (10..300 s) arrives with Start; without one the controller's default applies.
+                        RecordingOperation operation = (command.RecordSeconds > 0 || command.ComputerAudio) && configuredRecordingFactory != null
+                            ? configuredRecordingFactory(command.RecordSeconds, command.ComputerAudio) : recordingFactory();
+                        active = new Request(last, operation, lifetime.Token) { WindowHandle = command.WindowHandle ?? 0 };
+                        // Opt-in live transcript: only with a pill to show it on. The recording keeps an in-memory copy for interim passes.
+                        if (command.LivePreview && pill != null) active.Recording.Live = new LiveAudioBuffer(active.Recording.MaximumBytes);
+                        trace?.Invoke("capture-start generation=" + last + " livePreview=" + (active.Recording.Live != null) + " autoSend=" + command.AutoSend +
+                            " source=" + (command.ComputerAudio ? "computer-audio" : "microphone") + " limitSeconds=" + (command.RecordSeconds > 0 ? command.RecordSeconds.ToString() : "default") + " window=" + (command.WindowHandle.HasValue ? "yes" : "no"));
+                        active.Completion = ExecuteAsync(active, connection, runner, lifetime.Token, failed, pill, minimumDuration, trace, insertion, limitSignal, isForeground, bringForward, keyboard);
                     }
-                    bool prepared = true, pendingRecovery = false;
-                    // Show the pill at once: preparing the chat can take seconds, and a pill that only appears afterwards looks like a
-                    // flash (or nothing) when the start is abandoned. Any failure below is then shown on it.
-                    pill?.Begin(command.WindowHandle);
-                    if (insertion != null)
-                    {
-                        var prepareClock = Stopwatch.StartNew();
-                        try { prepared = await insertion.PrepareAsync(last, command.WindowHandle, command.AutoSend, lifetime.Token).ConfigureAwait(false); pendingRecovery = !prepared; }
-                        catch (Exception error) when (error is IOException || error is InvalidOperationException || error is UiaProviderException)
-                        { failed(error); prepared = false; }
-                        // Content-free timing so a slow start can be attributed (the owner waits a bounded time for Ready).
-                        trace?.Invoke("capture-prepare generation=" + last + " ms=" + prepareClock.ElapsedMilliseconds + " prepared=" + prepared);
-                    }
-                    if (!prepared)
-                    {
-                        // A transcript from an earlier failed insertion is still waiting for Copy or Dismiss; say so instead of ignoring the press silently.
-                        pill?.Fail(pendingRecovery ? PillFailure.RecoveryPending : PillFailure.StartFailed);
-                        await connection.SendAsync(InputMessageKind.Failed, last, lifetime.Token).ConfigureAwait(false);
-                        continue;
-                    }
-                    // The user's maximum recording length (10..300 s) arrives with Start; without one the controller's default applies.
-                    RecordingOperation operation = (command.RecordSeconds > 0 || command.ComputerAudio) && configuredRecordingFactory != null
-                        ? configuredRecordingFactory(command.RecordSeconds, command.ComputerAudio) : recordingFactory();
-                    active = new Request(last, operation, lifetime.Token) { WindowHandle = command.WindowHandle ?? 0 };
-                    // Opt-in live transcript: only with a pill to show it on. The recording keeps an in-memory copy for interim passes.
-                    if (command.LivePreview && pill != null) active.Recording.Live = new LiveAudioBuffer(active.Recording.MaximumBytes);
-                    trace?.Invoke("capture-start generation=" + last + " livePreview=" + (active.Recording.Live != null) + " autoSend=" + command.AutoSend +
-                        " source=" + (command.ComputerAudio ? "computer-audio" : "microphone") + " limitSeconds=" + (command.RecordSeconds > 0 ? command.RecordSeconds.ToString() : "default") + " window=" + (command.WindowHandle.HasValue ? "yes" : "no"));
-                    active.Completion = ExecuteAsync(active, connection, runner, lifetime.Token, failed, pill, minimumDuration, trace, insertion, limitSignal, isForeground, bringForward, keyboard);
+                    finally { activity?.EndStart(); }
                 }
                 else if (active != null && command.Generation == active.Generation && command.Kind == InputMessageKind.Stop && active.StopOnce())
                 { connection.EndLevels(active.Generation); continue; }
@@ -153,6 +164,7 @@ internal static class CaptureControllerServer
         }
         finally
         {
+            if (activity != null) activity.IsBusy = null;
             lifetime.Cancel();
             pill?.Dispose();
             if (active != null)
@@ -307,5 +319,52 @@ internal static class CaptureControllerServer
         else pill?.Fail(pillFailure == PillFailure.None ? PillFailure.WorkerFailure : pillFailure); // None (a successful transcription) must never reach Fail, or the pill stays on "Transcribing".
         request.Retired = true;
         if (!lifetime.IsCancellationRequested) await connection.SendAsync(terminal, request.Generation, lifetime).ConfigureAwait(false);
+    }
+}
+
+// Whether the controller has work it must not lose: a recording, transcription or insertion in progress, or a failed insertion whose text is
+// held for the person's Copy or Dismiss. Used to stop the controller only when it is idle after the extension asks it to (the chat is gone).
+internal sealed class ControllerActivity
+{
+    private readonly object admission = new object();
+    private bool preparing, stopping;
+    private long version;
+    internal Func<bool>? IsBusy { get; set; }
+    internal Func<Task<bool>>? HasPendingWork { get; set; }
+
+    internal bool TryBeginStart()
+    {
+        lock (admission)
+        {
+            if (stopping) return false;
+            preparing = true;
+            version++;
+            return true;
+        }
+    }
+
+    internal void EndStart()
+    {
+        lock (admission) preparing = false;
+    }
+
+    internal async Task<bool> TryStopAsync(Func<bool> stopRequested, Action stop)
+    {
+        long observed;
+        lock (admission)
+        {
+            if (stopping || !stopRequested() || preparing || IsBusy?.Invoke() == true) return false;
+            observed = version;
+        }
+        Func<Task<bool>>? pending = HasPendingWork;
+        if (pending != null && await pending().ConfigureAwait(false)) return false;
+        lock (admission)
+        {
+            // A start may have prepared and finished while the dispatcher checked recovery; its result is stale even if idle again.
+            if (stopping || observed != version || !stopRequested() || preparing || IsBusy?.Invoke() == true) return false;
+            stopping = true;
+            stop();
+            return true;
+        }
     }
 }

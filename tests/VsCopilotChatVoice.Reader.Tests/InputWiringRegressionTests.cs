@@ -48,10 +48,10 @@ internal static class InputWiringRegressionTests
         foreach (InputMessageKind kind in Enum.GetValues(typeof(InputMessageKind)))
         {
             bool capability = kind == InputMessageKind.Offline || kind == InputMessageKind.CaptureBackend || kind == InputMessageKind.CaptureWindowMetadata ||
-                kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels;
-            bool handshake = capability || kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound;
+                kind == InputMessageKind.CaptureLevels || kind == InputMessageKind.CaptureWindowLevels || kind == InputMessageKind.CaptureWindowLevelsStyle;
+            bool handshake = capability || kind == InputMessageKind.Bind || kind == InputMessageKind.BindLevels || kind == InputMessageKind.Bound || kind == InputMessageKind.PillStyle;
             var original = new InputMessage(kind, capability ? Guid.Empty : session, handshake ? 0 : 9, 123, null,
-                kind == InputMessageKind.Level ? 650 : (int?)null);
+                kind == InputMessageKind.Level ? 650 : (int?)null, pillStyle: kind == InputMessageKind.PillStyle ? new InputPillStyle("#FF8040", 30) : null);
             string line = InputControllerProtocol.Format(original);
             InputMessage copy = InputControllerProtocol.Parse(line);
             Check(copy.Kind == kind && copy.Session == original.Session && copy.Generation == original.Generation && copy.Peer == 123 && copy.Level == original.Level,

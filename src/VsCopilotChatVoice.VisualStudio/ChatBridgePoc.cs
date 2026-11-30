@@ -39,10 +39,7 @@ internal sealed class ChatBridgePoc : IDisposable
     {
 #if DEBUG
         string[] args = Environment.GetCommandLineArgs();
-        return Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_BRIDGE_POC") == "1" &&
-            Enumerable.Range(0, Math.Max(0, args.Length - 1)).Any(index =>
-                string.Equals(args[index], "/RootSuffix", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(args[index + 1], "Exp", StringComparison.OrdinalIgnoreCase));
+        return Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_BRIDGE_POC") == "1" && DebugInstanceGate.IsAllowed(args);
 #else
         return false;
 #endif

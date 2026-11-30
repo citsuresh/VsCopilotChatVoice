@@ -434,6 +434,126 @@ internal static class InputInsertionCoordinatorRegressionTests
         }
     }
 
+    private static void RetryCases()
+    {
+        foreach (bool autoSend in new[] { false, true })
+        using (var world = new World(autoSend: autoSend))
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => true, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available,
+                "A failed first insertion did not retain the transcript for retry.");
+            Action retry = world.Surfaces.Last!.Last!.Retry!;
+            Check(retry != null && !world.Coordinator.Recovery.TextMayBeInDraft, "A safe recovery did not offer retry.");
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            retry!();
+            Check(world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available && world.Surfaces.Last.Last!.Retry == null,
+                "A successful retry did not insert exactly the kept transcript and release recovery.");
+            Check(world.Rig.Send.Invokes == 0 && world.Surfaces.Calls == 1 && world.RecoveryClipboard.Sets == 0,
+                "A retry sent, copied automatically or opened another recovery surface.");
+            int keys = world.Keys.Sent.Count;
+            retry!();
+            Check(world.Keys.Sent.Count == keys && world.Surfaces.Last.Last!.Notice!.Reason == CommitMessages.AlreadyDecided,
+                "A stale successful retry inserted twice.");
+        }
+
+        var refusals = new (string Name, Action<World> Change)[]
+        {
+            ("other-chat", w => w.Resolver.Metadata.Epoch = Guid.NewGuid()),
+            ("other-instance", w => w.Resolver.Instance = Guid.NewGuid()),
+            ("changed-draft", w => { w.Resolver.Metadata.Revision++; w.Rig.Input.Text = "SYNTHETIC-NEW-DRAFT"; }),
+            ("missing", w => w.Resolver.Missing = true),
+            ("untrusted", w => w.Resolver.Metadata.Trusted = false),
+            ("window-gone", w => w.Rig.Desktop.Owners.Clear()),
+            ("clipboard-busy", w => w.PasteClipboard.Status = UiaClipboardSaveStatus.Busy),
+        };
+        foreach (var item in refusals)
+        using (var world = new World())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => true, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None), "Retry fixture unexpectedly inserted.");
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            item.Change(world);
+            string before = world.Rig.Input.Text;
+            world.Surfaces.Last!.Last!.Retry!();
+            Check(world.Rig.Input.Text == before && world.Coordinator.Recovery.Transcript == Payload && world.Surfaces.Calls == 1,
+                "A refused retry changed a draft or lost the original transcript: " + item.Name);
+            Check(world.Surfaces.Last.Last!.Notice!.Reason == "RetryFailed" && world.Surfaces.Last.Last.Copy != null &&
+                world.Surfaces.Last.Last.Dismiss != null && world.Surfaces.Last.Last.Retry != null && world.Rig.Send.Invokes == 0,
+                "A refused retry lost its notice/actions or sent: " + item.Name);
+            Check(world.Reports.All(line => !line.Contains(Payload)), "Retry diagnostics leaked the retained text.");
+            if (item.Name == "clipboard-busy")
+            {
+                world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+                world.Surfaces.Last.Last.Retry!();
+                Check(world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available && world.Surfaces.Calls == 1,
+                    "A retry after another recoverable retry failure did not succeed on the same recovery window.");
+            }
+        }
+
+        using (var world = new World())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => true, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.Complete(Payload, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            world.Keys.Mismatch = true;
+            Action stale = world.Surfaces.Last!.Last!.Retry!;
+            stale();
+            Check(world.Coordinator.Recovery.Available && world.Coordinator.Recovery.TextMayBeInDraft && world.Surfaces.Last.Last!.Retry == null &&
+                world.Surfaces.Last.Last.Notice!.Message.Contains("may already be"), "An unverified retry was offered again or falsely claimed nothing was inserted.");
+            int keys = world.Keys.Sent.Count;
+            stale(); world.Coordinator.RefreshRecovery();
+            Check(world.Keys.Sent.Count == keys && world.Surfaces.Last.Last!.Retry == null && world.Coordinator.Recovery.TextMayBeInDraft,
+                "A stale callback or refresh reopened an uncertain retry.");
+            world.Surfaces.Last.Last.Copy!();
+            Check(world.RecoveryClipboard.Text == Payload && !world.Coordinator.Recovery.Available,
+                "An uncertain retry lost the original transcript's Copy action.");
+        }
+
+        foreach (bool throws in new[] { false, true })
+        using (var world = new World())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(
+                () => throws ? throw new InvalidOperationException("Synthetic foreground failure.") : false, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.Complete(Payload, CancellationToken.None);
+            int factories = world.Factories;
+            world.Surfaces.Last!.Last!.Retry!();
+            Check(world.Factories == factories && world.Coordinator.Recovery.Transcript == Payload && world.Surfaces.Last.Last!.Notice!.Reason == "RetryFailed",
+                "A failed foreground attempt created an insertion adapter or lost recovery.");
+            if (throws) Check(world.Reports.Contains("insertion-retry-failed:InvalidOperationException"), "A retry exception was not reported.");
+        }
+
+        using (var world = new World())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => true, CancellationToken.None);
+            world.Resolver.Missing = true;
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.Complete(Payload, CancellationToken.None);
+            world.Resolver.Missing = false;
+            Check(world.Surfaces.Last!.Last!.Retry == null && world.Coordinator.TryAgain(() => true, CancellationToken.None).Failure == "OriginUnavailable",
+                "An unresolved original chat was allowed to rebind to the currently open chat.");
+        }
+        using (var world = new World())
+        using (var cancellation = new CancellationTokenSource())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => throw new InvalidOperationException("Must not bring forward."), cancellation.Token);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.Complete(Payload, CancellationToken.None);
+            cancellation.Cancel();
+            world.Surfaces.Last!.Last!.Retry!();
+            Check(world.Factories == 1 && world.Coordinator.Recovery.Transcript == Payload && !world.Coordinator.Recovery.TextMayBeInDraft &&
+                world.Reports.Contains("insertion-retry-failed:OperationCanceledException"), "A cancelled retry moved focus, created an adapter or discarded text.");
+        }
+    }
+
     private static void CoordinatorCases()
     {
         using (var world = new World())
@@ -715,7 +835,7 @@ internal static class InputInsertionCoordinatorRegressionTests
     {
         // The recovery-retention case runs first and alone: its assertions do not depend on the fake pill log, so it stays
         // meaningful even when the fake pill pipe fails (a pre-existing PipeFailed seen in the "success" case of 0.5.45).
-        try { CoordinatorCases(); RebindCases(); FocusRetryCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
+        try { CoordinatorCases(); RetryCases(); RebindCases(); FocusRetryCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
         Console.WriteLine("PASS: gated insertion coordinator, focus and capture lifecycle, " + assertions + " assertions (fake effects only; no Send or live actions).");
         return 0;

@@ -5,18 +5,22 @@ namespace VsCopilotChatVoice.Gestures;
 
 internal sealed class RecoveryPresentation
 {
-    internal RecoveryPresentation(RecoveryView view, CommitNotice? notice, Action? copy, Action? dismiss)
+    internal RecoveryPresentation(RecoveryView view, CommitNotice? notice, Action? copy, Action? dismiss, Action? retry = null)
     {
         View = view;
         Notice = notice;
         Copy = copy;
         Dismiss = dismiss;
+        Retry = retry;
     }
 
     internal RecoveryView View { get; }
     internal CommitNotice? Notice { get; }
     internal Action? Copy { get; }
     internal Action? Dismiss { get; }
+    // Insert the kept transcript again. Offered only when the text is known not to be in the draft already (a retry could otherwise duplicate it).
+    internal Action? Retry { get; }
+    internal string RetryLabel => "Try inserting again";
     internal string CopyLabel => "Copy transcript";
     internal string DismissLabel => "Dismiss transcript";
     internal bool NativeInsertSupported => false;
@@ -40,10 +44,12 @@ internal sealed class OriginRecoveryPresenter
     private readonly ChatCommitSession session;
     private readonly IOriginRecoverySurface surface;
     private readonly SingleThreadGuard thread = new SingleThreadGuard();
+    private readonly Func<RecoveryRetryResult>? retry;
     private bool active, detached;
 
-    internal OriginRecoveryPresenter(ExternalDraftBinding binding, ChatCommitSession session, IOriginRecoverySurface surface)
+    internal OriginRecoveryPresenter(ExternalDraftBinding binding, ChatCommitSession session, IOriginRecoverySurface surface, Func<RecoveryRetryResult>? retry = null)
     {
+        this.retry = retry;
         this.binding = binding ?? throw new ArgumentNullException(nameof(binding));
         this.session = session ?? throw new ArgumentNullException(nameof(session));
         this.surface = surface ?? throw new ArgumentNullException(nameof(surface));
@@ -92,7 +98,30 @@ internal sealed class OriginRecoveryPresenter
         Guid displayed = view.RequestId;
         surface.Present(new RecoveryPresentation(view, notice,
             view.CanCopy ? () => Execute(displayed, true) : (Action?)null,
-            view.CanDismiss ? () => Execute(displayed, false) : (Action?)null));
+            view.CanDismiss ? () => Execute(displayed, false) : (Action?)null,
+            retry != null && view.Available && !view.TextMayBeInDraft ? () => ExecuteRetry(displayed) : (Action?)null));
+    }
+
+    private void ExecuteRetry(Guid displayed)
+    {
+        Enter();
+        try
+        {
+            CheckSurface();
+            RecoveryView current = session.View;
+            CommitNotice notice;
+            if (retry == null || !current.Available || current.RequestId != displayed || current.TextMayBeInDraft)
+                notice = new CommitNotice(displayed, CommitOutcome.Refused, CommitMessages.AlreadyDecided,
+                    CommitMessages.Describe(CommitMessages.AlreadyDecided), GuardedCommitPolicy.ErrorNoticeSeconds, false, false, current);
+            else
+            {
+                RecoveryRetryResult result = retry();
+                notice = result.Failure == null ? session.RetryInserted(displayed) :
+                    session.RetryFailed(displayed, result.Failure, result.TextMayBeInDraft);
+            }
+            Publish(notice);
+        }
+        finally { active = false; }
     }
 
     private void Execute(Guid displayed, bool copy)

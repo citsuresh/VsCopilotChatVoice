@@ -30,12 +30,12 @@ internal static class RecoveryFormAccessibilityRegressionTests
         return (Form)factory.GetMethod("Create", Any)!.Invoke(surfaces, new[] { bindingValue })!;
     }
 
-    private static void Present(Assembly controller, Form form, string message, bool available, Action? copy, Action? dismiss)
+    private static void Present(Assembly controller, Form form, string message, bool available, Action? copy, Action? dismiss, Action? retry = null)
     {
         Type view = controller.GetType("VsCopilotChatVoice.Gestures.RecoveryView", true)!;
         Type presentation = controller.GetType("VsCopilotChatVoice.Gestures.RecoveryPresentation", true)!;
         object viewValue = Activator.CreateInstance(view, Any, null, new object?[] { available, Guid.NewGuid(), message, false, null }, null)!;
-        object value = Activator.CreateInstance(presentation, Any, null, new object?[] { viewValue, null, copy, dismiss }, null)!;
+        object value = Activator.CreateInstance(presentation, Any, null, new object?[] { viewValue, null, copy, dismiss, retry }, null)!;
         form.GetType().GetMethod("Present", Any)!.Invoke(form, new[] { value });
     }
 
@@ -61,11 +61,12 @@ internal static class RecoveryFormAccessibilityRegressionTests
         Form form = CreateForm(controller, out object surfaces);
         try
         {
-            int copied = 0, dismissed = 0;
+            int copied = 0, dismissed = 0, retried = 0;
             Present(controller, form, "Synthetic recovery notice.", false, () => copied++, () => dismissed++);
             Check(!form.Visible && !form.IsHandleCreated, "An unavailable presentation must not show or create the recovery window.");
 
-            Button copy = Find(form, "VsCopilotChatVoiceRecoveryCopy"), dismiss = Find(form, "VsCopilotChatVoiceRecoveryDismiss");
+            Button copy = Find(form, "VsCopilotChatVoiceRecoveryCopy"), dismiss = Find(form, "VsCopilotChatVoiceRecoveryDismiss"),
+                retry = Find(form, "VsCopilotChatVoiceRecoveryRetry");
             Label status = (Label)form.Controls.Find("VsCopilotChatVoiceRecoveryStatus", true).Single();
             Check(copy.Text == "Copy transcript" && dismiss.Text == "Dismiss transcript" && status.Text == "Synthetic recovery notice.", "Visible text changed.");
 
@@ -80,9 +81,11 @@ internal static class RecoveryFormAccessibilityRegressionTests
             Check(form.TopMost && form.ShowInTaskbar, "The recovery window must stay above the foreground application and keep its taskbar entry.");
             Check(copy.TabStop && dismiss.TabStop && status.TabIndex < copy.TabIndex && copy.TabIndex < dismiss.TabIndex, "Tab order is not status, Copy, Dismiss.");
             Check(ReferenceEquals(form.CancelButton, dismiss) && form.AcceptButton == null, "CancelButton is not wired to Dismiss, or an Accept button was added.");
+            Check(retry.Text == "Try inserting again" && retry.AccessibleName == retry.Text && !string.IsNullOrWhiteSpace(retry.AccessibleDescription) &&
+                retry.TabStop && retry.TabIndex < copy.TabIndex && !retry.Enabled, "Retry label, accessibility, tab order or unavailable state is wrong.");
 
             var names = new List<string>();
-            foreach (Control control in new Control[] { form, copy, dismiss, status })
+            foreach (Control control in new Control[] { form, retry, copy, dismiss, status })
             { names.Add(control.Name); Check(control.Name.StartsWith("VsCopilotChatVoice"), "Unstable automation id " + control.Name); }
             Check(names.Distinct().Count() == names.Count, "Automation ids are not unique.");
 
@@ -96,6 +99,17 @@ internal static class RecoveryFormAccessibilityRegressionTests
             Check(!copy.Enabled && !dismiss.Enabled && status.Text == "Synthetic withdrawn notice.", "Withdrawn actions must be disabled.");
             RaiseClick(copy); RaiseClick(dismiss);
             Check(copied == 1 && dismissed == 1, "A withdrawn action still reached a callback.");
+            RaiseClick(retry);
+            Check(retried == 0, "An unavailable retry still reached a callback.");
+            Present(controller, form, "Synthetic retry notice.", false, () => copied++, () => dismissed++, () =>
+            {
+                retried++;
+                Check(!retry.Enabled && !copy.Enabled && !dismiss.Enabled && status.Text == "Trying to insert again...", "Actions were not disabled while retry ran.");
+                Present(controller, form, "Synthetic retry failed.", false, () => copied++, () => dismissed++);
+            });
+            RaiseClick(retry);
+            Check(retried == 1 && !retry.Enabled && copy.Enabled && dismiss.Enabled && status.Text == "Synthetic retry failed." && !form.Visible,
+                "Retry did not call the presenter once and refresh the offered actions.");
 
             Check(new[] { form.AccessibleName, form.AccessibleDescription, copy.AccessibleDescription, dismiss.AccessibleDescription }
                 .All(text => !text.Contains("Synthetic")), "Accessible metadata must be static text, not the presented notice.");
@@ -108,7 +122,7 @@ internal static class RecoveryFormAccessibilityRegressionTests
             const string Kept = "SYNTHETIC-KEPT-TRANSCRIPT reply only ready";
             setTranscript.Invoke(form, new object?[] { Kept });
             Check(box.Text == Kept && box.ReadOnly, "The kept transcript was not shown verbatim in the read-only box.");
-            Check(box.TabIndex > status.TabIndex && box.TabIndex < copy.TabIndex && copy.TabIndex < dismiss.TabIndex && box.TabStop && !boxLabel.TabStop,
+            Check(box.TabIndex > status.TabIndex && box.TabIndex < retry.TabIndex && retry.TabIndex < copy.TabIndex && copy.TabIndex < dismiss.TabIndex && box.TabStop && !boxLabel.TabStop,
                 "The transcript must come before Copy and Dismiss in the tab order, with a non-tab label.");
             Check(boxLabel.TabIndex < box.TabIndex && boxLabel.Text == "Transcript", "The transcript label must precede its box.");
             // The text appears nowhere else: not the title, status, names, descriptions or other controls.

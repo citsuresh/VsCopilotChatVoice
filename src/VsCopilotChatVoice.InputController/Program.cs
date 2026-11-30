@@ -4,7 +4,9 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Lifetime;
 using VsCopilotChatVoice.Transcription;
 
 namespace VsCopilotChatVoice.InputController;
@@ -112,6 +114,28 @@ internal static class Program
                 using var insertion = CaptureInsertionHost.Create(
                     Environment.GetEnvironmentVariable(InsertionCoordinator.InsertGate),
                     Environment.GetEnvironmentVariable(InsertionCoordinator.CaptureGate), options.Owner, trace);
+                // The extension signals this named event when the chat has been gone for a while. The controller then exits, but only once it is idle:
+                // never in the middle of a recording, transcription or insertion, and never while a failed insertion's text is waiting for Copy or Dismiss.
+                var activity = new ControllerActivity();
+                if (insertion != null) activity.HasPendingWork = insertion.HasPendingWorkAsync;
+                using var stopEvent = new EventWaitHandle(false, EventResetMode.ManualReset, ControllerStopSignal.EventName(options.Owner));
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        while (!cancel.IsCancellationRequested)
+                        {
+                            await Task.Delay(500, cancel.Token).ConfigureAwait(false);
+                            if (await activity.TryStopAsync(() => stopEvent.WaitOne(0), () =>
+                                {
+                                    trace("controller-stop-requested reason=ChatGone");
+                                    cancel.Cancel();
+                                }).ConfigureAwait(false)) return;
+                        }
+                    }
+                    catch (OperationCanceledException) { }
+                    catch (ObjectDisposedException) { }
+                });
                 // The owner reconnects after a failure or a restart of its side. Keep serving (and keep any pending recovery in
                 // the insertion host) instead of exiting, which used to leave the Mic permanently disabled. The pill is created
                 // per connection because the server disposes it when the connection ends.
@@ -130,7 +154,7 @@ internal static class Program
                             (seconds, computerAudio) => new RecordingOperation(
                                 computerAudio ? (Func<IAudioSource>)(() => new ComputerAudioSource()) : () => new WaveInAudioSource(),
                                 seconds > 0 ? seconds : recording.RecordSeconds, Path.GetTempPath()), LimitBeep,
-                            CaptureControllerServer.IsForegroundWindow, engineProvider, bringForward, keyboard).GetAwaiter().GetResult();
+                            CaptureControllerServer.IsForegroundWindow, engineProvider, bringForward, keyboard, activity).GetAwaiter().GetResult();
                         break;
                     }
                     catch (EndOfStreamException) when (!cancel.IsCancellationRequested)

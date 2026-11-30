@@ -143,7 +143,7 @@ internal static class InputBackendRegressionTests
             using var deadline = new CancellationTokenSource(4000);
             InputMessage hello = InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult();
             Check((hello.Kind == capability || capability == InputMessageKind.CaptureBackend && hello.Kind == InputMessageKind.CaptureLevels ||
-                capability == InputMessageKind.CaptureWindowMetadata && hello.Kind == InputMessageKind.CaptureWindowLevels) &&
+                capability == InputMessageKind.CaptureWindowMetadata && (hello.Kind == InputMessageKind.CaptureWindowLevels || hello.Kind == InputMessageKind.CaptureWindowLevelsStyle)) &&
                 hello.Session == Guid.Empty && hello.Generation == 0 && hello.Peer == server,
                 "Real-backend capability was mislabeled offline.");
             InputControllerProtocol.WriteAsync(pipe, new InputMessage(feedback ? InputMessageKind.BindLevels : InputMessageKind.Bind, session, 0, owner), deadline.Token).GetAwaiter().GetResult();
@@ -569,6 +569,57 @@ internal static class InputBackendRegressionTests
         File.Delete(Path.Combine(root, "engine.pid")); File.Delete(Path.Combine(root, "backend.pid"));
     }
 
+    private sealed class PreparingInsertion : ICaptureInsertion
+    {
+        internal readonly TaskCompletionSource<bool> Entered = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource<bool> Release = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        public Task<bool> PrepareAsync(long generation, long? window, bool autoSend, CancellationToken cancellation)
+        { Entered.SetResult(true); return Release.Task; }
+        public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) =>
+            throw new InvalidOperationException("The preparation-only fixture must not insert.");
+        public Task CancelAsync(long generation) => Task.CompletedTask;
+        public Task SuppressSendAsync(long generation) => Task.CompletedTask;
+        public Task<bool> RecoveryPendingAsync(long generation) => Task.FromResult(false);
+    }
+
+    private static void ShutdownDuringPreparation(string root)
+    {
+        using var lifetime = new CancellationTokenSource();
+        var insertion = new PreparingInsertion();
+        var activity = new ControllerActivity();
+        int sources = 0, stops = 0;
+        var failures = new ConcurrentQueue<Exception>();
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task server = CaptureControllerServer.RunAsync(Pid, () =>
+        {
+            Interlocked.Increment(ref sources);
+            throw new InvalidOperationException("Refused preparation must not create capture.");
+        }, Engine(root, "ok"), lifetime.Token, () => ready.SetResult(true), failures.Enqueue, insertion: insertion, activity: activity);
+        try
+        {
+            Check(ready.Task.Wait(4000), "Preparation fixture pipe did not become ready.");
+            Guid session = Guid.NewGuid();
+            using var pipe = ConnectPipe(Pid, Pid, session, InputMessageKind.CaptureWindowMetadata);
+            using var deadline = new CancellationTokenSource(6000);
+            InputControllerProtocol.WriteAsync(pipe, new InputMessage(InputMessageKind.Start, session, 1, Pid), deadline.Token).GetAwaiter().GetResult();
+            Check(insertion.Entered.Task.Wait(4000), "Start did not reach fake asynchronous preparation.");
+            Check(!activity.TryStopAsync(() => true, () => stops++).GetAwaiter().GetResult() && stops == 0 && sources == 0,
+                "Controller shutdown was admitted during real Start preparation before active assignment.");
+            insertion.Release.SetResult(false);
+            Check(InputControllerProtocol.ReadAsync(pipe, deadline.Token).GetAwaiter().GetResult().Kind == InputMessageKind.Failed,
+                "Refused fake preparation did not return Failed.");
+            Wait(() => activity.TryStopAsync(() => true, () => stops++).GetAwaiter().GetResult(), "Controller did not become stoppable after refused preparation.");
+            Check(stops == 1 && sources == 0 && failures.IsEmpty, "Preparation shutdown created hardware, mutated a draft or stopped twice.");
+        }
+        finally
+        {
+            insertion.Release.TrySetResult(false);
+            lifetime.Cancel();
+            try { server.GetAwaiter().GetResult(); }
+            catch (Exception error) when (error is OperationCanceledException || error is IOException) { }
+        }
+    }
+
     internal static int Run(string controller)
     {
         string root = Path.Combine(Path.GetTempPath(), "ib-" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -586,6 +637,7 @@ internal static class InputBackendRegressionTests
             Environment.SetEnvironmentVariable(EnginePid, null);
             Backend(root);
             CaptureLevels(root);
+            ShutdownDuringPreparation(root);
             Environment.SetEnvironmentVariable(EnginePid, Path.Combine(root, "engine.pid"));
             EngineRetirement(root); OwnerExit(root);
             Console.WriteLine("PASS: external capture backend, " + assertions + " assertions; fake PCM and engines only, no microphone or delivery");

@@ -18,6 +18,7 @@ internal sealed class InputControllerConnection : IDisposable
     private int pending;
     private Guid session;
     private bool windowMetadata;
+    private bool pillStyle;
     private bool levels;
     private readonly object levelLock = new object();
     private long levelGeneration;
@@ -36,8 +37,9 @@ internal sealed class InputControllerConnection : IDisposable
     {
         if (capability != InputMessageKind.Offline && capability != InputMessageKind.CaptureBackend &&
             capability != InputMessageKind.CaptureWindowMetadata && capability != InputMessageKind.CaptureLevels &&
-            capability != InputMessageKind.CaptureWindowLevels) throw new ArgumentException("Invalid controller capability.");
-        windowMetadata = capability == InputMessageKind.CaptureWindowMetadata || capability == InputMessageKind.CaptureWindowLevels;
+            capability != InputMessageKind.CaptureWindowLevels && capability != InputMessageKind.CaptureWindowLevelsStyle) throw new ArgumentException("Invalid controller capability.");
+        pillStyle = capability == InputMessageKind.CaptureWindowLevelsStyle;
+        windowMetadata = capability == InputMessageKind.CaptureWindowMetadata || capability == InputMessageKind.CaptureWindowLevels || pillStyle;
         ready();
         using (cancel.Register(pipe.Dispose)) await pipe.WaitForConnectionAsync(cancel).ConfigureAwait(false);
         if (PipePeerIdentity.Client(pipe) != (uint)owner) throw new InvalidDataException("Input controller peer does not match its selected owner.");
@@ -48,7 +50,7 @@ internal sealed class InputControllerConnection : IDisposable
             handshake.CancelAfter(TimeSpan.FromSeconds(5));
             bind = await InputControllerProtocol.ReadAsync(pipe, handshake.Token).ConfigureAwait(false);
         }
-        bool supportsLevels = capability == InputMessageKind.CaptureLevels || capability == InputMessageKind.CaptureWindowLevels;
+        bool supportsLevels = capability == InputMessageKind.CaptureLevels || capability == InputMessageKind.CaptureWindowLevels || pillStyle;
         if ((bind.Kind != InputMessageKind.Bind && !(supportsLevels && bind.Kind == InputMessageKind.BindLevels)) || bind.Peer != owner)
             throw new InvalidDataException("Input controller binding is invalid.");
         levels = bind.Kind == InputMessageKind.BindLevels;
@@ -61,7 +63,8 @@ internal sealed class InputControllerConnection : IDisposable
     {
         InputMessage command = await InputControllerProtocol.ReadAsync(pipe, cancel).ConfigureAwait(false);
         if (command.Peer != owner || command.Session != session || ((command.WindowHandle.HasValue || command.AutoSend || command.LivePreview || command.RecordSeconds != 0 || command.ComputerAudio) && !windowMetadata) ||
-            (command.Kind != InputMessageKind.Start && command.Kind != InputMessageKind.Stop && command.Kind != InputMessageKind.Cancel))
+            (command.Kind != InputMessageKind.Start && command.Kind != InputMessageKind.Stop && command.Kind != InputMessageKind.Cancel &&
+             !(pillStyle && command.Kind == InputMessageKind.PillStyle)))
             throw new InvalidDataException("Input controller command or origin is invalid.");
         return command;
     }

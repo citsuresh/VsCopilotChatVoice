@@ -22,6 +22,8 @@ internal static class ReplyStreamRegressionTests
         {
             Planner();
             Registry();
+            HeaderLoss();
+            InsertedRows();
             Console.WriteLine("PASS: reply streaming, " + assertions + " assertions; text only, no UI or speech.");
             return 0;
         }
@@ -77,6 +79,84 @@ internal static class ReplyStreamRegressionTests
             "The truncation note was not added at the end.");
         Check(Next(new List<ReplyBlock>(), "", true, out add) == ReplyStreamStep.Nothing && Next(new List<ReplyBlock>(), "", false, out add) == ReplyStreamStep.Nothing,
             "Empty text produced blocks.");
+    }
+
+    private static void HeaderLoss()
+    {
+        var buffer = new ChatTranscriptBuffer();
+        var registry = new ReplyStreamRegistry();
+        var sent = new List<ReplyBlock>();
+        object header = new object(), body = new object(), footer = new object();
+        ChatItemInfo Body(string text) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer }, 5, body);
+        DateTime now = DateTime.UtcNow;
+        ChatReplySnapshot initial = buffer.Observe(new[] { new ChatItemInfo("GitHub Copilot", Array.Empty<string>(), 1, header), Body("First paragraph.\n\nSecond is growing") }, now)!;
+        Check(Next(sent, initial.Text, false, out ReplyBlock[] add) == ReplyStreamStep.Append && add.Length == 1, "The initial paragraph was not streamed.");
+        sent.AddRange(add);
+        registry.Open("recover");
+        Check(buffer.Observe(Array.Empty<ChatItemInfo>(), now.AddSeconds(1)) == null, "Missing extraction was replaced by a stale complete reply.");
+        ChatReplySnapshot final = buffer.Observe(new[] { Body("First paragraph.\n\nSecond paragraph.\n\nFinal paragraph."),
+            new ChatItemInfo("Actions", new[] { ChatTranscriptAnalyzer.LikeButton }, 4, footer) }, now.AddSeconds(2))!;
+        var tracker = new ReplyCompletionTracker(3);
+        Check(tracker.Observe(final, true) == null && tracker.Observe(final, false) == null && tracker.Observe(final, false) == null &&
+            tracker.Observe(final, false) == final, "Recovered completion did not wait for idle and three stable looks.");
+        Check(Next(sent, final.Text, true, out add) == ReplyStreamStep.Append && add.Select(block => block.Text).SequenceEqual(new[] { "Second paragraph.", "Final paragraph." }),
+            "Header loss dropped the final paragraphs or replayed the already streamed paragraph.");
+        Check(registry.Append("recover", add), "Recovered final paragraphs could not be appended.");
+        sent.AddRange(add);
+        registry.Close("recover");
+        Check(registry.TryGet("recover", out IReadOnlyList<ReplyBlock> appended, out bool closed) && closed && appended.Count == 2 &&
+            sent.Select(block => block.Id).SequenceEqual(new[] { "b1", "b2", "b3" }), "The recovered stream was not closed with exactly the remaining blocks.");
+        Check(tracker.Observe(final, false) == null && Next(sent, final.Text, true, out add) == ReplyStreamStep.Nothing, "The recovered reply was offered or appended twice.");
+        ChatReplySnapshot changed = buffer.Observe(new[] { Body("CHANGED first paragraph.\n\nSecond paragraph.\n\nFinal paragraph."),
+            new ChatItemInfo("Actions", new[] { ChatTranscriptAnalyzer.LikeButton }, 4, footer) }, now)!;
+        Check(Next(sent, changed.Text, true, out add) == ReplyStreamStep.Mismatch, "Identity recovery hid a changed already-spoken paragraph.");
+    }
+
+    private static void InsertedRows()
+    {
+        var buffer = new ChatTranscriptBuffer();
+        var registry = new ReplyStreamRegistry();
+        var sent = new List<ReplyBlock>();
+        object[] ids = Enumerable.Range(0, 10).Select(_ => new object()).ToArray();
+        ChatItemInfo Body(string text, int id) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer }, 5, ids[id]);
+        ChatItemInfo Tool(int id) => new ChatItemInfo("Tool", new[] { "toolCallExpander" }, 6, ids[id]);
+        var initial = new[] { new ChatItemInfo("GitHub Copilot", Array.Empty<string>(), 1, ids[0]), Tool(1), Body("First paragraph.\n\n", 2),
+            Tool(3), Body("Second paragraph.\n\n", 4), Tool(5), Body("Third paragraph.\n\nFourth is growing", 6),
+            new ChatItemInfo("Actions", new[] { ChatTranscriptAnalyzer.LikeButton }, 4, ids[7]) };
+        DateTime now = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+        ChatReplySnapshot first = buffer.Observe(initial, now)!;
+        Check(Next(sent, first.Text, false, out ReplyBlock[] add) == ReplyStreamStep.Append && add.Length == 3,
+            "The insertion fixture did not stream its first three stable paragraphs.");
+        sent.AddRange(add);
+        registry.Open("insertions");
+        var tail = new[] { initial[4], initial[5], Body("Third paragraph.\n\n", 6), Tool(8),
+            Body("Fourth paragraph.\n\nLast paragraph is growing", 9), initial[7] };
+        ChatReplySnapshot growing = buffer.Observe(tail, now.AddSeconds(1));
+        Check(growing != null && buffer.Status == ChatTranscriptStatus.Recovered, "The measured inserted-row tail was unavailable to streaming.");
+        Check(Next(sent, growing.Text, false, out add) == ReplyStreamStep.Append && add.Length == 1 && add[0].Text == "Fourth paragraph.",
+            "An inserted paragraph was delayed until completion, replayed the prefix or exposed the unfinished last paragraph.");
+        Check(registry.Append("insertions", add), "The inserted stable paragraph was not admitted to the Reader stream.");
+        sent.AddRange(add);
+        ChatReplySnapshot repeated = buffer.Observe(tail, now.AddSeconds(2))!;
+        Check(Next(sent, repeated.Text, false, out add) == ReplyStreamStep.Nothing && add.Length == 0, "The inserted paragraph was streamed twice.");
+        tail[4] = Body("Fourth paragraph.\n\nLast paragraph.", 9);
+        ChatReplySnapshot final = buffer.Observe(tail, now.AddSeconds(3))!;
+        var tracker = new ReplyCompletionTracker(3);
+        Check(tracker.Observe(final, true) == null && tracker.Observe(final, false) == null && tracker.Observe(final, false) == null &&
+            tracker.Observe(final, false) == final, "Inserted-row completion bypassed the busy or three-stable-look gate.");
+        Check(Next(sent, final.Text, true, out add) == ReplyStreamStep.Append && add.Length == 1 && add[0].Text == "Last paragraph.",
+            "Inserted-row completion did not append exactly the held-back paragraph.");
+        Check(registry.Append("insertions", add), "The final inserted paragraph was refused by the open stream.");
+        sent.AddRange(add);
+        registry.Close("insertions");
+        Check(registry.TryGet("insertions", out IReadOnlyList<ReplyBlock> appended, out bool closed) && closed &&
+            appended.Select(block => block.Text).SequenceEqual(new[] { "Fourth paragraph.", "Last paragraph." }) &&
+            sent.Select(block => block.Id).SequenceEqual(new[] { "b1", "b2", "b3", "b4", "b5" }), "The inserted stream lost, duplicated or reordered paragraphs.");
+        Check(tracker.Observe(final, false) == null && Next(sent, final.Text, true, out add) == ReplyStreamStep.Nothing,
+            "The recovered finished reply was offered or streamed again.");
+        tail[4] = Body("CHANGED fourth paragraph.\n\nLast paragraph.", 9);
+        ChatReplySnapshot changed = buffer.Observe(tail, now.AddSeconds(4))!;
+        Check(Next(sent, changed.Text, true, out add) == ReplyStreamStep.Mismatch, "Inserted-row recovery hid a change to an already-spoken paragraph.");
     }
 
     private static void Registry()

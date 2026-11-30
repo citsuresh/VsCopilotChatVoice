@@ -33,10 +33,7 @@ internal static class NativeReaderPreview
     {
 #if DEBUG
         args = args ?? Environment.GetCommandLineArgs();
-        return (optIn ?? Environment.GetEnvironmentVariable(GateVariable)) == "1" &&
-            Enumerable.Range(0, Math.Max(0, args.Length - 1)).Any(i =>
-                string.Equals(args[i], "/RootSuffix", StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(args[i + 1], "Exp", StringComparison.OrdinalIgnoreCase));
+        return (optIn ?? FeatureGates.Value(GateVariable)) == "1" && DebugInstanceGate.IsAllowed(args);
 #else
         return false;
 #endif
@@ -59,7 +56,7 @@ internal static class NativeReaderPreview
 
     internal static NativeReaderView Create(string workerPath, bool silent, Action hide, Action? openSettings = null)
     {
-        if (!IsEnabled()) throw new InvalidOperationException("The native reader preview requires Debug, /RootSuffix Exp and explicit opt-in.");
+        if (!IsEnabled()) throw new InvalidOperationException("The native reader preview requires Debug, the experimental instance (or the main-instance opt-in) and explicit opt-in.");
         return new NativeReaderView(new ReaderSpeechBackend(workerPath, silent,
                 () => VoiceRuntimeSettings.Speech, () => VoiceRuntimeSettings.Audio), PreferencePath(),
             WaitingFixture, null, hide, Observe) { OpenSettings = openSettings };

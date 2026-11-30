@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Shared\ChatTranscriptAnalyzer.cs" Link="Shared\ChatTranscriptAnalyzer.cs" />
+    <Compile Include="..\..\src\VsCopilotChatVoice.VisualStudio\ChatTranscriptReader.cs" Link="VisualStudio\ChatTranscriptReader.cs" />
     <Compile Include="..\..\src\Shared\ReplyCompletionTracker.cs" Link="Shared\ReplyCompletionTracker.cs" />
     <Compile Include="..\..\src\Shared\ReplyBlockConverter.cs" Link="Shared\ReplyBlockConverter.cs" />
     <Compile Include="..\..\src\Shared\ReplyStream.cs" Link="Shared\ReplyStream.cs" />
@@ -36,6 +37,7 @@
     <Compile Include="..\..\src\Shared\ExplicitReplyInbox.cs" Link="Shared\ExplicitReplyInbox.cs" />
     <Compile Include="..\..\src\Shared\TranscriptionSetup.cs" Link="Shared\TranscriptionSetup.cs" />
     <Compile Include="..\..\src\Shared\TranscriptionEngineCheck.cs" Link="Shared\TranscriptionEngineCheck.cs" />
+    <Compile Include="..\..\src\Shared\ControllerLifecycle.cs" Link="Shared\ControllerLifecycle.cs" />
     <Compile Include="..\..\src\Shared\ExplicitReplyTransport.cs" Link="Shared\ExplicitReplyTransport.cs" />
     <Compile Include="..\..\src\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
     <Compile Include="..\..\src\Shared\CtrlGestureDetector.cs" Link="Shared\CtrlGestureDetector.cs" />

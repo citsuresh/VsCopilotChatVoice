@@ -4,7 +4,7 @@ using System.Linq;
 using VsCopilotChatVoice.Monitor;
 
 // The chat monitor's pure parts: which transcript rows make up the last assistant reply, and when a finished reply is offered for
-// reading. No WPF, no chat and no speech are used.
+// reading, plus offscreen WPF peer extraction. No live chat, settings or speech are used.
 internal static class ChatMonitorRegressionTests
 {
     private static int assertions;
@@ -15,18 +15,22 @@ internal static class ChatMonitorRegressionTests
         if (!value) throw new InvalidOperationException(message);
     }
 
-    private static ChatItemInfo Header(string name) => new ChatItemInfo(name, new string[0], 1);
-    private static ChatItemInfo Body(string text) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer }, 5);
-    private static ChatItemInfo Footer() => new ChatItemInfo("Copilot actions", new[] { ChatTranscriptAnalyzer.LikeButton }, 4);
-    private static ChatItemInfo Tool() => new ChatItemInfo("Ran a tool", new[] { "toolCallExpander" }, 6);
+    private static ChatItemInfo Header(string name, object identity = null) => new ChatItemInfo(name, new string[0], 1, identity);
+    private static ChatItemInfo Body(string text, object identity = null) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer }, 5, identity);
+    private static ChatItemInfo Footer(object identity = null) => new ChatItemInfo("Copilot actions", new[] { ChatTranscriptAnalyzer.LikeButton }, 4, identity);
+    private static ChatItemInfo Tool(object identity = null) => new ChatItemInfo("Ran a tool", new[] { "toolCallExpander" }, 6, identity);
 
     internal static int Run()
     {
         try
         {
             Analyzer();
+            TranscriptBuffer();
+            TranscriptInsertions();
+            TranscriptDiagnostics();
             Tracker();
-            Console.WriteLine("PASS: " + assertions + " chat monitor assertions; pure logic, no UI, chat or speech.");
+            assertions += ChatTranscriptReaderRegressionTests.Verify();
+            Console.WriteLine("PASS: " + assertions + " chat monitor assertions; pure logic and offscreen WPF peers, no live chat or speech.");
             return 0;
         }
         catch (Exception error)
@@ -73,6 +77,179 @@ internal static class ChatMonitorRegressionTests
         var two = new[] { Header("Suresh"), Body("Q1"), Header("GitHub Copilot"), Body("A1"), Footer(), Header("Suresh"), Body("Q2"), Header("GitHub Copilot"), Body("A2"), Footer() };
         ChatReplySnapshot last = ChatTranscriptAnalyzer.LastReply(two)!;
         Check(last.Text == "A2" && last.Finished, "The last of two replies was not selected.");
+    }
+
+    private static void TranscriptBuffer()
+    {
+        var buffer = new ChatTranscriptBuffer();
+        DateTime now = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+        object header = new object(), first = new object(), second = new object(), third = new object(), footer = new object();
+        Check(buffer.Observe(new[] { Body("Unidentified answer.", first) }, now) == null, "A headerless reply was guessed without a known turn.");
+        Check(!buffer.ExtractionExpired(now.AddSeconds(19.999)) && buffer.ExtractionExpired(now.AddSeconds(20)), "Extraction loss did not expire at exactly twenty seconds.");
+        ChatReplySnapshot initial = buffer.Observe(new[] { Header("GitHub Copilot", header), Body("First.", first), Body("Second part", second) }, now)!;
+        Check(initial.Text == "First.\nSecond part" && buffer.Status == ChatTranscriptStatus.Current, "The initial known turn was not retained.");
+        Check(!buffer.ExtractionExpired(now.AddHours(1)), "A valid extraction retained an old loss deadline.");
+        ChatReplySnapshot recovered = buffer.Observe(new[] { Body("Second paragraph.", second), Body("Third paragraph.", third), Footer(footer) }, now.AddSeconds(1))!;
+        Check(recovered.Text == "First.\nSecond paragraph.\nThird paragraph." && recovered.BodyCount == 3 && recovered.Finished,
+            "A disappearing header/early body lost, duplicated or reordered reply paragraphs.");
+        Check(buffer.Status == ChatTranscriptStatus.Recovered, "Recovery was not reported explicitly.");
+        Check(buffer.Observe(new[] { Body("Third paragraph.", third), Footer(footer) }, now.AddSeconds(2))!.Text == recovered.Text,
+            "Repeated prefix virtualization lost retained paragraphs.");
+
+        Check(buffer.Observe(Array.Empty<ChatItemInfo>(), now.AddSeconds(3)) == null, "An empty extraction returned a stale cached reply.");
+        Check(!buffer.ExtractionExpired(now.AddSeconds(22.999)) && buffer.ExtractionExpired(now.AddSeconds(23)), "The loss timer did not start at the first missing extraction.");
+        Check(buffer.Observe(new[] { Body("Third paragraph.", third), Footer(footer) }, now.AddSeconds(24))!.Finished && !buffer.ExtractionExpired(now.AddHours(1)),
+            "Identity-anchored recovery did not clear the extraction-loss timer.");
+        Check(buffer.Observe(new[] { Body("First.", new object()), Body("Third paragraph.", new object()) }, now.AddSeconds(25)) == null,
+            "Matching text on different item identities was stitched into the old turn.");
+        Check(buffer.Observe(new[] { Body("Second paragraph.", second) }, now.AddSeconds(26)) == null, "A shorter earlier viewport was treated as the latest complete reply.");
+        Check(buffer.Observe(new[] { Footer(footer), Body("Third paragraph.", third) }, now.AddSeconds(27)) == null, "Reordered rows were accepted as a known suffix.");
+        buffer.Observe(new[] { Header("GitHub Copilot", header), Body("Third paragraph.", third), Footer(footer) }, now);
+        Check(buffer.Observe(new[] { Body("Third paragraph.", third), Footer(footer), Footer(footer) }, now.AddSeconds(28)) == null &&
+            buffer.Status == ChatTranscriptStatus.Untracked, "Duplicate item identities were accepted as a reliable anchor.");
+
+        buffer.Observe(new[] { Header("GitHub Copilot", header), Body("First.", first) }, now);
+        buffer.Reset();
+        Check(!buffer.ExtractionExpired(now.AddHours(1)) && buffer.Observe(new[] { Body("First.", first) }, now) == null,
+            "A reset/chat switch retained the previous turn or its extraction-loss timer.");
+        buffer.Observe(new[] { Header("GitHub Copilot", header), Body("Old answer.", first) }, now);
+        ChatReplySnapshot newer = buffer.Observe(new[] { Header("GitHub Copilot", new object()), Body("New answer.", second), Footer(footer) }, now)!;
+        Check(newer.Text == "New answer." && buffer.Status == ChatTranscriptStatus.Current, "A new explicit assistant turn inherited the old prefix.");
+        ChatReplySnapshot user = buffer.Observe(new[] { Body("New answer.", second), Footer(footer), Header("User", new object()), Body("Next question.", third) }, now)!;
+        Check(user.Text == "New answer." && user.LaterTurns == 1 && !user.Finished, "A later user turn was read as an assistant continuation.");
+
+        buffer.Reset();
+        Check(buffer.Observe(new[] { Header("GitHub Copilot"), Body("No stable identity.") }, now)!.Text == "No stable identity." &&
+            buffer.Status == ChatTranscriptStatus.Untracked, "Ordinary extraction without identities stopped working or silently enabled recovery.");
+        Check(buffer.Observe(new[] { Body("No stable identity.") }, now) == null, "Missing identities enabled headerless recovery.");
+        buffer.Observe(new[] { Header("GitHub Copilot"), Body("Identified body.", first) }, now);
+        Check(buffer.Observe(new[] { Body("Identified body grew.", first) }, now)!.Text == "Identified body grew.",
+            "A known header without an identity prevented recovery anchored by an identified body.");
+
+        var exactChars = new[] { Header("GitHub Copilot", header), Body(new string('x', ChatTranscriptBuffer.MaxChars - "GitHub Copilot".Length), first) };
+        Check(buffer.Observe(exactChars, now) != null && buffer.Status == ChatTranscriptStatus.Current, "The exact character limit was rejected.");
+        Check(buffer.Observe(new[] { exactChars[1] }, now) != null && buffer.Status == ChatTranscriptStatus.Recovered, "Recovery at the exact character limit failed.");
+        var overChars = new[] { exactChars[0], Body(exactChars[1].Name + "x", first) };
+        Check(buffer.Observe(overChars, now) != null && buffer.Status == ChatTranscriptStatus.LimitExceeded, "Oversize current text was lost or retained beyond the bound.");
+        Check(buffer.Observe(new[] { overChars[1] }, now) == null, "An oversized turn remained cached.");
+        var exactRows = new List<ChatItemInfo> { Header("GitHub Copilot", header) };
+        exactRows.AddRange(Enumerable.Range(1, ChatTranscriptBuffer.MaxRows - 1).Select(i => Body("Row " + i, new object())));
+        Check(buffer.Observe(exactRows, now) != null && buffer.Status == ChatTranscriptStatus.Current, "The exact row limit was rejected.");
+        Check(buffer.Observe(new[] { exactRows.Last() }, now) != null && buffer.Status == ChatTranscriptStatus.Recovered, "Recovery at the exact row limit failed.");
+        Check(buffer.Observe(new[] { exactRows.Last(), Body("Extra row", new object()) }, now) == null && buffer.Status == ChatTranscriptStatus.LimitExceeded,
+            "Headerless recovery exceeded the row bound or returned stale text.");
+    }
+
+    private static void TranscriptInsertions()
+    {
+        var buffer = new ChatTranscriptBuffer();
+        DateTime now = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+        object[] ids = Enumerable.Range(0, 11).Select(_ => new object()).ToArray();
+        var initial = new[] { Header("GitHub Copilot", ids[0]), Tool(ids[1]), Body("First.", ids[2]), Tool(ids[3]),
+            Body("Second.", ids[4]), Tool(ids[5]), Body("Third.", ids[6]), Footer(ids[7]) };
+        var inserted = new[] { initial[4], initial[5], initial[6], Tool(ids[8]), Body("Fourth.", ids[9]), initial[7] };
+        buffer.Observe(initial, now);
+        ChatReplySnapshot reply = buffer.Observe(inserted, now.AddSeconds(1));
+        Check(reply != null && reply.Text == "First.\nSecond.\nThird.\nFourth." && reply.BodyCount == 4 && reply.ToolItems == 4 && reply.Finished,
+            "New tool/body rows before the retained footer interrupted recovery.");
+        Check(buffer.Status == ChatTranscriptStatus.Recovered && buffer.RecoveryDetail.Contains("overlap=4 matched=4") &&
+            buffer.RecoveryDetail.EndsWith("anchors=4,5,6,-1,-1,7", StringComparison.Ordinal), "Ordered recovery lost the measured insertion/overlap diagnostics.");
+        Check(buffer.Observe(inserted, now.AddSeconds(2))!.Text == reply.Text, "Repeated inserted rows duplicated or lost the known prefix.");
+        ChatReplySnapshot grown = buffer.Observe(new[] { inserted[3], inserted[4], Body("Fifth.", ids[10]), initial[7] }, now.AddSeconds(3))!;
+        Check(grown.Text == "First.\nSecond.\nThird.\nFourth.\nFifth." && grown.BodyCount == 5 && grown.Finished,
+            "Further insertion plus prefix virtualization dropped or reordered a paragraph.");
+        Check(!buffer.ExtractionExpired(now.AddHours(1)), "Successful inserted-row recovery retained an extraction-loss deadline.");
+
+        var refused = new[]
+        {
+            new[] { initial[4], initial[5], inserted[3], inserted[4], initial[7] },
+            new[] { initial[4], initial[6], initial[5], inserted[3], initial[7] },
+            new[] { initial[4], initial[2], initial[5], initial[6], initial[7] },
+            new[] { inserted[3], initial[4], initial[5], initial[6], initial[7] },
+            new[] { initial[4], initial[5], initial[6], Tool(), initial[7] },
+            new[] { initial[4], inserted[3], initial[5], inserted[3], initial[6], initial[7] }
+        };
+        for (int i = 0; i < refused.Length; i++)
+        {
+            buffer.Reset();
+            buffer.Observe(initial, now);
+            Check(buffer.Observe(refused[i], now.AddSeconds(1)) == null, "Unsafe inserted-row recovery was accepted, case " + i + ".");
+            Check(buffer.ExtractionExpired(now.AddSeconds(21)), "Rejected inserted rows did not retain the extraction-loss deadline, case " + i + ".");
+        }
+
+        buffer.Observe(initial, now);
+        ChatReplySnapshot user = buffer.Observe(new[] { initial[4], initial[5], initial[6], Header("Restore Checkpoint", new object()),
+            Body("Next question must not be read.", new object()), initial[7] }, now)!;
+        Check(user.Text == "First.\nSecond.\nThird." && user.LaterTurns == 1 && !user.Finished,
+            "An inserted user-turn boundary was merged into assistant speech.");
+
+        var exactRows = new List<ChatItemInfo> { initial[0] };
+        exactRows.AddRange(Enumerable.Range(1, ChatTranscriptBuffer.MaxRows - 2).Select(i => Body("Row " + i, new object())));
+        exactRows.Add(initial[7]);
+        buffer.Observe(exactRows, now);
+        Check(buffer.Observe(new[] { exactRows[exactRows.Count - 2], inserted[4], initial[7] }, now) == null &&
+            buffer.Status == ChatTranscriptStatus.LimitExceeded, "Inserted rows bypassed the retained-row bound.");
+        Check(buffer.Observe(new[] { initial[7] }, now) == null, "An over-limit inserted transcript remained cached.");
+        buffer.Observe(new[] { initial[0], Body(new string('x', ChatTranscriptBuffer.MaxChars - initial[0].Name.Length - initial[7].Name.Length), ids[2]), initial[7] }, now);
+        Check(buffer.Observe(new[] { Body(new string('x', ChatTranscriptBuffer.MaxChars - initial[0].Name.Length - initial[7].Name.Length), ids[2]),
+            Body("x", ids[9]), initial[7] }, now) == null && buffer.Status == ChatTranscriptStatus.LimitExceeded,
+            "Inserted rows bypassed the retained-character bound.");
+    }
+
+    private static void TranscriptDiagnostics()
+    {
+        var buffer = new ChatTranscriptBuffer();
+        DateTime now = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
+        object header = new object(), first = new object(), second = new object(), unknown = new object();
+        var initial = new[] { Header("GitHub Copilot", header), Body("Private first.", first), Body("Private second.", second) };
+        void Seed() => buffer.Observe(initial, now);
+        void Reason(string expected) => Check(buffer.RecoveryDetail.StartsWith("reason=" + expected + " ", StringComparison.Ordinal), "Wrong recovery diagnostic: " + buffer.RecoveryDetail);
+
+        Check(buffer.RecoveryDetail.Length == 0, "A new buffer exposed stale diagnostics.");
+        buffer.Observe(Array.Empty<ChatItemInfo>(), now);
+        Reason("Empty");
+        Check(buffer.RecoveryDetail == "reason=Empty cache=0 anchor=-1 overlap=0 matched=0 sample=0 ids=0 known=0 anchors=none", "Empty diagnostic shape changed.");
+        buffer.Observe(new[] { Body("Private.", unknown) }, now);
+        Reason("NoRetainedRows");
+        Seed();
+        Reason("Current");
+        buffer.Observe(new[] { Body("Private.", unknown), Body("Private second.", second) }, now);
+        Reason("NoOverlap");
+        Check(buffer.RecoveryDetail.EndsWith("sample=2 ids=2 known=1 anchors=-1,2", StringComparison.Ordinal), "A later known anchor was not distinguished from a new first row.");
+        buffer.Observe(new[] { Body("Private."), Body("Private second.", second) }, now);
+        Reason("MissingFirstIdentity");
+        Check(buffer.RecoveryDetail.EndsWith("sample=2 ids=1 known=1 anchors=-2,2", StringComparison.Ordinal), "A missing identity was conflated with a new identity.");
+        buffer.Observe(new[] { Body("Private first.", first) }, now);
+        Reason("IncompleteSuffix");
+        Check(buffer.RecoveryDetail.Contains("cache=3 anchor=1 overlap=2 matched=0"), "Incomplete suffix counts were incorrect.");
+        buffer.Observe(new[] { Body("Private first.", first), Body("Private second.") }, now);
+        Reason("MissingOverlapIdentity");
+        Check(buffer.RecoveryDetail.Contains("overlap=2 matched=1"), "The missing overlap identity offset was not recorded.");
+        buffer.Observe(new[] { Body("Private first.", first), Body("Replacement.", unknown) }, now);
+        Reason("OverlapMismatch");
+        Check(buffer.RecoveryDetail.Contains("overlap=2 matched=1"), "The first changed overlap offset was not recorded.");
+        buffer.Observe(new[] { Body("Private second grew.", second) }, now);
+        Reason("Recovered");
+        Check(buffer.RecoveryDetail.Contains("cache=3 anchor=2 overlap=1 matched=1"), "Recovery lost its pre-observation cache counts.");
+        Check(!buffer.RecoveryDetail.Contains("Private") && !buffer.RecoveryDetail.Contains("Replacement"), "Diagnostics leaked reply text.");
+        Seed();
+        buffer.Observe(new[] { Body("Private first.", first), Body("Private second.", second), Body("Duplicate.", second) }, now);
+        Reason("DuplicateIdentity");
+        Check(buffer.Status == ChatTranscriptStatus.Untracked, "Diagnostics changed duplicate-identity rejection.");
+        buffer.Observe(new[] { Header("GitHub Copilot"), Body("No identity.") }, now);
+        Reason("NoIdentities");
+        buffer.Observe(new[] { initial[0], Body(new string('x', ChatTranscriptBuffer.MaxChars), first) }, now);
+        Reason("LimitExceeded");
+        Seed();
+        Check(buffer.Observe(new[] { Body("Repurposed header.", header), initial[1], initial[2] }, now) == null,
+            "Diagnostic code guessed a role after a cached header changed classification.");
+        Reason("UnclassifiedRecovery");
+        buffer.Reset();
+        var many = Enumerable.Range(0, 20).Select(i => Body("Private.", new object())).ToList();
+        buffer.Observe(many, now);
+        Check(buffer.RecoveryDetail.EndsWith("sample=8 ids=8 known=0 anchors=-1,-1,-1,-1,-1,-1,-1,-1", StringComparison.Ordinal), "Identity diagnostics exceeded eight sampled rows.");
+        buffer.Reset();
+        Check(buffer.RecoveryDetail.Length == 0 && !buffer.ExtractionExpired(now.AddHours(1)), "Reset retained diagnostics or changed the extraction-loss timer.");
     }
 
     private static ChatReplySnapshot Reply(string text, bool footer = true, int later = 0) =>

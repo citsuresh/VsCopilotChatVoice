@@ -180,6 +180,43 @@ internal static class InputSurfaceRegressionTests
         Check(backend.Copied == B && !session.View.Available, "Surface callback fencing lost B's exact recovery text.");
     }
 
+    private static void RetryActions()
+    {
+        var backend = new Backend();
+        var session = new ChatCommitSession(Origin, new Target(), new GuardedClipboardAdapter(backend));
+        var surface = new Surface();
+        int retries = 0;
+        RecoveryRetryResult result = new RecoveryRetryResult("NotFocused");
+        var presenter = new OriginRecoveryPresenter(Binding(), session, surface, () => { retries++; return result; });
+        var a = Request(A);
+        session.Commit(a); presenter.Refresh();
+        Action stale = surface.Current.Retry;
+        Check(stale != null && surface.Current.RetryLabel == "Try inserting again", "Retry was not offered with a visible label.");
+        stale();
+        Check(retries == 1 && session.View.Transcript == A && surface.Current.Retry != null && surface.Current.Notice.Reason == "RetryFailed" &&
+            surface.Current.Notice.NoticeSeconds >= 10 && surface.Current.Notice.Message.Contains("focus"), "A failed retry did not retain and explain the failure.");
+        result = new RecoveryRetryResult("InsertUnverified", true);
+        surface.Current.Retry();
+        Check(retries == 2 && session.View.TextMayBeInDraft && surface.Current.Retry == null && surface.Current.Copy != null && surface.Current.Dismiss != null &&
+            surface.Current.Notice.Message.Contains("may already be"), "An uncertain retry did not disable retry and preserve Copy/Dismiss.");
+        stale();
+        Check(retries == 2, "A stale uncertain-retry callback inserted again.");
+        presenter.Refresh();
+        Check(surface.Current.Retry == null && surface.Current.View.Message.Contains("duplicate"), "Refreshing lost the uncertain-retry warning.");
+        session.Dismiss(); session.Commit(Request(B)); presenter.Refresh();
+        stale();
+        Check(retries == 2 && session.View.Transcript == B, "An old retry acted on another transcript.");
+        result = new RecoveryRetryResult(null);
+        surface.Current.Retry();
+        Check(retries == 3 && !session.View.Available && surface.Current.Retry == null && surface.Current.Notice.Outcome == CommitOutcome.Inserted &&
+            backend.Writes == 0, "A successful retry retained text or touched the clipboard.");
+
+        session.Commit(Request(A)); presenter.Refresh();
+        Action detached = surface.Current.Retry;
+        presenter.Detach();
+        Check(surface.Current.Retry == null && session.View.Available && Throws<ObjectDisposedException>(detached), "Detach left retry active or discarded text.");
+    }
+
     private static void Isolation()
     {
         foreach (string binary in new[] { "VsCopilotChatVoice.VisualStudio.dll", "VsCopilotChatVoice.Reader.exe" })
@@ -194,7 +231,7 @@ internal static class InputSurfaceRegressionTests
 
     internal static int Run()
     {
-        try { Actions(); Fences(); CallbackRecovery(); Isolation(); }
+        try { Actions(); Fences(); CallbackRecovery(); RetryActions(); Isolation(); }
         catch (Exception ex) { Console.Error.WriteLine("FAIL: " + ex.Message); return 1; }
         Console.WriteLine("PASS: originating recovery surface, " + assertions + " assertions (pure fake UI/backend; no real clipboard, native insertion, send or microphone)");
         return 0;

@@ -297,6 +297,92 @@ internal static class InputPillRegressionTests
         Check(Directory.GetFiles(root, "vcv-record-*.wav").Length == 0, "Owner exit left its WAV.");
     }
 
+    private static void StyleProtocol()
+    {
+        Guid session = Guid.NewGuid();
+        foreach (string color in new[] { "#000000", "#FF8040", "#ffffff" })
+        foreach (int transparency in new[] { 0, 30, 80 })
+        {
+            var message = new InputMessage(InputMessageKind.PillStyle, session, 0, Pid, null, pillStyle: new InputPillStyle(color, transparency));
+            string line = InputControllerProtocol.Format(message);
+            InputMessage parsed = InputControllerProtocol.Parse(line);
+            Check(line.Length <= InputControllerProtocol.MaximumFrameBytes && line.Split('|').Length == 7 && parsed.Session == session && parsed.Peer == Pid &&
+                parsed.Generation == 0 && parsed.PillStyle!.Color == color.ToUpperInvariant() && parsed.PillStyle.Transparency == transparency &&
+                !parsed.WindowHandle.HasValue && !parsed.Level.HasValue && !parsed.AutoSend && !parsed.LivePreview && !parsed.ComputerAudio && parsed.RecordSeconds == 0,
+                "Pill appearance lost bounded shape, colour/transparency or session isolation.");
+        }
+        string prefix = "1|PillStyle|" + session.ToString("N") + "|0|" + Pid;
+        foreach (string suffix in new[] { "", "|#FF8040", "|#FF8040|-1", "|#FF8040|81", "|#FF8040|030", "|#FF8040|+30", "|#FF8040|30.0", "|#FF8040| 30",
+            "|#FF8040|30|1", "|#FF8040|", "|#GG8040|30", "|#FFF|30", "|#FFFF8040|30", "|red|30", "|C:\\private|30" })
+            Reject<InvalidDataException>(() => InputControllerProtocol.Parse(prefix + suffix), "Malformed appearance metadata was accepted.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.PillStyle, session, 1, Pid, null, pillStyle: new InputPillStyle("#FF8040", 30)), "Appearance used a capture generation.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.Start, session, 1, Pid, null, pillStyle: new InputPillStyle("#FF8040", 30)), "Appearance escaped its dedicated command.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.PillStyle, Guid.Empty, 0, Pid, null, pillStyle: new InputPillStyle("#FF8040", 30)), "Appearance had no bound session.");
+        Reject<ArgumentException>(() => new InputMessage(InputMessageKind.PillStyle, session, 0, Pid, null), "Appearance had no validated payload.");
+    }
+
+    private static void StyleLifecycle(string root)
+    {
+        using (var fixture = new Fixture(root))
+        {
+            Check(fixture.Client.SupportsPillStyle, "Pill appearance capability was not negotiated.");
+            fixture.Client.SendPillStyleAsync(new InputPillStyle("#FF8040", 30)).GetAwaiter().GetResult();
+            fixture.Send(InputMessageKind.Start, handle: 1); fixture.Expect(InputMessageKind.Ready);
+            Has(root, "style");
+            Check(Lines(root)[0] == "style #FF8040 0.70", "Style sent before host launch was not applied before Start.");
+            RecordingOperation recording = fixture.Recording!;
+            fixture.Client.SendPillStyleAsync(new InputPillStyle("#0080FF", 80)).GetAwaiter().GetResult();
+            Wait(() => Lines(root).Contains("style #0080FF 0.20"), "An active pill did not receive a live style update.");
+            Check(ReferenceEquals(recording, fixture.Recording) && fixture.Messages.IsEmpty && fixture.Failures.IsEmpty, "Appearance restarted capture or emitted a lifecycle acknowledgement.");
+            fixture.Client.SendPillStyleAsync(new InputPillStyle("#0080FF", 80)).GetAwaiter().GetResult();
+            fixture.Send(InputMessageKind.Cancel); fixture.Expect(InputMessageKind.Cancelled); Has(root, "cancel");
+            Check(Lines(root).Count(line => line == "style #0080FF 0.20") == 1, "Unchanged style was redundantly queued.");
+        }
+        Has(root, "quit");
+
+        string replacement = Path.Combine(root, "replacement");
+        Directory.CreateDirectory(replacement);
+        using (var pill = new CapturePill(Executable, Pid, reason => throw new InvalidOperationException(reason), handle => handle == 1 || handle == 2, () => 1))
+        {
+            pill.SetStyle(new InputPillStyle("#112233", 0));
+            pill.Prewarm();
+            Wait(() => Lines(root).Contains("style #112233 1"), "Prewarmed host did not receive retained style.");
+            Environment.SetEnvironmentVariable(LogVariable, Path.Combine(replacement, "pill.log"));
+            pill.Begin(2); pill.Ready();
+            Has(replacement, "ready");
+            Check(Lines(replacement)[0] == "style #112233 1" && Lines(replacement)[1].StartsWith("start "), "Replacement host lost style or applied it after starting.");
+        }
+        Has(replacement, "quit");
+    }
+
+    internal static int RunStyles(string extension)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "ips-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(root);
+        string[] names = { LogVariable, ModeVariable, "VSCOPILOTCHATVOICE_FAKE_STYLE_FILE" };
+        string?[] previous = names.Select(Environment.GetEnvironmentVariable).ToArray();
+        ResolveEventHandler resolve = NativeReaderRegressionTests.ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        try
+        {
+            Environment.SetEnvironmentVariable(LogVariable, Path.Combine(root, "pill.log"));
+            Environment.SetEnvironmentVariable(ModeVariable, null);
+            Environment.SetEnvironmentVariable(names[2], Path.Combine(root, "styles.log"));
+            File.WriteAllBytes(Path.Combine(root, "model.bin"), new byte[] { 0x6c, 0x6d, 0x67, 0x67, 1, 2, 3, 4 });
+            StyleProtocol(); StyleLifecycle(root);
+            assertions += InputCaptureWiringRegressionTests.AppearanceExtension(extension);
+            Console.WriteLine("PASS: live scoped pill appearance, " + assertions + " assertions; actual DLL, real controller IPC and fake pill host/audio only");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally
+        {
+            AppDomain.CurrentDomain.AssemblyResolve -= resolve;
+            for (int i = 0; i < names.Length; i++) Environment.SetEnvironmentVariable(names[i], previous[i]);
+            Directory.Delete(root, true);
+        }
+    }
+
     internal static int Run(string extension)
     {
         string root = Path.Combine(Path.GetTempPath(), "ip-" + Guid.NewGuid().ToString("N").Substring(0, 8));

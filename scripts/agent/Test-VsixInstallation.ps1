@@ -14,9 +14,11 @@ param(
     [Parameter(Mandatory = $true, ParameterSetName = 'Build')][string]$BuildDirectory,
     [string[]]$ExpectedEntries = @('extension.vsixmanifest', 'VsCopilotChatVoice.VisualStudio.dll',
         'VsCopilotChatVoice.VisualStudio.pkgdef', 'Reader/VsCopilotChatVoice.Reader.exe',
-        'Reader/VsCopilotChatVoice.Reader.exe.config', '[Content_Types].xml', 'manifest.json', 'catalog.json'),
+        'Reader/VsCopilotChatVoice.Reader.exe.config', '[Content_Types].xml', 'manifest.json', 'catalog.json',
+        'Controller/VsCopilotChatVoice.InputController.exe', 'Controller/VsCopilotChatVoice.InputController.exe.config', 'Controller/VsCopilotChatVoice.PillHost.exe', 'Controller/VsCopilotChatVoice.PillHost.exe.config', 'Controller/VsCopilotChatVoice.Capture.dll', 'Controller/VsCopilotChatVoice.Pill.dll', 'Controller/NAudio.dll', 'Controller/NAudio.Core.dll', 'Controller/NAudio.Asio.dll', 'Controller/NAudio.Midi.dll', 'Controller/NAudio.Wasapi.dll', 'Controller/NAudio.WinForms.dll', 'Controller/NAudio.WinMM.dll', 'Controller/Microsoft.Win32.Registry.dll', 'Controller/System.Security.AccessControl.dll', 'Controller/System.Security.Principal.Windows.dll'),
     [string[]]$PayloadFiles = @('VsCopilotChatVoice.VisualStudio.dll', 'VsCopilotChatVoice.VisualStudio.pkgdef',
-        'Reader/VsCopilotChatVoice.Reader.exe', 'Reader/VsCopilotChatVoice.Reader.exe.config'),
+        'Reader/VsCopilotChatVoice.Reader.exe', 'Reader/VsCopilotChatVoice.Reader.exe.config',
+        'Controller/VsCopilotChatVoice.InputController.exe', 'Controller/VsCopilotChatVoice.InputController.exe.config', 'Controller/VsCopilotChatVoice.PillHost.exe', 'Controller/VsCopilotChatVoice.PillHost.exe.config', 'Controller/VsCopilotChatVoice.Capture.dll', 'Controller/VsCopilotChatVoice.Pill.dll', 'Controller/NAudio.dll', 'Controller/NAudio.Core.dll', 'Controller/NAudio.Asio.dll', 'Controller/NAudio.Midi.dll', 'Controller/NAudio.Wasapi.dll', 'Controller/NAudio.WinForms.dll', 'Controller/NAudio.WinMM.dll', 'Controller/Microsoft.Win32.Registry.dll', 'Controller/System.Security.AccessControl.dll', 'Controller/System.Security.Principal.Windows.dll'),
     [byte[]]$ManifestPrefix = @(60, 80, 97),
     [string]$ForbiddenReferencePattern = 'Capture|NAudio|VoiceRunner|Pill|Launcher|InputController|Whisper|Model'
 )
@@ -72,7 +74,9 @@ try {
             try { $packagedHash = [BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-', '') }
             finally { $stream.Dispose(); $hash.Dispose() }
             if ($packagedHash -ne (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash) { throw "Payload hash mismatch: $name" }
-            if ([IO.Path]::GetExtension($name) -in @('.dll', '.exe')) {
+            # The extension's own assembly and the Reader worker must not reference capture, audio or pill code. The Controller\ files are separate
+            # programs that exist to use them, so this reference check does not apply to them (they are still listed, hashed and size-bounded above).
+            if ([IO.Path]::GetExtension($name) -in @('.dll', '.exe') -and -not $name.StartsWith('Controller/', [StringComparison]::Ordinal)) {
                 $references = @([Reflection.Assembly]::ReflectionOnlyLoadFrom($path).GetReferencedAssemblies())
                 if ($references.Count -eq 0 -or @($references | Where-Object { $_.Name -match $ForbiddenReferencePattern }).Count -ne 0) {
                     throw "Invalid or forbidden assembly references: $name"

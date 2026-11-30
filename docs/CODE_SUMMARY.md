@@ -4,6 +4,31 @@ VsCopilotChatVoice is an independent Visual Studio Copilot Chat voice integratio
 development. Its .NET Framework 4.8 solution contains a thin AsyncPackage VSIX, a separate
 x64 WPF/System.Speech reader, an external-use net48 capture library, and an executable regression harness.
 
+Watcher repair (local 2026-11-30): `ChatTranscriptReader` attaches underlying WPF item identities to `ChatItemInfo`.
+`ChatTranscriptBuffer` (in shared `ChatTranscriptAnalyzer.cs`) retains a bounded known turn across identity-overlapping headerless tails.
+`ReplyMonitor` resets this state at chat/lifecycle boundaries and closes/logs incomplete streams after sustained extraction loss;
+the existing analyzer, stability tracker and stream planner still own classification, completion gating and no-replay checks.
+`ChatTranscriptReaderRegressionTests` exercises the production extractor with offscreen WPF peers. See KEY_FLOWS.md.
+
+Recovery retry (local 2026-11-30): the external controller's RecoveryForm adds a keyboard-reachable Try inserting again action. OriginRecoveryPresenter
+uses RecoveryRetryResult to distinguish confirmed insertion from failure/possible insertion; ChatCommitSession releases only the owning confirmed
+transcript or preserves its uncertainty warning. InsertionCoordinator reruns insertion with the original metadata identity/revision and Send disabled.
+See KEY_FLOWS.md for the recovery chain. No speech, capture or insertion ownership moves into Visual Studio.
+
+Settings appearance (local 2026-11-30): `SettingsView` paints a background-only alpha preview with contrasting text/caret and owns the Windows
+ColorDialog via a small native-window owner adapter. A picker delegate enables isolated tests; accepted RGB values use the existing scoped save
+pipeline, while transparency stays separate. Theme/High Contrast subscriptions are released on disposal. Forms/Drawing are framework UI references only.
+
+Live pill style (local 2026-11-30): `VoiceRuntimeSettings` publishes the effective immutable `InputPillStyle`; `ChatInputWiring` forwards changes through
+the negotiated owner/session-bound `InputControllerClient` connection. `CapturePill` retains/replays the style across host launches; capture-mode
+`PillHost` gives controller styles priority over standalone disk polling. No settings-path transfer, new assembly dependency or capture ownership change.
+
+Installed preview lifecycle (2026-11-30): `DebugInstanceGate` / `FeatureGates` centralize preview admission and explicit overrides.
+`ControllerLifecycle` models package-owned controller lifetime; `ControllerSupervisor` performs launches and idle-stop requests without taking
+ownership of externally supplied controllers. Installed Debug self-enables, while launch helpers explicitly select disabled/external/package capture
+and preserve insertion suppression. The external server serializes Start preparation and shutdown admission, revalidating stop/activity after awaits.
+No capture, transcription or speech moves into devenv. Default packaging resolves controller and PillHost outputs separately, or uses a shared OutDir.
+
 ## Components
 
 ```mermaid
@@ -221,8 +246,8 @@ no startup/native feed activation. Existing unbound UI/default behavior stays un
 
 Slice E acceptance tooling: `Test-VsixInstallation.ps1` retains installed mode and adds strict isolated
 build entry/hash/reference/prefix/size verification; `Test-VsixPayloadGuard.ps1` supplies15 archive
-fixture assertions and installed-mode compatibility. The current `Invoke-OfflineRegressionSweep.ps1` runs60
-allowed offline routes serially; `Test-OfflineRegressionSweep.ps1` uses a single-route fake executable
+fixture assertions and installed-mode compatibility. `Invoke-OfflineRegressionSweep.ps1` runs
+allowlisted offline routes serially; `Test-OfflineRegressionSweep.ps1` uses a single-route fake executable
 to verify stderr, exit and summary guards without recursively running the full sweep.
 
 ### VsCopilotChatVoice.InputController

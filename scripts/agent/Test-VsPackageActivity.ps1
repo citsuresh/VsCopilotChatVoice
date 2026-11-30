@@ -1,6 +1,7 @@
 <#
 Purpose: Verify exact-source entry/error counts in a Visual Studio activity log without emitting its contents.
-Parameters: LogPath, Source, MinimumEntries, ExpectedErrors and optional AllowConcurrentWrite.
+Parameters: LogPath, Source, MinimumEntries, ExpectedErrors, optional AllowConcurrentWrite,
+and MonitorStateLimit (0 by default; up to 100 whitelisted content-free watcher/recovery states).
 Access: Read-only; does not change files, VS, focus or settings.
 #>
 [CmdletBinding()]
@@ -9,7 +10,8 @@ param(
     [ValidateNotNullOrEmpty()][string]$Source = 'VsCopilotChatVoice',
     [ValidateRange(0, 2147483647)][int]$MinimumEntries = 1,
     [ValidateRange(0, 2147483647)][int]$ExpectedErrors = 0,
-    [switch]$AllowConcurrentWrite
+    [switch]$AllowConcurrentWrite,
+    [ValidateRange(0, 100)][int]$MonitorStateLimit = 0
 )
 
 $ErrorActionPreference = 'Stop'
@@ -42,4 +44,23 @@ if ($entries.Count -lt $MinimumEntries) {
 if ($errors.Count -ne $ExpectedErrors) {
     throw "Expected $ExpectedErrors errors for $Source; found $($errors.Count)."
 }
-[pscustomobject]@{ Source = $Source; Entries = $entries.Count; Errors = $errors.Count }
+$result = [pscustomobject]@{ Source = $Source; Entries = $entries.Count; Errors = $errors.Count }
+if ($MonitorStateLimit -gt 0) {
+    $pattern = '^Reader: (reply monitor (?:started|stopped|baseline taken; replies already on screen are not read|' +
+        'sees rows=\d+ tail=\d+ named=\d+ (?:no-assistant-turn|reply bodies=\d+ tools=\d+ footer=(?:True|False) later=\d+ chars=\d+) ' +
+        'source=(?:Current|Recovered|Unavailable|Untracked|LimitExceeded)' +
+        '(?: logical=(?:-1|\d+) rawBodies=\d+ rawTools=\d+ rawFooters=\d+ ' +
+        'reason=(?:Current|Recovered|Empty|MissingFirstIdentity|NoRetainedRows|NoOverlap|IncompleteSuffix|MissingOverlapIdentity|' +
+        'OverlapMismatch|DuplicateIdentity|NoIdentities|LimitExceeded|UnclassifiedRecovery) ' +
+        'cache=\d+ anchor=(?:-1|\d+) overlap=\d+ matched=\d+ sample=[0-8] ids=[0-8] known=[0-8] ' +
+        'anchors=(?:none|(?:-2|-1|\d+)(?:,(?:-2|-1|\d+)){0,7}) ' +
+        'responding=(?:True|False|Unknown) baseline=(?:True|False) saw=(?:True|False) ' +
+        'stream=(?:True|False) mismatch=(?:True|False) failed=(?:True|False) sent=\d+)?))$'
+    $states = @(
+        foreach ($entry in $entries) {
+            if ($entry.description -cmatch $pattern) { [pscustomobject]@{ State = $matches[1] } }
+        }
+    )
+    $result | Add-Member -NotePropertyName MonitorStates -NotePropertyValue @($states | Select-Object -Last $MonitorStateLimit)
+}
+$result

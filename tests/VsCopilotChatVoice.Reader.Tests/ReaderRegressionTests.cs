@@ -499,6 +499,7 @@ internal static class ReadAlongNavigationTests
         if (args.Length == 2 && args[0] == "--automatic-playback-probe") return ReplyPolicyRegressionTests.Run("automatic", args[1]);
         if (args.Length == 2 && args[0] == "--speaker-state-probe") return ReplyPolicyRegressionTests.Run("speaker", args[1]);
         if (args.Length == 2 && args[0] == "--input-pill-probe") return InputPillRegressionTests.Run(args[1]);
+        if (args.Length == 2 && args[0] == "--pill-appearance-sync-probe") return InputPillRegressionTests.RunStyles(args[1]);
         if (args.Length == 1 && args[0] == "--input-pill-isolation-probe") return InputPillIsolationRegressionTests.Run();
         if (args.Length == 3 && args[0] == "--chat-hwnd" && args[2] == "--capture-lifecycle") return InputPillRegressionTests.FakeHost();
         if (args.Length == 5 && args[0] == "--input-pill-backend-host") return InputBackendRegressionTests.HostChild(int.Parse(args[1]), args[2], args[3], args[4], pill: true);
@@ -543,6 +544,8 @@ if (args.Length == 1 && args[0] == "--reply-stream-probe") return ReplyStreamReg
 if (args.Length == 1 && args[0] == "--transcription-setup-probe") return TranscriptionSetupRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--engine-check-probe") return EngineCheckRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--foreground-access-probe") return ForegroundAccessRegressionTests.Run();
+if (args.Length == 1 && args[0] == "--controller-lifecycle-probe") return ControllerLifecycleRegressionTests.Run();
+if (args.Length == 2 && args[0] == "--controller-supervisor-probe") return ControllerSupervisorRegressionTests.Run(args[1]);
         if (args.Length == 1 && args[0] == "--pill-anchor-probe") return PillAnchorRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-measure-probe") return PillMeasureRegressionTests.Run();
         if (args.Length == 1 && args[0] == "--pill-style-probe") return PillStyleWatcherRegressionTests.Run();

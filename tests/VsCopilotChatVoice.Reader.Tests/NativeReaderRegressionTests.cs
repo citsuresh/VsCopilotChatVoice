@@ -1445,6 +1445,41 @@ internal static class NativeReaderRegressionTests
             Check(!gate(args, "1"), "Ungated/main/nonexact root enabled the preview.");
         Check(gate(new[] { "devenv.exe", "/RootSuffix", "Exp" }, "1"), "Exact Debug Exp gate was refused.");
         Check(gate(new[] { "/rootsuffix", "exp" }, "1"), "Gate changed established case-insensitive argument handling.");
+        // The main Visual Studio instance runs a Debug build's opt-in features only with VSCOPILOTCHATVOICE_MAIN_VS=1 (exact), besides the feature's own opt-in.
+        Type instanceGate = previewType.Assembly.GetType("VsCopilotChatVoice.VisualStudio.DebugInstanceGate", true);
+        Func<string[], string, bool> allowed = (args, main) => (bool)instanceGate.GetMethod("IsAllowed", Static).Invoke(null, new object[] { args, main });
+        Check(Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_MAIN_VS") != "1", "The main-instance opt-in is set in the test environment, which would hide gate failures.");
+        Check(allowed(new[] { "devenv.exe" }, "1") && allowed(new string[0], "1") && allowed(new[] { "/RootSuffix", "Main" }, "1"), "The main-instance opt-in was refused.");
+        foreach (string main in new[] { null, "", "0", "true", " 1", "1 " })
+            Check(!allowed(new[] { "devenv.exe" }, main), "A non-exact main-instance opt-in was accepted: " + (main ?? "unset"));
+        Check(allowed(new[] { "devenv.exe", "/RootSuffix", "Exp" }, null) && !allowed(new[] { "devenv.exe", "/RootSuffix", "Exp2" }, null), "The experimental-instance rule changed.");
+        Check(gate(new[] { "devenv.exe" }, "1") == false, "The preview gate opened for the main instance without the opt-in variable.");
+        // The extension can switch its own features on at startup (no variables, no script): FeatureGates.SelfEnabled, false until the package sets it.
+        Type featureGates = previewType.Assembly.GetType("VsCopilotChatVoice.VisualStudio.FeatureGates", true);
+        PropertyInfo selfEnabled = featureGates.GetProperty("SelfEnabled", Static);
+        Func<bool> ambient = () => (bool)enabled.Invoke(null, new object[] { new[] { "devenv.exe" }, null });
+        string savedPreview = Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_READER_PREVIEW"), savedMain = Environment.GetEnvironmentVariable("VSCOPILOTCHATVOICE_MAIN_VS");
+        try
+        {
+            Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_READER_PREVIEW", null); Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_MAIN_VS", null);
+            Check(!(bool)selfEnabled.GetValue(null) && !ambient(), "Features were on before the package switched them on.");
+            selfEnabled.SetValue(null, true);
+            Check(ambient(), "A self-enabled extension did not open the preview gate in an ordinary Visual Studio.");
+            Check(!gate(new[] { "devenv.exe" }, "0") && !gate(new[] { "devenv.exe" }, ""), "An explicit opt-in value was overridden by self-enabling.");
+            Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_READER_PREVIEW", "0");
+            Check(!ambient(), "An environment variable set to 0 did not keep the feature off.");
+            Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_READER_PREVIEW", null);
+            selfEnabled.SetValue(null, false);
+            Check(!ambient(), "Switching self-enabling off did not close the gate.");
+            MethodInfo decide = featureGates.GetMethod("ShouldSelfEnable", Static);
+            Func<string, bool, bool> should = (disable, flag) => (bool)decide.Invoke(null, new object[] { disable, flag });
+            Check(should(null, true) && should("1", true) && should("", true) && !should("0", true) && !should(null, false) && !should("1", false), "The self-enable decision changed.");
+        }
+        finally
+        {
+            selfEnabled.SetValue(null, false);
+            Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_READER_PREVIEW", savedPreview); Environment.SetEnvironmentVariable("VSCOPILOTCHATVOICE_MAIN_VS", savedMain);
+        }
         var path = previewType.GetMethod("PreferencePath", Static);
         string isolated = Path.Combine(directory, "override.txt");
         string normal = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ChatVoice", "reader-version.txt");

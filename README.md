@@ -3,7 +3,159 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
-## Current candidate: 0.5.94 (installed in Exp; manual acceptance largely done, 2026-11-29)
+## 0.5.100 preview (reviewed and built; not installed)
+
+- Includes the combined reader recovery, recovery retry, pill appearance and package-managed controller work below. Manual pre-commit review found
+  five introduced issues; all five are fixed with regression coverage before the approved commit/push.
+- Both launch helpers explicitly disable capture when neither `-EnableMic` nor `-PackageController` is selected. Package-managed capture remains a
+  separate supported mode. `-NoInsert` now survives that path and prevents draft insertion; normal installed insertion remains unchanged.
+- Controller shutdown serializes with Start preparation and rechecks the current stop request/activity after asynchronous idle checks. A withdrawn
+  stop request or newly admitted operation cannot be cancelled by a stale idle result. Clearing a saved pill-colour override persists before focus-loss
+  display restoration. Default-output VSIX builds now resolve PillHost payloads from its own project output rather than the controller's directory.
+- Fresh combined and default-output Visual Studio MSBuild Rebuilds and the IDE solution build pass. Twelve targeted routes/guards pass **7,183
+  assertions**, including deterministic shutdown interleavings, actual-DLL colour clearing, launcher gates and package output checks.
+  The final combined sweep passes **27 routes / 10,583 assertions**; the separate launcher-gate check passes 48 assertions. Strict verification
+  confirms version 0.5.100 and all 20 runtime payload files. Existing compiler/analyzer warnings remain; these are not exhaustive native acceptance.
+- Distribute the **Debug preview** VSIX: Release compiles these preview feature gates closed. Normal installed Debug self-enables unless an existing
+  explicit opt-out disables a feature; the legacy user-environment opt-in helper is not required. Manifest compatibility remains x64 Visual Studio
+  2022/2026 (`[17.0,19.0)`) with .NET Framework 4.8+. Version 0.5.100 upgrades 0.5.99 without changing the extension identity.
+- User approved commit, push and a fresh post-commit VSIX rebuild/publication to ignored `bin`; installation remains manual. Close the target Visual
+  Studio instances before using the installer and select compatible instances. A normal-hive installation does not also update the experimental hive.
+  The running Exp still uses the live-tested 0.5.99 `.n99-wi197` build; no instance was restarted or updated for this review. New 0.5.100 fixes are
+  offline-verified, not native-accepted. Live recovery retry/focus/keyboard and pill colour/transparency/inheritance acceptance remain pending.
+
+## Ordered transcript recovery (2026-11-30; installed in Exp, reproduced case passes live retest)
+
+- Diagnostic Exp streamed three blocks at 18:37:42-49 local, then header virtualization exposed `4,5,6,new,new,7`. Recovery required contiguous cached
+  rows and rejected new tool/body rows before the retained footer. Chat became idle; extraction stayed unavailable and the stream closed at 18:38:14.
+- Recovery now requires every retained suffix identity in order, permitting new identified rows between them. The current first row must still anchor
+  in the cache. Missing, reordered, duplicate or unidentifiable overlap remains unavailable. Bounds, turn classification, chat reset, baseline,
+  responding, stable completion and already-spoken-prefix guards are unchanged. No cached-only completion or replay is introduced.
+- New monitor and streaming reproductions failed before the production change and pass afterward. Coverage includes the exact measured identity map,
+  actual offscreen WPF peers, immediate stable-paragraph streaming, held-back final text, idle/stability gates, no replay, changed-spoken-text refusal,
+  later user-turn boundaries and row/character limits.
+- Fresh combined no-deploy solution Rebuild (`.n99-wi197`, `obj\watchinsert197`) and IDE test-project build pass. Seven focused routes pass **2,498
+  assertions**: monitor 139, streaming 44, blocks 16, queue 533, automatic 220, actual-DLL playback 247 and Settings 1,299. Parallel pill-style sync
+  also passes 127 assertions. Strict package guard passes for version 0.5.99 / 20 runtime files. Existing unrelated warnings remain.
+- After approved saved-document/idle/recovery preflight, old Exp 32344 and controller 67496 exited gracefully. Official uninstall/install/configuration
+  each succeeded. Installed extension, Reader, controller and pill-host hashes match `.n99-wi197`; extension SHA-256 is
+  `078CFA3FB4BBF0284AC9480F1A6847A0DD03DC103FA949F87194234C512CFF35`. Exp 43396 started at 19:01:28.305 +05:30 and is responsive.
+  Its dedicated `%TEMP%\vcv-session-20261130-190128\exp-activity.xml` initially reports ten package entries, zero errors and monitor started.
+  Both normal instances, their installation and three protected shared preference hashes remain unchanged. Existing private preferences were reused.
+- User waived another colour-button check; the optional UI verification was stopped and its cursor indicator restored. During that runtime validation,
+  no settings edits, recording, target chat submission, main installation, commit or push occurred. Replies already displayed at startup are not replayed.
+- **Live retest passed for the reproduced case:** the user reports multipart replies now reach Reader. The five-minute content-free watch recorded two
+  progressively appended streams, each completing at seven blocks (19:06:45 and 19:08:37 local). Native recovery accepted interleaved identities such
+  as `1,2,3,new,4`, then appended the newly stable block. Seventeen changed recovered summaries were logged; there were no stopped-stream or
+  changed-earlier-paragraph failures and zero package errors during the watch. This supports the specific fix, not exhaustive acceptance or a measured
+  UI-to-audio latency guarantee. The bounded watch completed; it is no longer actively monitoring.
+
+## Live pill colour synchronization (2026-11-30; included in combined Exp deployment, native acceptance pending)
+
+- The user reproduced a saved Solution colour (`#FF8040`) with the live pill still blue. The capture-launched pill host was polling Global settings
+  without a solution path; temporary Window overrides were also unavailable to that separate process. Saving/previewing the colour did not forward it.
+- The owning VS now sends its effective Global/Solution/Window RGB and transparency on controller connection and settings changes, using the existing
+  peer/session-verified pipe and a negotiated, bounded appearance-only frame. Reset, inheritance and solution changes use the same path. No solution
+  paths or preference files are copied to the host, and no recording, transcription or insertion is requested by an appearance update.
+- The controller retains the last style for idle/prewarmed/replacement hosts and sends it before the next Start. Once a capture host receives that style,
+  its standalone disk polling cannot overwrite it. High Contrast still wins. Older controllers retain their previous behavior and receive no new frames.
+- Isolated Visual Studio MSBuild solution/package build passes (`.nps-o1`, `obj\pillsync`, deployment disabled); IDE test-project build passes. Eight
+  focused routes pass **3,414 assertions**: appearance sync 127, Settings 1,299, standalone style feed 25, pill protocol 434, capture frontend 614,
+  pill isolation 223, capture backend 446 and offline input wiring 246. The strict 20-runtime-file package guard passes for version 0.5.99.
+  New route: `& .\.nps-o1\VsCopilotChatVoice.Reader.Tests.exe --pill-appearance-sync-probe .\.nps-o1\VsCopilotChatVoice.VisualStudio.dll`.
+- Included in the freshly rebuilt `.n99-wi197` combined extension/controller/pill-host deployment above. Native orange colour/transparency while recording
+  and scope Reset/inheritance remain unaccepted; no recording was performed by the deployment operator. Parallel Reader work is preserved.
+  No production settings, draft, microphone, commit or push was changed by this fix.
+
+## Pill colour preview and picker (2026-11-30; combined build installed in Exp)
+
+- The hex textbox previews the pill colour with the transparency slider's alpha over the Settings page. Text and caret stay opaque and choose black
+  or white for contrast against the blended colour. Inherited/default values remain visible in italic rather than low-contrast dimmed text.
+- **Choose colour...** opens the standard Windows colour dialog, owned by the Settings window, with the custom RGB panel expanded; it is not limited
+  to a fixed palette. It starts with the displayed colour, saves an accepted choice to the selected scope, and leaves transparency unchanged. Cancel
+  changes nothing. Hex editing, inheritance and Reset remain available; invalid hex keeps the saved colour in the preview and retains the validation message.
+- Theme changes refresh contrast; High Contrast uses system colours instead of the alpha preview. Speech and capture remain external and unchanged.
+- Isolated no-deploy Visual Studio MSBuild solution/package build passes (`.npp-o1`, `obj\pillpreview`); actual-DLL `--settings-probe` passes **1,295
+  assertions**, including custom RGB accept/cancel/failure, all scopes, RGB/alpha updates, inherited styling, contrast, High Contrast and keyboard order.
+	The strict package guard passes (20 runtime files). The default-output packaging issue introduced in this batch is fixed in 0.5.100 above.
+- The current combined `.n99-wi197` build includes the picker in Exp. The live Choose pill colour button was enabled in the preceding diagnostic build;
+  the user confirmed the picker on 2026-11-30. This does not claim exhaustive native-dialog accept/cancel testing. Normal instances remain unchanged.
+  The parallel reply-watcher work is preserved; no Reader source files were edited for this Settings change.
+
+## Earlier reply-watcher diagnosis (2026-11-30; superseded by ordered recovery above)
+
+- **Acceptance failed:** a new reply in Exp 38292 started a one-block stream at 17:48:02 local time, then extraction stayed unavailable until the
+  explicit incomplete-stream closure at 17:48:26. A separate content-free observation found four body rows and an idle chat but no assistant header.
+  The prefix repair below is insufficient; the precise rejected identity overlap has not yet been measured. A later C# inspection failed on EnvDTE
+  COM type conversion before setting a breakpoint; it was detached, Exp remained responsive and the two original Settings breakpoints were preserved.
+- **Diagnostic-only follow-up (now installed in Exp):** recovery now reports a fixed reason, pre-observation cache size, first anchor, required/matched overlap,
+  and up to eight row-to-cache reference-index matches (`-2` missing identity, `-1` new identity, otherwise the cached row index). No object addresses,
+  hashes, type names, reply text or identities are logged. Watcher summaries also include logical versus exposed row counts, raw body/tool/footer-marker
+  counts and responding/baseline/stream flags. These are observations before that tick's gates, not inferred completion or permission to read.
+  Extraction, stability, baseline, streaming and 20-second loss rules are unchanged. Only changed summaries are emitted.
+- **Combined diagnostic build verified:** fresh no-deploy Visual Studio MSBuild solution **Rebuild** and IDE test-project build pass. Seven focused
+  routes plus the log-checker test pass **2,482 assertions**: monitor 116, stream 33, blocks 16, queue 533, automatic playback 220, reader playback 247,
+  Settings 1,295 (including the actual-DLL colour picker) and log checker 22. Strict package guard passes for version 0.5.99 / 20 runtime files.
+	Fresh deployment output is `.n99-wd196`, matching intermediates `obj\watchdiag196`; its installed hash is recorded below. Existing warnings remain.
+  This is diagnostic instrumentation, not a second fix. New-turn runtime rejection diagnostics and successful paragraph streaming still need acceptance.
+- The next approved Exp installation must **Rebuild the current combined worktree**, preserving both agents' changes, rather than reinstalling the older
+  frozen watcher package. Verify **Choose colour...** beside the pill hex textbox after relaunch. Preparing the diagnostic build does not authorize
+  installation, restart, recording, chat submission or settings changes.
+- Approved deployment preflight (2026-11-30): a fresh combined solution Rebuild in `.n99-wd196` / `obj\watchdiag196`, all 2,482 focused assertions and
+  the strict package guard pass. The reusable `Request-ExpExit.ps1` defaults to unsaved-document counting; optional `-Close` checks exact PID/start,
+  IDE path, RootSuffix Exp and saved documents before requesting graceful exit (no save/kill). Its stale/main refusals and WhatIf path were verified.
+	Old Exp 38292 had zero unsaved documents and an idle chat; it and controller 83144 exited gracefully. Official uninstall/install/configuration each
+  exited 0. Installed extension, Reader, controller and pill-host hashes match `.n99-wd196`; extension SHA-256 is
+  `2955B187AC9E59922BCFBF429F7143E7D4871C99CB9DC7A7DFB98CBCCDF0DADE`. Exp 32344 started at 18:30:18.132 +05:30 and is responsive.
+  Dedicated log: `%TEMP%\vcv-session-20261130-183017\exp-activity.xml`. Initial startup had nine package entries, zero errors and the monitor-started
+  event; later two capture-input connection errors reported `System.IO.IOException (-2146232800)`. These are not evidence of a reply-monitor cause
+  or a clean capture acceptance pass. User confirmed the colour picker. Both normal instances remain running and outside this deployment.
+  Next: restore Exp if minimized, open Copilot Chat, let the baseline settle, then generate a new multi-paragraph reply. Existing displayed replies
+  are intentionally not replayed. If capture stalls, report the time without toggling read-aloud, switching chats or restarting before diagnostics.
+  No new-turn streaming success or second behavioral fix is claimed.
+- A live C# breakpoint captured an active watcher with baseline complete, responding previously observed, and an open stream with one block sent,
+  but the exposed transcript classified as `no-assistant-turn`. This proves extraction loss during that missed reply, not why the native header disappeared.
+- The local fix retains a known turn's disappearing prefix only when current rows overlap the retained suffix in order by stable WPF item identity.
+  It never matches reply text or guesses an assistant role for an unrelated headerless tail. Chat/context changes and monitor stop/start clear the buffer.
+- Retention is bounded to 512 rows / 262,144 characters. Empty, reordered, non-overlapping or unidentifiable tails remain unavailable; no cached snapshot
+  is treated as fresh completion. Source status is logged without reply text. Existing baseline, responding, stability and no-duplicate streaming gates remain.
+- After 20 seconds of continuous extraction loss, an open stream is explicitly closed and logged as incomplete, even if responding is stale or unknown.
+  Its identity is retained until normal retirement so the already spoken prefix is not replayed. Missing/unseen text cannot be recovered safely.
+- Visual Studio MSBuild no-deploy solution/package build and IDE test-project build pass. Six focused routes pass **1,139 assertions**: chat monitor 90
+  (including actual offscreen WPF peer extraction), streaming 33, block conversion 16, queue 533, automatic playback 220, reader playback 247.
+  Build output is isolated in `.n99-wf194`; matching intermediate output uses `obj\watchfix194`, leaving the installed build's symbol path untouched.
+- After explicit approval, old Exp 98412 (zero unsaved documents) quit gracefully and its controller exited. Official Exp uninstall/install/configuration
+  refresh each exited 0. Installed payload hashes match the frozen `.n99-wf194` package (0.5.99; extension DLL SHA-256
+  `5634ACCD97DE536418C5678D7B34C60F398E54DB7769112B3857EEF148C6AB1F`). Fresh Exp PID 38292 is responsive; its package log reports zero errors.
+- **Live prefix recovery observed:** exposed rows dropped from 21 to 2 while the watcher retained the same four reply bodies / 3,765 characters and
+  logged `source=Recovered`. Baseline suppression still skipped the reply already displayed at startup. A new complete reply's end-to-end reading
+	subsequently failed as recorded above; do not infer end-to-end acceptance from this startup recovery alone.
+- Existing private preferences were reused. Both normal VS instances stayed running, their installed DLL hash and three shared preference hashes
+  are unchanged. No recording, target chat submission, settings change, commit or push was performed. Debugger is detached.
+- Reuse `Test-VsPackageActivity.ps1 -AllowConcurrentWrite -MonitorStateLimit 8` for bounded content-free watcher states alongside entry/error counts;
+	default output remains unchanged. The whitelist accepts both old summaries and the exact new diagnostic grammar, never arbitrary log descriptions.
+  Run `& .\tests\Test-VsPackageActivity.ps1` for synthetic privacy/default/source/whitelist/order/limit/error checks; the owned fixture is removed.
+
+## Recovery-button change (2026-11-30; 0.5.99 installed in Exp)
+
+- The recovery window now offers **Try inserting again**, alongside Copy and Dismiss. It brings the originating Visual Studio window forward and retries
+  through the usual identity, trust, focus, clipboard and draft guards. It never sends, even if automatic sending was enabled for the recording.
+- Retry requires a known original chat and an unchanged draft revision; a different chat/instance or an edited draft is refused, leaving the transcript
+  available for Copy or Dismiss. A failed retry uses the same recovery window. Confirmed insertion releases the retained text.
+- If insertion might already have happened, retry is disabled to avoid duplication; Copy/Dismiss and the warning remain available.
+- Visual Studio MSBuild isolated solution/package build passes; ten focused routes pass **6,099 assertions** (coordinator 490, surface 41, recovery 334,
+  commit 203, clipboard 211, adapter 635, provider 2422, paste 468, actual recovery-form accessibility 39, settings 1256). The package guard passes for
+  version 0.5.99 and its 20 runtime files. The controller also builds successfully through Visual Studio. Ordinary full IDE Build Solution remains
+  blocked by the earlier packaging paths looking for PillHost files in the controller's default output; the isolated shared-OutDir build avoids that
+	pre-existing layout issue without changing packaging. Live button/focus/keyboard acceptance is pending.
+- With explicit user approval, official Exp uninstall/install/configuration refresh each exited 0. Installed 0.5.99 extension, Reader, controller and
+  pill-host hashes match the frozen package. Fresh Exp PID 98412 and external controller PID 20172 are responsive; the dedicated activity log has
+  seven package entries and zero package errors. Private ignored `.n99-retry-exp` preferences use the existing engine/model in place, with automatic
+  Send and speech off; no recording or insertion was performed. Three shared preference hashes remain unchanged. Both normal VS instances were left
+  running and their installation was not changed. No commit or push. Historical Exp-only statements below describe earlier testing, not the current
+  main-instance installation.
+
+## Historical candidate: 0.5.94 (then installed in Exp; manual acceptance largely done, 2026-11-29)
 
 This candidate replaces the 0.5.44 state below. Everything runs in the experimental (Exp) instance only; nothing is installed in the
 main Visual Studio instance and nothing is pushed. Speech synthesis, microphone/computer-audio capture and transcription stay in
@@ -2889,6 +3041,11 @@ approval before using it. Main-instance installation remains a separate user act
 Requires Windows x64, Visual Studio 2022/2026 with .NET desktop development and
 Visual Studio extension development tooling, and the .NET Framework 4.8 targeting pack.
 Use Visual Studio's MSBuild (Developer PowerShell), not `dotnet build`, for VSIX packaging:
+
+For approved Exp deployments in this repository, first complete a fresh combined-worktree build and strict package-integrity guard. Then run
+official Exp deployment/relaunch alongside isolated regression tests rather than waiting for the full selected test set. Serialize tests that
+conflict with running Exp, protect unsaved documents/recovery state, and report failures promptly. Parallel deployment is not acceptance: do not
+claim the candidate verified until the tests pass. Main-instance installation still requires separate explicit approval.
 
 ```powershell
 Remove-Item Env:DOTNET_ROOT -ErrorAction SilentlyContinue

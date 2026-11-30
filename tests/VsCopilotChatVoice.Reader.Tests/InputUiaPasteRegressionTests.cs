@@ -1286,7 +1286,7 @@ internal static class InputUiaPasteRegressionTests
         Check(tests.IndexOf("UiaRealInput", StringComparison.Ordinal) < 0 && tests.IndexOf("UiaRealPlatform", StringComparison.Ordinal) < 0, "The test executable links a real binding.");
         string slnx = File.ReadAllText(Path.Combine(root, "VsCopilotChatVoice.slnx"));
         Check(slnx.IndexOf("InsertSmoke", StringComparison.OrdinalIgnoreCase) < 0, "The smoke project is part of the default solution build.");
-        string vsix = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj"));
+        string vsix = VsixProjectGuard.Text(File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj")));
         foreach (string forbidden in new[] { "UiaReal", "UiaPaste", "UiaChat", "Insertion", "InsertSmoke" })
             Check(vsix.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0, "The VSIX project references " + forbidden);
         foreach (string binary in new[] { Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.VisualStudio.dll"), Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VsCopilotChatVoice.Reader.exe") }.Where(File.Exists))

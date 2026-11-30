@@ -91,9 +91,26 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
             target => new ProviderInsertionAdapter(target, report, autoSend), new GuardedClipboardAdapter(recoveryClipboard!), surfaces!, report,
             allowBusyDraft: true, autoSend: autoSend)!;
         requests.Add(generation, coordinator);
+        coordinator.RetryInsertion = () => RetryInsertion(coordinator, hwnd);
         coordinator.Prepare(cancellation);
         return true;
     }, cancellation);
+
+    private RecoveryRetryResult RetryInsertion(InsertionCoordinator original, IntPtr hwnd)
+    {
+        report("insertion-retry");
+        RecoveryRetryResult result = original.TryAgain(
+            () =>
+            {
+                BringResult brought = ForegroundAccess.BringForwardAsync(() => true, () => CaptureControllerServer.IsForegroundWindow(hwnd.ToInt64()), () => ForegroundAccess.IsMinimized(hwnd.ToInt64()),
+                    () => int.MaxValue, () => ForegroundAccess.TryBringForward(hwnd.ToInt64()), ms => { System.Threading.Thread.Sleep(ms); return Task.CompletedTask; },
+                    report, CancellationToken.None).GetAwaiter().GetResult();
+                return brought == BringResult.Brought || brought == BringResult.NotNeeded;
+            },
+            CancellationToken.None);
+        report("insertion-retry-result:" + (result.Failure ?? "Inserted"));
+        return result;
+    }
 
     public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsync(() =>
     {
@@ -102,6 +119,13 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
         request.Rebind(cancellation);
         return request.Complete(transcript, cancellation, admitMutation, phase);
     }, cancellation);
+
+    // True while any failed insertion's text is retained for the person's Copy or Dismiss decision (the controller is not stopped then).
+    public Task<bool> HasPendingWorkAsync() => InvokeAsync(() =>
+    {
+        foreach (var pair in requests) if (pair.Value.Recovery.Available) return true;
+        return false;
+    });
 
     public Task<bool> RecoveryPendingAsync(long generation) => InvokeAsync(() =>
         requests.TryGetValue(generation, out InsertionCoordinator? request) && request.Recovery.Available);
@@ -242,6 +266,7 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
         private const int MaximumShownCharacters = 20000;
         private readonly Button copy = new Button { Text = "Copy transcript", AutoSize = true };
         private readonly Button dismiss = new Button { Text = "Dismiss transcript", AutoSize = true };
+        private readonly Button retry = new Button { Text = "Try inserting again", AutoSize = true };
         private RecoveryPresentation? presentation;
         internal RecoveryForm(ExternalDraftBinding binding, Action<string> report)
         {
@@ -253,8 +278,24 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             TopMost = true;
             var layout = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, Padding = new Padding(16) };
             layout.Controls.Add(status); layout.Controls.Add(transcriptLabel); layout.Controls.Add(transcript);
-            layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
+            layout.Controls.Add(retry); layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
             ApplyAccessibility(layout);
+            retry.Click += (sender, args) =>
+            {
+                // The retry runs on this thread and can take a few seconds (bringing Visual Studio forward, typing): say so before it starts.
+                Action? run = presentation?.Retry;
+                if (run == null) return;
+                retry.Enabled = false; copy.Enabled = false; dismiss.Enabled = false;
+                status.Text = "Trying to insert again...";
+                Update();
+                try { run(); }
+                finally
+                {
+                    retry.Enabled = presentation?.Retry != null;
+                    copy.Enabled = presentation?.Copy != null;
+                    dismiss.Enabled = presentation?.Dismiss != null;
+                }
+            };
             copy.Click += (sender, args) => presentation?.Copy?.Invoke();
             dismiss.Click += (sender, args) => presentation?.Dismiss?.Invoke();
             FormClosing += (sender, args) =>
@@ -269,7 +310,7 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
         {
             Name = "VsCopilotChatVoiceRecoveryForm";
             AccessibleName = "Copilot Voice insertion recovery";
-            AccessibleDescription = "Recovery actions for a transcript that was not inserted into the chat draft. Copy transcript copies it to the clipboard; Dismiss transcript discards it.";
+            AccessibleDescription = "Recovery actions for a transcript that was not inserted into the chat draft. Try inserting again tries to insert it once more; Copy transcript copies it to the clipboard; Dismiss transcript discards it.";
             AccessibleRole = AccessibleRole.Dialog;
             layout.Name = "VsCopilotChatVoiceRecoveryLayout";
             status.Name = "VsCopilotChatVoiceRecoveryStatus";
@@ -287,16 +328,21 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             transcript.AccessibleRole = AccessibleRole.Text;
             transcript.TabStop = true;
             transcript.TabIndex = 2;
+            retry.Name = "VsCopilotChatVoiceRecoveryRetry";
+            retry.AccessibleName = retry.Text;
+            retry.AccessibleDescription = "Brings Visual Studio to the front and tries to insert the transcript into the chat draft again. It is unavailable when the text may already be in the draft.";
+            retry.TabStop = true;
+            retry.TabIndex = 3;
             copy.Name = "VsCopilotChatVoiceRecoveryCopy";
             copy.AccessibleName = copy.Text;
             copy.AccessibleDescription = "Copies the transcript to the clipboard so it can be pasted into the chat.";
             copy.TabStop = true;
-            copy.TabIndex = 3;
+            copy.TabIndex = 4;
             dismiss.Name = "VsCopilotChatVoiceRecoveryDismiss";
             dismiss.AccessibleName = dismiss.Text;
             dismiss.AccessibleDescription = "Discards the transcript without copying it.";
             dismiss.TabStop = true;
-            dismiss.TabIndex = 4;
+            dismiss.TabIndex = 5;
             CancelButton = dismiss;
         }
         protected override bool ShowWithoutActivation => true;
@@ -307,7 +353,7 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
         {
             presentation = value;
             status.Text = value.Notice?.Message ?? value.View.Message;
-            copy.Enabled = value.Copy != null; dismiss.Enabled = value.Dismiss != null;
+            copy.Enabled = value.Copy != null; dismiss.Enabled = value.Dismiss != null; retry.Enabled = value.Retry != null;
             // Show the kept text before the Copy/Dismiss offer; clear it as soon as nothing is retained so it does not linger in memory.
             SetTranscript(value.View.Available ? value.View.Transcript : null);
             if (value.View.Available) Show(); else Hide();

@@ -10,16 +10,136 @@ namespace VsCopilotChatVoice.Monitor
     // and how many direct children it has. The WPF reader fills these in; this file only decides what they mean.
     internal sealed class ChatItemInfo
     {
-        internal ChatItemInfo(string name, IEnumerable<string> markers, int childCount)
+        internal ChatItemInfo(string name, IEnumerable<string> markers, int childCount, object? identity = null)
         {
             Name = name ?? string.Empty;
             Markers = new HashSet<string>(markers ?? Array.Empty<string>(), StringComparer.Ordinal);
             ChildCount = childCount;
+            Identity = identity;
         }
 
         internal string Name { get; }
         internal HashSet<string> Markers { get; }
         internal int ChildCount { get; }
+        internal object? Identity { get; }
+    }
+
+    internal enum ChatTranscriptStatus { Current, Recovered, Unavailable, Untracked, LimitExceeded }
+
+    internal enum ChatTranscriptRecovery
+    {
+        Current, Recovered, Empty, MissingFirstIdentity, NoRetainedRows, NoOverlap, IncompleteSuffix,
+        MissingOverlapIdentity, OverlapMismatch, DuplicateIdentity, NoIdentities, LimitExceeded, UnclassifiedRecovery
+    }
+
+    // Retains a known turn's disappearing prefix only when the exposed rows overlap by item identity, never by reply text.
+    internal sealed class ChatTranscriptBuffer
+    {
+        internal const int MaxRows = 512;
+        internal const int MaxChars = 262144;
+        internal static readonly TimeSpan ExtractionLossLimit = TimeSpan.FromSeconds(20);
+        private List<ChatItemInfo> retained = new List<ChatItemInfo>();
+        private DateTime? unavailableSince;
+
+        internal ChatTranscriptStatus Status { get; private set; } = ChatTranscriptStatus.Unavailable;
+        internal string RecoveryDetail { get; private set; } = string.Empty;
+
+        internal void Reset()
+        {
+            retained.Clear();
+            unavailableSince = null;
+            Status = ChatTranscriptStatus.Unavailable;
+            RecoveryDetail = string.Empty;
+        }
+
+        internal bool ExtractionExpired(DateTime utcNow) => unavailableSince.HasValue && utcNow - unavailableSince.Value >= ExtractionLossLimit;
+
+        internal ChatReplySnapshot? Observe(IReadOnlyList<ChatItemInfo> items, DateTime utcNow)
+        {
+            if (items == null) throw new ArgumentNullException(nameof(items));
+            int cached = retained.Count, anchor = -1, overlap = 0, matched = 0;
+            string identities = IdentitySummary(items);
+            ChatReplySnapshot? snapshot = ChatTranscriptAnalyzer.LastReply(items);
+            var combined = new List<ChatItemInfo>();
+            Status = snapshot == null ? ChatTranscriptStatus.Unavailable : ChatTranscriptStatus.Current;
+            ChatTranscriptRecovery reason = ChatTranscriptRecovery.Current;
+            if (snapshot != null) combined.AddRange(items);
+            else if (items.Count == 0) reason = ChatTranscriptRecovery.Empty;
+            else if (items[0].Identity == null) reason = ChatTranscriptRecovery.MissingFirstIdentity;
+            else
+            {
+                int start = retained.FindIndex(row => ReferenceEquals(row.Identity, items[0].Identity));
+                anchor = start;
+                overlap = start < 0 ? 0 : retained.Count - start;
+                reason = cached == 0 ? ChatTranscriptRecovery.NoRetainedRows : start < 0 ? ChatTranscriptRecovery.NoOverlap : ChatTranscriptRecovery.IncompleteSuffix;
+                if (start >= 0 && items.Count >= overlap)
+                {
+                    reason = ChatTranscriptRecovery.OverlapMismatch;
+                    for (int i = 0; i < items.Count && matched < overlap; i++)
+                    {
+                        object? identity = items[i].Identity;
+                        if (identity == null)
+                        {
+                            reason = ChatTranscriptRecovery.MissingOverlapIdentity;
+                            break;
+                        }
+                        if (ReferenceEquals(retained[start + matched].Identity, identity)) matched++;
+                        // Newly inserted rows may separate old rows; old identities must still all appear in order.
+                        else if (retained.Any(row => ReferenceEquals(row.Identity, identity))) break;
+                    }
+                    if (matched == overlap)
+                    {
+                        combined.AddRange(retained.Take(start));
+                        combined.AddRange(items);
+                        Status = ChatTranscriptStatus.Recovered;
+                        reason = ChatTranscriptRecovery.Recovered;
+                    }
+                }
+            }
+            if (combined.Count != 0)
+            {
+                long chars = combined.Sum(row => (long)row.Name.Length);
+                bool bounded = combined.Count <= MaxRows && chars <= MaxChars;
+                bool identified = combined.Any(row => row.Identity != null);
+                bool anyIdentity = identified;
+                for (int i = 0; bounded && identified && i < combined.Count; i++)
+                {
+                    if (combined[i].Identity == null) continue;
+                    for (int j = 0; j < i; j++)
+                        if (ReferenceEquals(combined[i].Identity, combined[j].Identity)) { identified = false; break; }
+                }
+                if (!bounded || !identified)
+                {
+                    retained.Clear();
+                    Status = bounded ? ChatTranscriptStatus.Untracked : ChatTranscriptStatus.LimitExceeded;
+                    reason = !bounded ? ChatTranscriptRecovery.LimitExceeded : anyIdentity ? ChatTranscriptRecovery.DuplicateIdentity : ChatTranscriptRecovery.NoIdentities;
+                }
+                else
+                {
+                    retained = combined;
+                    if (snapshot == null) snapshot = ChatTranscriptAnalyzer.LastReply(combined);
+                    if (snapshot == null) reason = ChatTranscriptRecovery.UnclassifiedRecovery;
+                }
+            }
+            if (snapshot == null) unavailableSince ??= utcNow;
+            else unavailableSince = null;
+            RecoveryDetail = "reason=" + reason + " cache=" + cached + " anchor=" + anchor + " overlap=" + overlap + " matched=" + matched + " " + identities;
+            return snapshot;
+        }
+
+        private string IdentitySummary(IReadOnlyList<ChatItemInfo> items)
+        {
+            int count = Math.Min(items.Count, 8), identified = 0, known = 0;
+            var anchors = new int[count];
+            for (int i = 0; i < count; i++)
+            {
+                object? identity = items[i].Identity;
+                anchors[i] = identity == null ? -2 : retained.FindIndex(row => ReferenceEquals(row.Identity, identity));
+                if (identity != null) identified++;
+                if (anchors[i] >= 0) known++;
+            }
+            return "sample=" + count + " ids=" + identified + " known=" + known + " anchors=" + (count == 0 ? "none" : string.Join(",", anchors));
+        }
     }
 
     // The last assistant turn of a transcript. Text is every message body of that turn, joined by a line feed. A turn is Finished once

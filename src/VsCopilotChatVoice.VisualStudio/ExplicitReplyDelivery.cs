@@ -37,7 +37,7 @@ internal sealed class ExplicitReplyDelivery : IDisposable
     internal event Action<ExplicitReplySelection>? Added;
 
     internal static bool IsEnabled() => NativeReaderPreview.IsEnabled() &&
-        Environment.GetEnvironmentVariable(GateVariable) == "1";
+        FeatureGates.Value(GateVariable) == "1";
 
     internal ExplicitReplyDelivery(ChatMetadataBridge metadata, Action<Exception> report)
     {

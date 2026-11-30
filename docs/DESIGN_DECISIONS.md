@@ -2430,3 +2430,93 @@ On a fresh Exp instance with a new chat session, the chat input clicked and a pl
   indices/groups, live binding and recreation. Native focusable containers remain legitimate native
   stops; the nonfocusable-wrapper group fixture respects that distinction. Installed44 is unchanged;
   live tab-order acceptance awaits later approved installation. Theme/frame polish remains separate.
+
+## 2026-11-30 - Recovery retry preserves the original chat and uncertainty
+
+- **Decision:** Explicit Try inserting again reruns the external insertion guards against the original instance/chat and metadata draft revision,
+  never whichever chat is currently open. Changed drafts remain copy-only recovery. Retry never sends, even for an originally auto-send-enabled recording.
+- **Reason:** A fresh provider is useful after a transient focus/clipboard failure, but a fresh baseline alone would authorize the wrong chat or edited
+  draft. Keep the original retained transcript until insertion is confirmed. Propagate possible insertion back to that retained session and disable
+  retry so a verification failure cannot duplicate text. Failed retries reuse the existing recovery window rather than creating another one.
+- **Alternative:** Rebind freely on each click or treat every retry failure as proof that nothing was inserted; rejected because those shortcuts can
+  misroute or duplicate the transcript. Live acceptance remains pending; no installation or VS restart is implied by offline checks.
+
+## 2026-11-30 - Recover virtualized transcript prefixes only through item identity
+
+- **Decision:** Retain a single bounded transcript tail after an assistant header is actually recognized. Reuse its missing prefix only when the current
+  tail overlaps the retained suffix in order by underlying WPF item reference identity. Never anchor on text, a recyclable peer/container, boxed values
+  or duplicate identities. Known prefix rows need not themselves provide an identity. Chat/context switches and monitor stop/start reset retention.
+- **Reason:** Live debugger state showed an open one-block stream and `no-assistant-turn` despite an active, non-delivering watcher with baseline complete.
+  A rendered header is not a durable turn identity. Treating arbitrary body rows as assistant output or returning the last cached snapshot could read a
+  user prompt, an old reply or partial text as a completed answer. Identity overlap preserves observed paragraphs without those guesses.
+- **Failure policy:** Bound retention to 512 rows / 262,144 characters. Unknown or reordered tails are unavailable. After 20 continuous seconds of loss,
+  close/log an open stream as incomplete regardless of responding state, retaining its stream ID to prevent whole-reply replay. Do not claim to recover
+  unseen text. Existing stable-look, baseline, responding and stream-prefix checks remain in force.
+- **Verification:** No-deploy solution/package build, IDE test-project build and six focused routes / 1,139 assertions pass. This is offline proof only;
+  no Exp replacement/restart or main-instance installation was authorized for the repair. Native row-identity availability and live reproduction remain pending.
+
+## 2026-11-30 - Validate the frozen watcher artifact independently of parallel source work
+
+- **Decision:** Following explicit approval, replace/restart Exp with the already built/tested `.n99-wf194` package, retaining version 0.5.99 and identifying
+  the repaired extension by SHA-256 `5634ACCD97DE536418C5678D7B34C60F398E54DB7769112B3857EEF148C6AB1F`. Do not rebuild/deploy later parallel changes implicitly.
+  Keep both normal VS instances and shared preferences untouched; reuse existing private Exp preferences, with no target chat submission or recording.
+- **Evidence:** Official replacement/configuration exited 0; installed hashes match. Fresh Exp 38292 is responsive with zero package errors. Native rows
+  shrank from 21 to 2 while four bodies / 3765 characters survived as `source=Recovered`. Startup baseline suppression still applied. This establishes
+  actual native identity-backed prefix recovery, not a new completed reply's audible acceptance; that remains pending.
+
+## 2026-11-30 - Diagnose recurring loss without relaxing identity guards; deploy combined source next time
+
+- **Evidence:** Exp accepted a one-block stream at 17:48:02 local and closed it incomplete at 17:48:26 after continuous extraction loss. Independent
+  content-free UI observation found four bodies and an idle chat without an assistant header. Earlier successful prefix recovery does not prove a fix.
+- **Decision:** Add fixed recovery rejection reasons and bounded numeric reference-index overlap diagnostics, plus logical/exposed row counts, raw
+  marker counts and observed baseline/responding/stream flags. Preserve extraction/admission/completion/no-replay rules rather than guessing roles
+  or relaxing overlap without evidence. The log reader keeps an exact whitelist and unchanged default output; no reply text or native identity is logged.
+- **Deployment change (user):** Supersede the preceding frozen-artifact deployment approach for the next approved installation: freshly Rebuild the
+  current combined worktree, preserving both agents' changes; deploy to Exp and relaunch only after approval, then verify Choose colour... beside
+  the pill hex textbox. This diagnostic-build approval alone does not permit installation/restart. The earlier package lacks the parallel colour picker.
+- **Verification:** Fresh combined no-deploy solution Rebuild and IDE test-project build pass. Seven routes plus synthetic log-checker tests pass 2,482
+  assertions, including the actual Settings DLL's colour picker; strict 20-file package guard passes. Output `.n99-wd195` is not installed. Runtime
+  instances, installed Exp DLL and protected shared preferences remain unchanged. Live diagnostic capture/colour-picker placement remain pending approval.
+
+## 2026-11-30 - Resolve pill appearance in the owning VS and forward only effective values
+
+- **Evidence:** The user saved a Solution colour while the capture pill remained blue. The running capture host had no solution argument and read Global
+  only; temporary Window overrides cannot be recovered from any preference file. Settings preview/picker persistence alone did not update that host.
+- **Decision:** Publish validated effective RGB/transparency with the existing runtime settings snapshot. Negotiate a bounded appearance-only command on
+  the owner/session-verified controller pipe; send on connection and actual changes, independent of recording generations. Keep existing lifecycle frames
+  and older-backend behavior unchanged. Retain/replay the style across host launches, ahead of Start, and give it priority over capture-host disk polling.
+- **Reason:** The VS process already owns scope precedence, solution transitions and temporary overrides. Sending effective values needs no new pipe,
+  settings file, solution-path transfer or restart on each edit. Appearance commands cannot start/stop capture or authorize insertion/Send. High Contrast
+  remains authoritative. Failures use existing controller/frontend reporting; optional host failure remains isolated from capture.
+- **Alternative:** Pass a solution path only at process launch or write Window overrides to disk; rejected because the former stays stale after solution
+  changes and cannot represent Window scope, while the latter changes temporary-preference lifetime and introduces unnecessary persistence.
+- **Verification:** No-deploy combined solution/package build, IDE test-project build, strict package guard and eight focused routes / 3,414 assertions pass.
+  No live instance was replaced; matching extension/controller/pill-host deployment and native visual acceptance remain pending approval.
+
+## 2026-11-30 - Permit inserted rows inside a complete ordered identity overlap
+
+- **Evidence:** Exp diagnostics recorded `cache=8 anchor=4 overlap=4 matched=3 anchors=4,5,6,-1,-1,7` after three blocks streamed. New tool/body rows
+  separated a known suffix from its retained footer. Responding became false; extraction still failed and the stream closed incomplete after 20 s.
+- **Decision:** Match every retained suffix identity as an ordered subsequence of the current tail, allowing only previously unknown, non-null
+  identities between matches. A known identity encountered out of order fails; incomplete, duplicate, unanchored and unidentified overlap stays
+  unavailable. Rebuild the snapshot from retained prefix plus all current rows; retain classification, bounds, baseline, completion and no-replay guards.
+- **Alternatives:** Requiring adjacency rejects growing replies. Dropping missing old rows, matching reply text, ignoring known-identity reordering or
+  returning the old snapshot could fabricate continuity/completion; rejected. Do not relax stream-prefix mismatch or stable idle completion.
+- **Verification:** Both new reproductions failed before the fix. Combined no-deploy solution Rebuild, IDE test-project build, seven routes / 2,498
+  assertions and strict 20-file package guard pass; parallel appearance sync also passes 127 assertions. Actual WPF peers and immediate streaming /
+  finalization are covered without live chat, speech or production preferences. User approved Exp redeployment; native acceptance is not yet claimed.
+
+## 2026-11-30 - Preserve explicit launcher modes and serialize shutdown admission
+
+- **Context:** Installed Debug now self-enables. An unset capture gate therefore no longer implements the launch helpers' promised microphone-off
+  default. Package-managed capture also bypassed their external-controller-only insertion suppression. Both were introduced in the combined batch.
+- **Decision:** Preserve installed self-enabling, but make each launch helper explicitly select disabled, external or package-managed capture.
+  Package children honor insertion gate `0`; `-PackageController` does not require `-EnableMic`. Do not change saved automatic-send preferences.
+- **Shutdown:** Serialize Start preparation through active-task publication against shutdown admission. After asynchronous pending-work checks,
+  revalidate the current stop request, activity and operation version under the admission lock before cancellation. A pre-await idle snapshot is not
+  permission to stop a newly admitted capture. Deterministic suspended-dispatcher and fake-preparation regressions cover the interleavings.
+- **Alternatives:** Turning installed self-enabling off would change normal installation behavior. Rechecking an unlocked busy flag alone would leave
+  an admission race. Neither is used. External-controller ownership remains external; no adopted-process restart/termination policy is introduced.
+- **Delivery:** Build Debug version 0.5.100 for user installation, retaining identity/compatibility and CLR assembly version. This is offline-verified
+  preview work, not a main-instance installation or native acceptance claim. The earlier ordered-recovery case separately passed live in Exp 0.5.99:
+  two progressively appended seven-block streams completed and the user confirmed multipart Reader capture.

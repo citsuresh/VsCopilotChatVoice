@@ -80,6 +80,8 @@ internal sealed class SettingsView : UserControl, IDisposable
     private readonly TextBlock recordLimitValue = NumericValue("Maximum recording length value");
     // The listening pill is drawn by the external pill host; these only store its look (#RRGGBB, blank = default).
     private readonly TextBox pillColor = new TextBox { MaxLength = 7 };
+    private readonly Button pillColorChoose = new Button { Content = "Choose colour..." };
+    internal Func<string, string?> PickPillColor { get; set; }
     private readonly Slider pillTransparency = new Slider { Minimum = VoiceOverrides.MinimumPillTransparency, Maximum = VoiceOverrides.MaximumPillTransparency, TickFrequency = 5, IsSnapToTickEnabled = true, Value = VoiceOverrides.DefaultPillTransparency };
     private readonly TextBlock pillTransparencyValue = NumericValue("Pill transparency value");
     private static readonly VoiceSetting[] AllFields = { VoiceSetting.SpeakerEnabled, VoiceSetting.VoiceName, VoiceSetting.Rate, VoiceSetting.Volume, VoiceSetting.AudioPolicy, VoiceSetting.DuckPercent, VoiceSetting.Theme, VoiceSetting.FontSize, VoiceSetting.PillColor, VoiceSetting.PillTransparency, VoiceSetting.HoldKey, VoiceSetting.QueuePolicy, VoiceSetting.MeetingAudio, VoiceSetting.MeetingDuckPercent, VoiceSetting.MicMode, VoiceSetting.AutoSend, VoiceSetting.LivePreview, VoiceSetting.RecordLimit, VoiceSetting.RecordingSource, VoiceSetting.ShowReader };
@@ -118,6 +120,7 @@ internal sealed class SettingsView : UserControl, IDisposable
         this.setWindowOverrides = setWindowOverrides ?? throw new ArgumentNullException(nameof(setWindowOverrides));
         this.settingsChanged = settingsChanged ?? throw new ArgumentNullException(nameof(settingsChanged));
         this.reportError = reportError ?? throw new ArgumentNullException(nameof(reportError));
+        PickPillColor = ShowPillColorDialog;
         captureStopRegistration = ReadAloudCaptureStop.Register(StopPreviewForCaptureAsync);
         MinWidth = 320;
         UseLayoutRounding = true;
@@ -170,8 +173,11 @@ internal sealed class SettingsView : UserControl, IDisposable
         meetingDuckPercent.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.MeetingDuckPercent);
         fontSize.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.FontSize);
         recordLimit.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.RecordLimit);
-        pillTransparency.ValueChanged += (sender, args) => ScheduleSave(VoiceSetting.PillTransparency);
-        pillColor.TextChanged += (sender, args) => ScheduleSave(VoiceSetting.PillColor);
+        pillTransparency.ValueChanged += (sender, args) => { UpdatePillColorLook(); ScheduleSave(VoiceSetting.PillTransparency); };
+        pillColor.TextChanged += (sender, args) => { UpdatePillColorLook(); ScheduleSave(VoiceSetting.PillColor); };
+        // Clearing the box means "use the inherited colour": show that colour again once the box is left.
+        pillColor.LostKeyboardFocus += (sender, args) => RestorePillColorDisplay();
+        pillColorChoose.Click += (sender, args) => ChoosePillColor();
         Loaded += (sender, args) =>
         {
             // Loaded fires again whenever the pane is re-docked; discover voices only once.
@@ -179,12 +185,16 @@ internal sealed class SettingsView : UserControl, IDisposable
             capabilitiesRequested = true;
             Observe(LoadCapabilitiesAsync());
         };
+        VSColorTheme.ThemeChanged += OnPillPreviewThemeChanged;
+        SystemParameters.StaticPropertyChanged += OnPillPreviewSystemChanged;
     }
 
     public void Dispose()
     {
         if (disposed) return;
         disposed = true;
+        VSColorTheme.ThemeChanged -= OnPillPreviewThemeChanged;
+        SystemParameters.StaticPropertyChanged -= OnPillPreviewSystemChanged;
         SpeakerEnableRequested = null;
         try { FlushPendingSave(); }
         finally
@@ -365,11 +375,13 @@ internal sealed class SettingsView : UserControl, IDisposable
         AddRow(section, "Font size", SliderRow(fontSize, fontSizeValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + " pt"), fontSize);
 
         section = Section(panel, "Listening pill", false);
-        AddRow(section, "Pill colour (#RRGGBB)", pillColor);
+        AddRow(section, "Pill colour (#RRGGBB)", PathRow(pillColor, pillColorChoose), pillColor);
+        AutomationProperties.SetName(pillColorChoose, "Choose pill colour");
+        pillColorChoose.ToolTip = "Opens the Windows colour dialog, including custom RGB colours. Transparency is set separately below.";
         pillColor.SetResourceReference(BackgroundProperty, EnvironmentColors.ComboBoxBackgroundBrushKey);
         pillColor.SetResourceReference(ForegroundProperty, EnvironmentColors.ComboBoxTextBrushKey);
         pillColor.SetResourceReference(BorderBrushProperty, EnvironmentColors.ComboBoxBorderBrushKey);
-        pillColor.ToolTip = "Six hex digits such as #006064. Leave blank for the default colour. High Contrast ignores this.";
+        pillColor.ToolTip = "The colour the pill uses, as six hex digits such as #006064. The background previews the colour and transparency over this page. Italic text means the inherited or default colour; type another to change it, or clear the box to go back. High Contrast uses system colours instead.";
         AddRow(section, "Pill transparency", SliderRow(pillTransparency, pillTransparencyValue, value => value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"), pillTransparency);
 
         var inherited = new TextBlock { Text = "Changes are saved as you make them. Inherited values come from the lower-priority scope. Reset clears overrides for Solution or Window; Global restores built-in defaults.", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 16, 0, 0) };
@@ -551,13 +563,135 @@ internal sealed class SettingsView : UserControl, IDisposable
         _ => throw new InvalidOperationException("Select a hold key or use the inherited value.")
     };
 
-    // Blank means inherit; an invalid entry keeps the last saved colour and tells the user instead of saving it.
+    // The colour this scope would use if it set none: what the broader scopes give, or the pill's own default. The box shows it (italic) when this
+    // scope sets none, so leaving it unchanged is not a choice and saves nothing.
+    private string InheritedPillColor() =>
+        inheritedValues.PillColor.Value.Length != 0 ? inheritedValues.PillColor.Value.ToUpperInvariant() : VoiceOverrides.DefaultPillColor;
+
+    internal const string InheritedLook = "inherited";
+
+    private void UpdatePillColorLook()
+    {
+        if (disposed) return;
+        bool inherited = loadedOverrides.PillColor == null && string.Equals(pillColor.Text.Trim(), InheritedPillColor(), StringComparison.OrdinalIgnoreCase);
+        pillColor.Tag = inherited ? InheritedLook : null;
+        pillColor.FontStyle = inherited ? FontStyles.Italic : FontStyles.Normal;
+        ApplyPillColorPreview(SystemParameters.HighContrast);
+    }
+
+    private void ApplyPillColorPreview(bool highContrast)
+    {
+        if (disposed) return;
+        if (highContrast)
+        {
+            pillColor.SetResourceReference(BackgroundProperty, SystemColors.WindowBrushKey);
+            pillColor.SetResourceReference(ForegroundProperty, SystemColors.WindowTextBrushKey);
+            pillColor.SetResourceReference(TextBox.CaretBrushProperty, SystemColors.WindowTextBrushKey);
+            return;
+        }
+
+        string text = PillColorForDisplay();
+        uint rgb = uint.Parse(text.Substring(1), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture);
+        byte alpha = (byte)Math.Round((1.0 - pillTransparency.Value / 100.0) * 255.0);
+        Color color = Color.FromArgb(alpha, (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
+        pillColor.Background = new SolidColorBrush(color);
+
+        // Contrast is measured against the composited preview, not the unblended pill colour.
+        Color backdrop = (Background as SolidColorBrush)?.Color ?? SystemColors.WindowColor;
+        double opacity = alpha / 255.0;
+        double Linear(byte channel, byte behind)
+        {
+            double value = (channel * opacity + behind * (1.0 - opacity)) / 255.0;
+            return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+        }
+        double luminance = 0.2126 * Linear(color.R, backdrop.R) + 0.7152 * Linear(color.G, backdrop.G) + 0.0722 * Linear(color.B, backdrop.B);
+        Brush foreground = luminance > 0.179 ? Brushes.Black : Brushes.White;
+        pillColor.Foreground = foreground;
+        pillColor.CaretBrush = foreground;
+    }
+
+    private string PillColorForDisplay()
+    {
+        string text = pillColor.Text.Trim();
+        return VoiceOverrides.IsPillColor(text) ? text :
+            text.Length == 0 ? InheritedPillColor() : loadedOverrides.PillColor ?? InheritedPillColor();
+    }
+
+    private sealed class ColorDialogOwner : System.Windows.Forms.IWin32Window
+    {
+        internal ColorDialogOwner(IntPtr handle) => Handle = handle;
+        public IntPtr Handle { get; }
+    }
+
+    private string? ShowPillColorDialog(string initial)
+    {
+        if (PresentationSource.FromVisual(this) is not System.Windows.Interop.HwndSource source || source.Handle == IntPtr.Zero)
+            throw new InvalidOperationException("The Settings window is unavailable for the colour dialog.");
+        using var dialog = new System.Windows.Forms.ColorDialog
+        {
+            FullOpen = true,
+            AnyColor = true,
+            SolidColorOnly = true,
+            Color = System.Drawing.ColorTranslator.FromHtml(initial)
+        };
+        return dialog.ShowDialog(new ColorDialogOwner(source.Handle)) == System.Windows.Forms.DialogResult.OK
+            ? "#" + (dialog.Color.ToArgb() & 0xFFFFFF).ToString("X6", System.Globalization.CultureInfo.InvariantCulture)
+            : null;
+    }
+
+    private void ChoosePillColor()
+    {
+        if (disposed || loading) return;
+        try
+        {
+            string? chosen = PickPillColor(PillColorForDisplay());
+            if (disposed || chosen == null) return;
+            if (!VoiceOverrides.IsPillColor(chosen)) throw new InvalidDataException("The colour dialog returned an invalid colour.");
+            pillColor.Text = chosen.ToUpperInvariant();
+            SaveField(VoiceSetting.PillColor);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException || ex is InvalidDataException || ex is Win32Exception)
+        { status.Text = "Pill colour could not be chosen: " + ex.Message; reportError(ex); }
+    }
+
+    private void OnPillPreviewThemeChanged(ThemeChangedEventArgs args)
+    {
+        if (!disposed)
+#pragma warning disable VSTHRD001 // Theme brushes must finish updating before contrast is recalculated.
+            Observe(Dispatcher.InvokeAsync(UpdatePillColorLook, System.Windows.Threading.DispatcherPriority.Background).Task);
+#pragma warning restore VSTHRD001
+    }
+
+    private void OnPillPreviewSystemChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (!disposed && args.PropertyName == nameof(SystemParameters.HighContrast))
+#pragma warning disable VSTHRD001 // System colour changes may arrive off-dispatcher; this callback only updates WPF controls.
+            Observe(Dispatcher.InvokeAsync(UpdatePillColorLook).Task);
+#pragma warning restore VSTHRD001
+    }
+
+    private void RestorePillColorDisplay()
+    {
+        if (disposed || loading || pillColor.Text.Trim().Length != 0) return;
+        if (loadedOverrides.PillColor != null) SaveField(VoiceSetting.PillColor);
+        loading = true;
+        try { pillColor.Text = loadedOverrides.PillColor ?? InheritedPillColor(); }
+        finally { loading = false; }
+        UpdatePillColorLook();
+    }
+
+    // Blank means inherit; the inherited colour shown unchanged is also inherit; an invalid entry keeps the last saved colour and tells the user.
     private string? CurrentPillColor(out string? inputNotice)
     {
         inputNotice = null;
         string text = pillColor.Text.Trim();
         if (text.Length == 0) return null;
-        if (VoiceOverrides.IsPillColor(text)) return text.ToUpperInvariant();
+        if (VoiceOverrides.IsPillColor(text))
+        {
+            string chosen = text.ToUpperInvariant();
+            if (loadedOverrides.PillColor == null && string.Equals(chosen, InheritedPillColor(), StringComparison.OrdinalIgnoreCase)) return null;
+            return chosen;
+        }
         inputNotice = "Pill colour must be #RRGGBB (for example #006064); the previous colour is kept.";
         status.Text = inputNotice;
         return loadedOverrides.PillColor;
@@ -631,7 +765,8 @@ internal sealed class SettingsView : UserControl, IDisposable
         audioPolicy.SelectedIndex = selected.AudioPolicy ?? 0; duckPercent.Value = selected.DuckPercent ?? 25;
         meetingAudio.SelectedIndex = selected.MeetingAudio ?? inheritedValues.MeetingAudio.Value; meetingDuckPercent.Value = selected.MeetingDuckPercent ?? inheritedValues.MeetingDuckPercent.Value;
         theme.SelectedIndex = selected.Theme ?? 0; fontSize.Value = selected.FontSize ?? 13;
-        pillColor.Text = selected.PillColor ?? ""; pillTransparency.Value = selected.PillTransparency ?? inheritedValues.PillTransparency.Value;
+        pillTransparency.Value = selected.PillTransparency ?? inheritedValues.PillTransparency.Value;
+        pillColor.Text = selected.PillColor ?? InheritedPillColor(); UpdatePillColorLook();
         unavailableVoiceName = null;
         voice.Items.Clear(); voice.Items.Add("Use inherited value");
         foreach (SpeechVoiceCapability item in capabilities.Where(v => v.Enabled).OrderBy(v => v.Name, StringComparer.OrdinalIgnoreCase)) voice.Items.Add(item);

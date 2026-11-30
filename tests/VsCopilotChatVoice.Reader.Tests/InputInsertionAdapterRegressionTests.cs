@@ -899,7 +899,7 @@ internal static class InputInsertionAdapterRegressionTests
         string controller = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.InputController.csproj"));
         Check(controller.Contains("<Compile Remove=\"Insertion\\**\\*.cs\" />") && controller.Contains("<Compile Include=\"Insertion\\UiaDraftAdapter.cs\" />"),
             "Controller must explicitly include the external adapter while excluding the smoke runner.");
-        string vsix = File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj"));
+        string vsix = VsixProjectGuard.Text(File.ReadAllText(Path.Combine(root, "src", "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.VisualStudio.csproj")));
         foreach (string forbidden in new[] { "Insertion", "UiaDraft", "VsCopilotChatVoice.InputController", "VsCopilotChatVoice.Capture", "NAudio", "VoiceRunner", "PillHost", "VsCopilotChatVoice.Pill" })
             Check(vsix.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0, "The VSIX project references " + forbidden);
 

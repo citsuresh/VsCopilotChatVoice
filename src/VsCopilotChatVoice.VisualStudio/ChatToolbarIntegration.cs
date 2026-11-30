@@ -36,6 +36,8 @@ internal sealed class ChatToolbarIntegration : IDisposable
     private bool refreshingSpeaker;
 
     internal FrameworkElement? ChatPicker => picker;
+    // True while the voice toolbar is placed in the chat (the chat window is loaded and its tool picker was found).
+    internal bool IsAttached => toolbar != null;
     internal Button? MicrophoneButton { get; private set; }
     internal ToggleButton? SpeakerButton { get; private set; }
     internal Dispatcher Dispatcher => timer.Dispatcher;

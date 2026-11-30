@@ -467,7 +467,9 @@ internal static class InputCaptureRegressionTests
         foreach (string projectName in new[] { "VsCopilotChatVoice.VisualStudio", "VsCopilotChatVoice.Reader" })
         {
             string source = Path.Combine(FindRoot(), "src", projectName);
-            string project = File.ReadAllText(Path.Combine(source, projectName + ".csproj"));
+            string projectFile = File.ReadAllText(Path.Combine(source, projectName + ".csproj"));
+            VsixProjectGuard.CheckPackagingOnly(projectFile, Check);
+            string project = VsixProjectGuard.Text(projectFile);
             foreach (string forbidden in forbiddenNames)
                 Check(project.IndexOf(forbidden, StringComparison.OrdinalIgnoreCase) < 0, "The " + projectName + " project references " + forbidden + ".");
             foreach (string file in Directory.GetFiles(source, "*.cs", SearchOption.AllDirectories)

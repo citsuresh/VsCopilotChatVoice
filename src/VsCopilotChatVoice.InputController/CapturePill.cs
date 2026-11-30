@@ -11,6 +11,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using VsCopilotChatVoice.Capture;
+using VsCopilotChatVoice.Input;
 using VsCopilotChatVoice.Pill;
 using VsCopilotChatVoice.VoiceRunner;
 
@@ -37,6 +38,7 @@ internal sealed class CapturePill : IDisposable
     private PillRunnerBridge? bridge;
     private long window;
     private long lastWindow;
+    private string? styleLine;
     private bool disposed;
     private int diagnosticCallbackFailures;
     internal int DiagnosticCallbackFailures => Volatile.Read(ref diagnosticCallbackFailures);
@@ -107,6 +109,23 @@ internal sealed class CapturePill : IDisposable
     internal void Cancel() => Call(current => current.Cancel());
     internal void Fail(PillFailure failure) => Call(current => current.Fail(failure));
 
+    internal void SetStyle(InputPillStyle style)
+    {
+        if (style == null) throw new ArgumentNullException(nameof(style));
+        if (!PillHostProtocol.TryBuildStyleLine(style.Color, style.Transparency, out string line))
+            throw new ArgumentException("Invalid pill appearance.", nameof(style));
+        try
+        {
+            lock (gate)
+            {
+                if (disposed || line == styleLine) return;
+                styleLine = line;
+                host?.Send(line);
+            }
+        }
+        catch (Exception error) { Isolated("Style", error); }
+    }
+
     public void Dispose()
     {
         Host[] all;
@@ -146,6 +165,7 @@ internal sealed class CapturePill : IDisposable
         live.Add(created);
         host = created;
         window = handle;
+        if (styleLine != null) created.Send(styleLine);
         created.Begin();
     }
 

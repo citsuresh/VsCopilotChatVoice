@@ -45,5 +45,6 @@
     <Compile Include="..\Shared\PillLevelPoller.cs" Link="Shared\PillLevelPoller.cs" />
     <Compile Include="..\Shared\InputControllerProtocol.cs" Link="Shared\InputControllerProtocol.cs" />
     <Compile Include="..\Shared\PipePeerIdentity.cs" Link="Shared\PipePeerIdentity.cs" />
+    <Compile Include="..\Shared\ControllerLifecycle.cs" Link="Shared\ControllerLifecycle.cs" />
   </ItemGroup>
 </Project>

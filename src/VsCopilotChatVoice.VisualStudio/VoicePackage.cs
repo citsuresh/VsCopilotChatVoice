@@ -39,6 +39,8 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private ChatBridgePoc? bridgePoc;
     private ChatGesturePoc? gesturePoc;
     private ChatInputWiring? inputWiring;
+    // Runs the capture controller while the chat toolbar is shown (only with the capture opt-in, and unless a script starts the controller).
+    private ControllerSupervisor? controllerSupervisor;
     private ChatMetadataBridge? metadataBridge;
     private ExplicitReplyDelivery? explicitReplies;
     private ReplyMonitor? replyMonitor;
@@ -75,6 +77,10 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
         IProgress<ServiceProgressData> progress)
     {
         await JoinableTaskFactory.SwitchToMainThreadAsync(cancellationToken);
+        // Switch the voice features on by itself (no variables or scripts needed), unless the person turned them off. Before any gate is read.
+        FeatureGates.SelfEnabled = FeatureGates.ShouldSelfEnable(Environment.GetEnvironmentVariable(FeatureGates.DisableVariable),
+            VsCopilotChatVoice.Transcription.TranscriptionSetup.ReadGlobalFlag(VsCopilotChatVoice.Transcription.TranscriptionSetup.SettingsRoot(), "voiceFeatures", true));
+        ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Voice features " + (FeatureGates.SelfEnabled ? "switched on by the extension" : "left off (turned off by the settings file or VSCOPILOTCHATVOICE_VOICE_FEATURES=0)") + ".");
         if (await GetServiceAsync(typeof(IMenuCommandService)) is IMenuCommandService commands)
         {
             commands.AddCommand(new MenuCommand(
@@ -129,6 +135,11 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                 message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), message),
                 error => ActivityLog.LogError(nameof(VsCopilotChatVoice),
                     (captureInput ? "Capture input connection failed: " : "Offline input connection failed: ") + error.GetType().FullName + " (" + error.HResult + ")."), captureInput);
+            if (captureInput && ControllerSupervisor.IsEnabled())
+                controllerSupervisor = new ControllerSupervisor(() => toolbar?.IsAttached == true,
+                    message => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Controller: " + message),
+                    error => ActivityLog.LogError(nameof(VsCopilotChatVoice), "Controller supervisor failed: " + error.GetType().FullName + " (" + error.HResult + ")."),
+                    Path.GetDirectoryName(typeof(VoicePackage).Assembly.Location) ?? "");
             ActivityLog.LogInformation(nameof(VsCopilotChatVoice), captureInput ?
                 "Exp-only capture input lifecycle opted in; owned speech-worker stop acknowledged before recording; external endpoint required, status only, no delivery." :
                 "Exp-only offline input lifecycle enabled; external endpoint required, no microphone or delivery.");
@@ -769,7 +780,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
                         CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
                 }
                 copiedReply = null; copiedReader = null;
-                OwnedResourceCleanup.DisposeAll(inputWiring, explicitReplies, metadataBridge, gesturePoc, bridgePoc, toolbar);
+                OwnedResourceCleanup.DisposeAll(controllerSupervisor, inputWiring, explicitReplies, metadataBridge, gesturePoc, bridgePoc, toolbar);
             }
         }
         finally { base.Dispose(disposing); }

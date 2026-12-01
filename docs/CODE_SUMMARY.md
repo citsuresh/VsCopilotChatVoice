@@ -9,6 +9,19 @@ Watcher repair (local 2026-11-30): `ChatTranscriptReader` attaches underlying WP
 `ReplyMonitor` resets this state at chat/lifecycle boundaries and closes/logs incomplete streams after sustained extraction loss;
 the existing analyzer, stability tracker and stream planner still own classification, completion gating and no-replay checks.
 `ChatTranscriptReaderRegressionTests` exercises the production extractor with offscreen WPF peers. See KEY_FLOWS.md.
+The local 2026-12-01 follow-up freezes a bounded row-identity baseline in `ChatTranscriptBuffer.BeginReplyTurn` when `ReplyMonitor` confirms a new turn.
+Each snapshot's assistant body identities must be outside that baseline; caching a post-turn row before its body marker appears does not disqualify it.
+Admission is rechecked per snapshot rather than latched after the first fresh body. Speech and capture remain external.
+Local sentence-start trial: `ReplyBlockConverter` offers opt-in conservative plain-prose sentence chunks without changing ordinary conversion.
+`ReplyStreamPlanner` uses identical chunking for incremental/final snapshots; `ReplyMonitor` holds candidate prefixes for two eligible observations
+before admission/append, retaining exact committed-block comparison, turn/identity gates and final stable-idle completion. The frozen `.n100-ss1524`
+trial had one user-confirmed complete, repeat-free multipart case with pauses. The follow-up `.n101-pg1621` package is now installed in Exp as 0.5.101.
+Local paragraph-gap follow-up: `ChatTranscriptAnalyzer` also supplies streaming-only text with explicit paragraph boundaries between bodies and
+after an identified body immediately followed by an identified tool. Ordinary `Text` remains unchanged. `ReplyBlockConverter` reports blocks
+closed by an actual blank line; the opt-in planner can propose these without waiting for another readable block. Monitor growth/finalization
+share this representation and the existing candidate/prefix/identity gates. Focused pre-commit regressions pass; the user confirmed shorter pauses
+and no repeats in the multipart retest. Playback timing diagnostics use the existing package-owned `ReaderSpeechBackend.Log` delegate, so the
+reusable playback controller does not directly require a VS Shell logging assembly in standalone tests.
 
 Recovery retry (local 2026-11-30): the external controller's RecoveryForm adds a keyboard-reachable Try inserting again action. OriginRecoveryPresenter
 uses RecoveryRetryResult to distinguish confirmed insertion from failure/possible insertion; ChatCommitSession releases only the owning confirmed

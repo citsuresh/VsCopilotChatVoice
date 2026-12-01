@@ -49,7 +49,27 @@ internal static class ChatMonitorRegressionTests
         ChatReplySnapshot reply = ChatTranscriptAnalyzer.LastReply(done)!;
         Check(reply.Text == "First paragraph.\nSecond paragraph." && reply.BodyCount == 2 && reply.ToolItems == 1 && reply.HasFooter && reply.Finished,
             "A finished reply was not read whole: " + reply.Text);
+        Check(reply.BodyIdentities.Count == 2 && reply.BodyIdentities[0] == done[3].Identity && reply.BodyIdentities[1] == done[5].Identity,
+            "Assistant body identities were not retained with the selected reply.");
         Check(!reply.Text.Contains("Question"), "The user's question was part of the reply.");
+        Check(reply.StreamText == "First paragraph.\n\nSecond paragraph.", "Streaming merged separate assistant bodies into a growing paragraph.");
+
+        object assistant = new object(), bodyIdentity = new object(), toolIdentity = new object();
+        ChatReplySnapshot toolBoundary = ChatTranscriptAnalyzer.LastReply(new[] { Header("GitHub Copilot", assistant),
+            Body("The complete body.", bodyIdentity), Tool(toolIdentity), Footer() })!;
+        Check(toolBoundary.StreamText == "The complete body.\n\n" && toolBoundary.Text == "The complete body." && !toolBoundary.HasNewBodyIdentity,
+            "An identified following tool did not delimit streaming text independently of completion/freshness admission.");
+        foreach (ChatItemInfo[] rows in new[]
+        {
+            new[] { Header("GitHub Copilot", assistant), Body("Still growing.", bodyIdentity), Footer() },
+            new[] { Header("GitHub Copilot", assistant), Tool(toolIdentity), Body("Still growing.", bodyIdentity) },
+            new[] { Header("GitHub Copilot", assistant), Body("Still growing.", bodyIdentity), Tool() },
+            new[] { Header("GitHub Copilot", assistant), Body("Still growing."), Tool(toolIdentity) },
+            new[] { Header("GitHub Copilot", assistant), Body("Still growing.", bodyIdentity),
+                new ChatItemInfo("", Array.Empty<string>(), 5, new object()), Tool(toolIdentity) }
+        })
+            Check(ChatTranscriptAnalyzer.LastReply(rows)!.StreamText == "Still growing.",
+                "A footer, preceding/unidentified tool or unrealized intervening row closed a growing assistant body.");
 
         ChatReplySnapshot streaming = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Partial text so far") })!;
         Check(streaming.Text == "Partial text so far" && !streaming.HasFooter && !streaming.Finished, "A streaming reply counted as finished.");
@@ -117,6 +137,37 @@ internal static class ChatMonitorRegressionTests
         Check(newer.Text == "New answer." && buffer.Status == ChatTranscriptStatus.Current, "A new explicit assistant turn inherited the old prefix.");
         ChatReplySnapshot user = buffer.Observe(new[] { Body("New answer.", second), Footer(footer), Header("User", new object()), Body("Next question.", third) }, now)!;
         Check(user.Text == "New answer." && user.LaterTurns == 1 && !user.Finished, "A later user turn was read as an assistant continuation.");
+
+        buffer.Reset();
+        object oldHeader = new object(), oldBody = new object(), oldFooter = new object(), nextUser = new object(), nextQuestion = new object(), newHeader = new object(), newBody = new object(), newFooter = new object();
+        buffer.Observe(new[] { Header("GitHub Copilot", oldHeader), Body("Old answer.", oldBody), Footer(oldFooter) }, now);
+        ChatReplySnapshot stale = buffer.Observe(new[] { Body("Old answer.", oldBody), Footer(oldFooter), Header("User", nextUser), Body("Next question.", nextQuestion) }, now.AddSeconds(1))!;
+        Check(stale.LaterTurns == 1 && !stale.HasNewBodyIdentity, "A retained pre-turn assistant body was treated as fresh after a new question.");
+        Check(buffer.BeginReplyTurn(), "An identified user-turn boundary did not capture its row baseline.");
+        var placeholder = new[] { Header("GitHub Copilot", newHeader), new ChatItemInfo("", Array.Empty<string>(), 5, newBody), Footer(newFooter) };
+        Check(buffer.Observe(placeholder, now.AddSeconds(1.5))!.BodyCount == 0, "An unrealized body row was classified as assistant text.");
+        ChatReplySnapshot fresh = buffer.Observe(new[] { Body("Old answer.", oldBody), Footer(oldFooter), Header("User", nextUser), Body("Next question.", nextQuestion),
+            Header("GitHub Copilot", newHeader), Body("New answer.", newBody), Footer(newFooter) }, now.AddSeconds(2))!;
+        Check(fresh.Text == "New answer." && fresh.HasNewBodyIdentity, "A newly identified assistant body was not admitted after the new question.");
+        var finished = new[] { Header("GitHub Copilot", newHeader), Body("New answer.", newBody), Footer(newFooter) };
+        var completion = new ReplyCompletionTracker();
+        completion.Baseline(stale);
+        for (int i = 0; i < 3; i++)
+        {
+            ChatReplySnapshot stable = buffer.Observe(finished, now.AddSeconds(3 + i))!;
+            Check(stable.HasNewBodyIdentity, "A stable post-turn body became stale on a later poll.");
+            Check(completion.Observe(stable, !stable.HasNewBodyIdentity) == (i == 1 ? stable : null), "The freshness gate did not permit exactly one stable delivery.");
+        }
+        ChatReplySnapshot reverted = buffer.Observe(new[] { Header("GitHub Copilot", oldHeader), Body("Old answer.", oldBody), Footer(oldFooter) }, now)!;
+        Check(!reverted.HasNewBodyIdentity, "A previously admitted fresh body allowed an old body to pass the next snapshot.");
+        Check(!buffer.Observe(new[] { Header("GitHub Copilot", newHeader), Body("Old answer.", oldBody), Body("New answer.", newBody) }, now)!.HasNewBodyIdentity,
+            "A mixture of pre-turn and new bodies was admitted.");
+        Check(!buffer.Observe(new[] { Header("GitHub Copilot", newHeader), Body("Unidentified."), Footer(newFooter) }, now)!.HasNewBodyIdentity,
+            "A body with unknown identity was admitted.");
+        Check(buffer.Observe(new[] { Header("GitHub Copilot", newHeader), Body("Old answer.", newBody), Footer(newFooter) }, now)!.HasNewBodyIdentity,
+            "Fresh body admission incorrectly depended on different reply text.");
+        buffer.Reset();
+        Check(!buffer.BeginReplyTurn() && !buffer.Observe(finished, now)!.HasNewBodyIdentity, "A reset retained or fabricated a turn baseline.");
 
         buffer.Reset();
         Check(buffer.Observe(new[] { Header("GitHub Copilot"), Body("No stable identity.") }, now)!.Text == "No stable identity." &&

@@ -39,6 +39,7 @@ namespace VsCopilotChatVoice.Monitor
         internal const int MaxChars = 262144;
         internal static readonly TimeSpan ExtractionLossLimit = TimeSpan.FromSeconds(20);
         private List<ChatItemInfo> retained = new List<ChatItemInfo>();
+        private object[]? turnBaseline;
         private DateTime? unavailableSince;
 
         internal ChatTranscriptStatus Status { get; private set; } = ChatTranscriptStatus.Unavailable;
@@ -47,12 +48,21 @@ namespace VsCopilotChatVoice.Monitor
         internal void Reset()
         {
             retained.Clear();
+            turnBaseline = null;
             unavailableSince = null;
             Status = ChatTranscriptStatus.Unavailable;
             RecoveryDetail = string.Empty;
         }
 
         internal bool ExtractionExpired(DateTime utcNow) => unavailableSince.HasValue && utcNow - unavailableSince.Value >= ExtractionLossLimit;
+
+        internal bool BeginReplyTurn()
+        {
+            turnBaseline = (Status == ChatTranscriptStatus.Current || Status == ChatTranscriptStatus.Recovered) &&
+                retained.Count != 0 && retained.All(row => row.Identity != null)
+                ? retained.Select(row => row.Identity!).ToArray() : null;
+            return turnBaseline != null;
+        }
 
         internal ChatReplySnapshot? Observe(IReadOnlyList<ChatItemInfo> items, DateTime utcNow)
         {
@@ -119,6 +129,9 @@ namespace VsCopilotChatVoice.Monitor
                     retained = combined;
                     if (snapshot == null) snapshot = ChatTranscriptAnalyzer.LastReply(combined);
                     if (snapshot == null) reason = ChatTranscriptRecovery.UnclassifiedRecovery;
+                    // A row can be cached before its body marker is realized. Compare with the frozen turn baseline, not the previous poll.
+                    else snapshot.HasNewBodyIdentity = turnBaseline != null && snapshot.BodyIdentities.Count != 0 &&
+                        snapshot.BodyIdentities.All(identity => identity != null && !turnBaseline.Any(old => ReferenceEquals(old, identity)));
                 }
             }
             if (snapshot == null) unavailableSince ??= utcNow;
@@ -150,6 +163,9 @@ namespace VsCopilotChatVoice.Monitor
         internal int BodyCount { get; set; }
         internal int ToolItems { get; set; }
         internal string Text { get; set; } = string.Empty;
+        internal string StreamText { get; set; } = string.Empty;
+        internal IReadOnlyList<object?> BodyIdentities { get; set; } = Array.Empty<object?>();
+        internal bool HasNewBodyIdentity { get; set; }
         internal bool HasFooter { get; set; }
         internal int LaterTurns { get; set; }
         internal bool Finished => HasFooter && LaterTurns == 0;
@@ -176,39 +192,47 @@ namespace VsCopilotChatVoice.Monitor
         internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
-            var roles = new List<(Role Role, int Turn, string Name)>();
+            var roles = new List<(Role Role, int Turn, string Name, object? Identity)>();
             var userHeaders = new HashSet<string>(StringComparer.Ordinal);
             string? turnRole = null;
             int turn = 0;
             foreach (ChatItemInfo item in items)
             {
                 string name = item.Name;
-                if (item.Markers.Contains(LikeButton)) { roles.Add((Role.Footer, turn, name)); turnRole = null; }
+                if (item.Markers.Contains(LikeButton)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
                 else if (item.Markers.Contains(BodyViewer))
-                    roles.Add((turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name));
-                else if (item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) roles.Add((Role.Tool, turn, name));
-                else if (name.Length <= 200 && CostFooter.IsMatch(name)) { roles.Add((Role.Footer, turn, name)); turnRole = null; }
+                    roles.Add((turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name, item.Identity));
+                else if (item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) roles.Add((Role.Tool, turn, name, item.Identity));
+                else if (name.Length <= 200 && CostFooter.IsMatch(name)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
                 else if (item.ChildCount <= 2 && name.Length <= 60 &&
                     (turnRole != "Assistant" || name == AssistantHeader || name == RestoreHeader || userHeaders.Contains(name)))
                 {
                     if (turnRole != "Assistant" && name != AssistantHeader && name != RestoreHeader) userHeaders.Add(name);
                     turn++;
-                    roles.Add((Role.Header, turn, name));
+                    roles.Add((Role.Header, turn, name, item.Identity));
                     turnRole = name == AssistantHeader ? "Assistant" : "User";
                 }
-                else roles.Add((Role.Unknown, turn, name));
+                else roles.Add((Role.Unknown, turn, name, item.Identity));
             }
             int lastTurn = -1;
             foreach (var row in roles) if (row.Role == Role.Header && row.Name == AssistantHeader) lastTurn = row.Turn;
             if (lastTurn < 0) return null;
             var parts = roles.Where(row => row.Turn == lastTurn).ToList();
             var bodies = parts.Where(row => row.Role == Role.Assistant).ToList();
+            string streamText = string.Join("\n\n", bodies.Select(row => row.Name));
+            int lastBody = parts.FindLastIndex(row => row.Role == Role.Assistant);
+            // A following identified tool closes this body, not the reply. A footer alone can appear before text finishes.
+            if (lastBody >= 0 && lastBody + 1 < parts.Count && parts[lastBody].Identity != null &&
+                parts[lastBody + 1].Role == Role.Tool && parts[lastBody + 1].Identity != null)
+                streamText += "\n\n";
             return new ChatReplySnapshot
             {
                 Turn = lastTurn,
                 BodyCount = bodies.Count,
                 ToolItems = parts.Count(row => row.Role == Role.Tool),
                 Text = string.Join("\n", bodies.Select(row => row.Name)),
+                StreamText = streamText,
+                BodyIdentities = bodies.Select(row => row.Identity).ToArray(),
                 HasFooter = parts.Any(row => row.Role == Role.Footer),
                 LaterTurns = turn - lastTurn
             };

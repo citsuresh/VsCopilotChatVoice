@@ -24,6 +24,7 @@ namespace VsCopilotChatVoice.VisualStudio;
 internal sealed class ReplyMonitor : IDisposable
 {
     private static readonly TimeSpan LookInterval = TimeSpan.FromMilliseconds(300);
+    private static readonly TimeSpan FastLookInterval = TimeSpan.FromMilliseconds(100);
     private static readonly TimeSpan RediscoverInterval = TimeSpan.FromSeconds(3);
     private readonly ExplicitReplyDelivery delivery;
     private readonly ReplyStreamRegistry streams;
@@ -46,9 +47,15 @@ internal sealed class ReplyMonitor : IDisposable
     private object? observedContext;
     private string? settleKey;
     private int settleCount;
-    // A reply is only read if the monitor saw the chat respond after the baseline. A chat that merely shows an older reply (opened, switched
-    // to or reloaded, where rows appear in stages) never responds, so its replies are never mistaken for new ones.
+    // A reply is only read if the monitor saw a confirmed new user turn after the baseline. Responding alone is not enough: delayed row
+    // virtualization can expose an older reply after baseline, and the next question can otherwise arm that old reply.
     private bool sawResponding;
+    private bool sawNewTurn;
+    private bool sawNewReplyBodyIdentity;
+    private bool fastPolling;
+    private DateTime? respondingObservedAtUtc;
+    private DateTime? newTurnObservedAtUtc;
+    private DateTime? firstReplyTextObservedAtUtc;
     private FrameworkElement? observationRequestedFor;
     private string lastSummary = string.Empty;
     private bool delivering;
@@ -60,6 +67,7 @@ internal sealed class ReplyMonitor : IDisposable
     private static readonly TimeSpan StreamStallLimit = TimeSpan.FromSeconds(20);
     private string? streamId;
     private readonly List<ReplyBlock> streamSent = new List<ReplyBlock>();
+    private ReplyBlock[] streamCandidate = Array.Empty<ReplyBlock>();
     private DateTime streamGrewAt;
     private bool streamMismatch;
     private bool streamFailed;
@@ -88,7 +96,9 @@ internal sealed class ReplyMonitor : IDisposable
         {
             needBaseline = true;
             transcript.Reset();
-            observedList = null; observedContext = null; settleKey = null; settleCount = 0; sawResponding = false; observationRequestedFor = null;
+            observedList = null; observedContext = null; settleKey = null; settleCount = 0;
+            sawResponding = false; sawNewTurn = false; sawNewReplyBodyIdentity = false; fastPolling = false;
+            respondingObservedAtUtc = null; newTurnObservedAtUtc = null; firstReplyTextObservedAtUtc = null; observationRequestedFor = null;
             lastSummary = string.Empty;
             chat = null;
             timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = LookInterval };
@@ -135,7 +145,9 @@ internal sealed class ReplyMonitor : IDisposable
                 EndStream("chat switched");
                 transcript.Reset();
                 observedList = list; observedContext = list.DataContext;
-                needBaseline = true; settleKey = null; settleCount = 0; sawResponding = false;
+                needBaseline = true; settleKey = null; settleCount = 0; sawResponding = false; sawNewTurn = false; sawNewReplyBodyIdentity = false;
+                respondingObservedAtUtc = null; newTurnObservedAtUtc = null; firstReplyTextObservedAtUtc = null;
+                fastPolling = false; timer.Interval = LookInterval;
             }
             var items = ChatTranscriptReader.ReadTail(list, out int totalRows);
             ChatReplySnapshot? snapshot = transcript.Observe(items, DateTime.UtcNow);
@@ -147,6 +159,14 @@ internal sealed class ReplyMonitor : IDisposable
                     .FileAndForget("vscopilotchatvoice/reply-monitor-observe");
             }
             bool? responding = delivery.IsResponding(list);
+            if (snapshot == null || !snapshot.HasNewBodyIdentity || responding != true) streamCandidate = Array.Empty<ReplyBlock>();
+            bool useFastPolling = responding == true || sawNewTurn || streamId != null || (snapshot != null && snapshot.LaterTurns > 0);
+            if (useFastPolling != fastPolling)
+            {
+                fastPolling = useFastPolling;
+                timer.Interval = fastPolling ? FastLookInterval : LookInterval;
+                log("reply monitor polling=" + (fastPolling ? "fast" : "normal") + " intervalMs=" + (fastPolling ? FastLookInterval.TotalMilliseconds : LookInterval.TotalMilliseconds));
+            }
             string summary = "rows=" + totalRows + " tail=" + items.Count + " named=" + items.Count(item => item.Name.Length != 0) +
                 (snapshot == null ? " no-assistant-turn" : " reply bodies=" + snapshot.BodyCount + " tools=" + snapshot.ToolItems + " footer=" + snapshot.HasFooter +
                     " later=" + snapshot.LaterTurns + " chars=" + snapshot.Text.Length) + " source=" + transcript.Status +
@@ -172,7 +192,15 @@ internal sealed class ReplyMonitor : IDisposable
                 }
                 return;
             }
-            if (responding == true) sawResponding = true;
+            if (responding == true)
+            {
+                if (!sawResponding)
+                {
+                    respondingObservedAtUtc = DateTime.UtcNow;
+                    log("reply monitor responding detected");
+                }
+                sawResponding = true;
+            }
             if (snapshot == null && streamId != null && !streamMismatch && transcript.ExtractionExpired(DateTime.UtcNow))
             {
                 streamMismatch = true;
@@ -184,7 +212,45 @@ internal sealed class ReplyMonitor : IDisposable
             {
                 // A newer question: whatever was streaming has ended, and the next reply may be streamed.
                 EndStream("newer turn");
+                if (!sawNewTurn)
+                {
+                    log("reply monitor turn identity baseline " + (transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
+                    newTurnObservedAtUtc = DateTime.UtcNow;
+                    long? respondingToTurnMs = respondingObservedAtUtc.HasValue ? (long?)(newTurnObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
+                    log("reply monitor new turn observed later=" + snapshot.LaterTurns + " source=" + transcript.Status +
+                        (respondingToTurnMs.HasValue ? " respondingToTurnMs=" + respondingToTurnMs.Value : " respondingToTurnMs=unknown"));
+                }
+                firstReplyTextObservedAtUtc = null;
+                sawNewTurn = true;
+                sawNewReplyBodyIdentity = false;
                 streamArmed = true; streamFailed = false;
+            }
+            if (sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 && snapshot.HasNewBodyIdentity && !sawNewReplyBodyIdentity)
+            {
+                sawNewReplyBodyIdentity = true;
+                log("reply monitor new assistant body identity observed");
+            }
+            if (!sawNewTurn)
+            {
+                // Do not let a delayed older reply become eligible merely because the chat later reports responding=true.
+                tracker.Observe(snapshot, true);
+                return;
+            }
+            if (snapshot == null || !snapshot.HasNewBodyIdentity)
+            {
+                // WPF virtualization can temporarily re-expose the previous assistant body after a new question.
+                // Do not let that stale text arm streaming or stable-completion delivery.
+                tracker.Observe(snapshot, true);
+                return;
+            }
+            if (snapshot != null && snapshot.LaterTurns == 0 && snapshot.Text.Length > 0 && !firstReplyTextObservedAtUtc.HasValue)
+            {
+                firstReplyTextObservedAtUtc = DateTime.UtcNow;
+                long? newTurnToTextMs = newTurnObservedAtUtc.HasValue ? (long?)(firstReplyTextObservedAtUtc.Value - newTurnObservedAtUtc.Value).TotalMilliseconds : null;
+                long? respondingToTextMs = respondingObservedAtUtc.HasValue ? (long?)(firstReplyTextObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
+                log("reply monitor first assistant text observed chars=" + snapshot.Text.Length +
+                    (newTurnToTextMs.HasValue ? " newTurnToTextMs=" + newTurnToTextMs.Value : " newTurnToTextMs=unknown") +
+                    (respondingToTextMs.HasValue ? " respondingToTextMs=" + respondingToTextMs.Value : " respondingToTextMs=unknown"));
             }
             if (Streamed(snapshot, responding)) return;
             ChatReplySnapshot? reply = tracker.Observe(snapshot, responding == true);
@@ -196,9 +262,11 @@ internal sealed class ReplyMonitor : IDisposable
             }
             if (streamId != null && responding != false) { tracker.Unoffer(reply); return; }
             sawResponding = false;
+            sawNewTurn = false;
+            sawNewReplyBodyIdentity = false;
             lastFinishedFirst = FirstBlock(reply.Text);
             streamArmed = false; streamFailed = false;
-            if (streamId != null) { FinishStream(reply.Text); return; }
+            if (streamId != null) { FinishStream(reply); return; }
             log("reply monitor offers a finished reply chars=" + reply.Text.Length);
             delivering = true;
             ThreadHelper.JoinableTaskFactory.RunAsync(() => DeliverAsync(reply)).FileAndForget("vscopilotchatvoice/reply-monitor");
@@ -251,14 +319,26 @@ internal sealed class ReplyMonitor : IDisposable
         return blocks.Length == 0 ? null : blocks[0].Text;
     }
 
+    private ReplyStreamStep PlanStream(string text, out ReplyBlock[] add)
+    {
+        ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, text, false, out ReplyBlock[] next, sentenceChunks: true);
+        add = Array.Empty<ReplyBlock>();
+        if (step != ReplyStreamStep.Append) { streamCandidate = Array.Empty<ReplyBlock>(); return step; }
+        int stable = ReplyStreamPlanner.StablePrefix(streamCandidate, next);
+        streamCandidate = next.Skip(stable).ToArray();
+        if (stable == 0) return ReplyStreamStep.Nothing;
+        add = next.Take(stable).ToArray();
+        return ReplyStreamStep.Append;
+    }
+
     // Streams the reply being written. Returns true when this look started a stream (its delivery is in flight).
     private bool Streamed(ChatReplySnapshot? snapshot, bool? responding)
     {
-        if (snapshot == null || snapshot.LaterTurns != 0 || !sawResponding) return false;
+        if (snapshot == null || snapshot.LaterTurns != 0 || !sawResponding || !sawNewTurn) return false;
         if (streamId != null)
         {
             if (streamMismatch) return false;
-            ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, snapshot.Text, false, out ReplyBlock[] add);
+            ReplyStreamStep step = PlanStream(snapshot.StreamText, out ReplyBlock[] add);
             if (step == ReplyStreamStep.Append)
             {
                 if (streams.Append(streamId, add))
@@ -284,7 +364,7 @@ internal sealed class ReplyMonitor : IDisposable
             if (first == null || first == lastFinishedFirst) return false;
             streamArmed = true;
         }
-        if (ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), snapshot.Text, false, out ReplyBlock[] head) != ReplyStreamStep.Append) return false;
+        if (PlanStream(snapshot.StreamText, out ReplyBlock[] head) != ReplyStreamStep.Append) return false;
         delivering = true;
         ThreadHelper.JoinableTaskFactory.RunAsync(() => StartStreamAsync(head)).FileAndForget("vscopilotchatvoice/reply-monitor-stream");
         return true;
@@ -329,21 +409,22 @@ internal sealed class ReplyMonitor : IDisposable
     }
 
     // The streamed reply is finished: append what is left and close the stream. Nothing is delivered again.
-    private void FinishStream(string text)
+    private void FinishStream(ChatReplySnapshot reply)
     {
         string id = streamId!;
         if (!streamMismatch)
         {
-            ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, text, true, out ReplyBlock[] add);
+            ReplyStreamStep step = ReplyStreamPlanner.Next(streamSent, reply.StreamText, true, out ReplyBlock[] add, sentenceChunks: true);
             if (step == ReplyStreamStep.Append && streams.Append(id, add)) streamSent.AddRange(add);
             else if (step == ReplyStreamStep.Mismatch) log("reply monitor: the finished reply changed earlier paragraphs; the rest is not read");
         }
-        log("reply monitor finished streaming blocks=" + streamSent.Count + " chars=" + text.Length);
+        log("reply monitor finished streaming blocks=" + streamSent.Count + " chars=" + reply.Text.Length);
         EndStream(null);
     }
 
     private void EndStream(string? reason)
     {
+        streamCandidate = Array.Empty<ReplyBlock>();
         if (streamId == null) return;
         streams.Close(streamId);
         if (reason != null) log("reply monitor closed the stream: " + reason);

@@ -26,7 +26,8 @@
     so the wait can overrun by one observer call (a few seconds); a hung inspect call is not interrupted.
 
 .PARAMETER PollSeconds
-    Pause between polls (default 2, range 1-60, at most half of TimeoutSeconds).
+    Pause between polls while idle (default 0.5, range 0.25-60, at most half of TimeoutSeconds).
+    While the chat is busy, a newer turn exists, or a candidate is settling, polling is capped at 0.25 seconds.
 
 .PARAMETER SettlePolls
     Consecutive polls that must show the same new complete hash (default 2, range 2-10). A live run saw one
@@ -54,7 +55,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Hwnd,
     [string]$AfterSha256 = '',
     [int]$TimeoutSeconds = 120,
-    [int]$PollSeconds = 2,
+    [ValidateRange(0.25, 60)][double]$PollSeconds = 0.5,
     [int]$SettlePolls = 2,
     [switch]$IncludeText,
     [switch]$AllowMainInstance,
@@ -70,7 +71,7 @@ function Write-Out([string]$Status, [string]$Reason, [int]$Polls, $Observation) 
 
 if ($AfterSha256 -and $AfterSha256 -notmatch '^[0-9A-Fa-f]{64}$') { return Write-Out 'Refused' 'AfterSha256 must be 64 hexadecimal characters.' 0 $null }
 if ($TimeoutSeconds -lt 5 -or $TimeoutSeconds -gt 1800) { return Write-Out 'Refused' 'TimeoutSeconds must be between 5 and 1800.' 0 $null }
-if ($PollSeconds -lt 1 -or $PollSeconds -gt 60) { return Write-Out 'Refused' 'PollSeconds must be between 1 and 60.' 0 $null }
+if ($PollSeconds -lt 0.25 -or $PollSeconds -gt 60) { return Write-Out 'Refused' 'PollSeconds must be between 0.25 and 60.' 0 $null }
 if ($SettlePolls -lt 2 -or $SettlePolls -gt 10) { return Write-Out 'Refused' 'SettlePolls must be between 2 and 10.' 0 $null }
 if ($PollSeconds * 2 -gt $TimeoutSeconds) { return Write-Out 'Refused' 'PollSeconds must be at most half of TimeoutSeconds.' 0 $null }
 if (-not (Test-Path -LiteralPath $ObserverPath)) { return Write-Out 'Failed' 'Observer script not found.' 0 $null }
@@ -99,12 +100,19 @@ do {
     $isNew = $r -and $r.Complete -and ((-not $AfterSha256) -or $sawActivity -or ($r.Sha256 -ne $AfterSha256.ToLowerInvariant()))
     if ($isNew) {
         if ($candidate -eq $r.Sha256) { $stable++ } else { $candidate = $r.Sha256; $stable = 1; $firstComplete = Get-Date }
-        if ($stable -ge $SettlePolls) { $last | Add-Member -NotePropertyName FirstCompleteSeconds -NotePropertyValue ([int]((Get-Date) - $firstComplete).TotalSeconds) -Force; return Write-Out 'Completed' 'New reply is complete and settled.' $polls $last }
+        if ($stable -ge $SettlePolls)
+        {
+            $settledAt = Get-Date
+            $last | Add-Member -NotePropertyName FirstCompleteSeconds -NotePropertyValue ([int]($settledAt - $firstComplete).TotalSeconds) -Force
+            $last | Add-Member -NotePropertyName FirstCompleteMilliseconds -NotePropertyValue ([int]($settledAt - $firstComplete).TotalMilliseconds) -Force
+            return Write-Out 'Completed' 'New reply is complete and settled.' $polls $last
+        }
     }
     else { $candidate = $null; $stable = 0 }
     $remaining = ($deadline - (Get-Date)).TotalSeconds
     if ($remaining -le 0) { break }
-    Start-Sleep -Milliseconds ([int](1000 * [Math]::Min($PollSeconds, $remaining)))
+    $activePollSeconds = if ($last.ChatBusy -or ($r -and $r.LaterTurns -gt 0) -or $candidate) { [Math]::Min($PollSeconds, 0.25) } else { $PollSeconds }
+    Start-Sleep -Milliseconds ([int](1000 * [Math]::Min($activePollSeconds, $remaining)))
 } while ($true)
 
 Write-Out 'TimedOut' 'No new completed, settled reply before the timeout.' $polls $last

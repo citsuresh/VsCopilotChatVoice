@@ -14,7 +14,7 @@ edits, Send, microphone or retries. Reply text is never logged.
 param(
     [int]$ExpPid,
     [string]$BuildDirectory,
-    [ValidateRange(1, 30)][int]$PollSeconds = 2,
+    [ValidateRange(0.25, 30)][double]$PollSeconds = 0.5,
     [ValidateRange(0, 1000)][int]$MaxReplies = 0,
     [ValidateRange(1, 480)][int]$TimeoutMinutes = 120,
     [string]$LogPath = (Join-Path $env:TEMP 'vcv-auto-read.log'),
@@ -161,13 +161,16 @@ while ((Get-Date) -lt $deadline -and ($MaxReplies -eq 0 -or $delivered -lt $MaxR
     if ($wait.Status -eq 'TimedOut') { continue }
     if ($wait.Status -ne 'Completed') { Write-Log "wait status=$($wait.Status) reason=$($wait.Reason)"; Write-Output "Stopped: $($wait.Status) - $($wait.Reason)"; break }
     $detected = Get-Date
+    Write-Log "wait completed polls=$($wait.Polls) firstCompleteMs=$($wait.Observation.FirstCompleteMilliseconds)"
     $reply = $wait.Observation.LastReply
     $sha = [string]$reply.Sha256
     $last = $sha   # never re-offer this reply, whatever the delivery outcome (no automatic retry)
     $blocks = ConvertTo-ReplyBlocks ([string]$reply.Text)
     if ($blocks.Count -eq 0) { Write-Log "reply=$($sha.Substring(0,12)) skipped=NoReadableText"; continue }
+    $metadataStarted = Get-Date
     $json = & $harness --metadata-inspect $ExpPid
-    if ($LASTEXITCODE -ne 0) { Write-Log "reply=$($sha.Substring(0,12)) result=MetadataFailed"; Write-Output 'Metadata inspection failed; reply not delivered.'; continue }
+    $metadataMs = [int]((Get-Date) - $metadataStarted).TotalMilliseconds
+    if ($LASTEXITCODE -ne 0) { Write-Log "reply=$($sha.Substring(0,12)) result=MetadataFailed metadataMs=$metadataMs"; Write-Output 'Metadata inspection failed; reply not delivered.'; continue }
     $meta = $json | ConvertFrom-Json
     $target = if ($meta.targets.Count -eq 1) { $meta.targets[0] } else { $null }
     if ($meta.code -ne 'Ok' -or -not $target -or $target.status -ne 'Observed' -or $target.trusted -ne $true -or $target.responding -ne $false -or $target.readOnly -ne $false) {
@@ -183,9 +186,11 @@ while ((Get-Date) -lt $deadline -and ($MaxReplies -eq 0 -or $delivered -lt $MaxR
         $request.detailed = @($blocks[0..([Math]::Max(0, [int]($blocks.Count / 2) - 1))] + [ordered]@{ id = 'bx'; kind = 'paragraph'; text = 'The rest of this reply is not read aloud.' })
         $frame = $request | ConvertTo-Json -Depth 8 -Compress
     }
+    $deliveryStarted = Get-Date
     $out = $frame | & $readerExe --deliver-native-reply $ExpPid 2>&1
+    $deliveryMs = [int]((Get-Date) - $deliveryStarted).TotalMilliseconds
     $result = if ($LASTEXITCODE -eq 0) { ($out -join ' ') -replace '^Explicit reply:\s*(\w+).*', '$1' } else { 'DeliveryFailed' }
-    Write-Log "reply=$($sha.Substring(0,12)) blocks=$($blocks.Count) result=$result waitPolls=$($wait.Polls) firstCompleteToSettledSeconds=$($wait.Observation.FirstCompleteSeconds) detectToDeliverSeconds=$([int]((Get-Date) - $detected).TotalSeconds)"
+    Write-Log "reply=$($sha.Substring(0,12)) blocks=$($blocks.Count) result=$result waitPolls=$($wait.Polls) firstCompleteToSettledSeconds=$($wait.Observation.FirstCompleteSeconds) firstCompleteMs=$($wait.Observation.FirstCompleteMilliseconds) detectToDeliverSeconds=$([int]((Get-Date) - $detected).TotalSeconds) metadataMs=$metadataMs deliveryMs=$deliveryMs"
     Write-Output "Reply $($sha.Substring(0,8)): $result ($($blocks.Count) blocks)"
     if ($LASTEXITCODE -eq 0) { $delivered++ }
 }

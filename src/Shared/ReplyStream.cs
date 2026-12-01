@@ -8,19 +8,22 @@ namespace VsCopilotChatVoice.Monitor
     internal enum ReplyStreamStep { Nothing, Append, Mismatch }
 
     // Decides which blocks of a reply that is still being written can be read aloud now. The last block of an unfinished reply may still be
-    // growing (half a sentence, an unfinished list item), so it is held back until the next block starts or the reply is finished. Blocks already
+    // growing (half a sentence, an unfinished list item), so it is held back until the next block starts or the reply is finished. The opt-in
+    // mode also accepts an explicit blank-line boundary, including the transcript's identified body/tool boundaries. Its
+    // sentence mode uses the converter's same canonical chunks during growth and finalization; the caller checks consecutive candidates. Blocks already
     // handed over must stay exactly the same as the text grows; if they ever change (a code fence closing late, the block limit reached), the
     // stream is reported as a mismatch and nothing more is appended. Pure logic: no clock and no UI.
     internal static class ReplyStreamPlanner
     {
-        internal static ReplyStreamStep Next(IReadOnlyList<ReplyBlock> sent, string text, bool final, out ReplyBlock[] add)
+        internal static ReplyStreamStep Next(IReadOnlyList<ReplyBlock> sent, string text, bool final, out ReplyBlock[] add, bool sentenceChunks = false)
         {
             if (sent == null) throw new ArgumentNullException(nameof(sent));
             add = Array.Empty<ReplyBlock>();
-            ReplyBlock[] blocks = ReplyBlockConverter.Convert(text);
+            ReplyBlock[] blocks = ReplyBlockConverter.Convert(text, out int completedBlocks, sentenceChunks);
             // While the reply grows, the truncation note can replace the last allowed block, so the last slot is only filled at the end.
-            int usable = final ? blocks.Length : Math.Min(blocks.Length - 1, ReplyBlockConverter.MaxBlocks - 1);
-            int shared = Math.Min(sent.Count, Math.Max(usable, 0));
+            int available = Math.Max(blocks.Length - 1, sentenceChunks ? completedBlocks : 0);
+            int usable = final ? blocks.Length : Math.Min(available, ReplyBlockConverter.MaxBlocks - 1);
+            int shared = Math.Min(sent.Count, blocks.Length);
             for (int i = 0; i < shared; i++)
                 if (!Same(sent[i], blocks[i])) return ReplyStreamStep.Mismatch;
             if (usable < sent.Count) return final ? ReplyStreamStep.Mismatch : ReplyStreamStep.Nothing;
@@ -32,6 +35,13 @@ namespace VsCopilotChatVoice.Monitor
 
         internal static bool Same(ReplyBlock a, ReplyBlock b) => string.Equals(a.Id, b.Id, StringComparison.Ordinal) &&
             string.Equals(a.Kind, b.Kind, StringComparison.Ordinal) && string.Equals(a.Text, b.Text, StringComparison.Ordinal) && a.Number == b.Number;
+
+        internal static int StablePrefix(IReadOnlyList<ReplyBlock> previous, IReadOnlyList<ReplyBlock> current)
+        {
+            int count = 0;
+            while (count < previous.Count && count < current.Count && Same(previous[count], current[count])) count++;
+            return count;
+        }
     }
 
     // Blocks appended to replies that were handed to the Reader before they were finished, by reply ID. The monitor opens a stream when it

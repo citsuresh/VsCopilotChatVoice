@@ -25,6 +25,7 @@ namespace ReadAlongTrial
         private static readonly Regex Space = new Regex(@"\s+", RegexOptions.CultureInvariant);
         private static readonly Regex SentenceBreak = new Regex(@"(?<=[.!?])\s+", RegexOptions.CultureInvariant);
         private static readonly Regex Word = new Regex(@"\w", RegexOptions.CultureInvariant);
+        private static readonly Regex Abbreviation = new Regex(@"^(mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|approx|dept|fig|inc|ltd|corp|vol|ref|sec|est)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
         internal static string RemoveInlineMarkup(string text)
         {
@@ -59,18 +60,55 @@ namespace ReadAlongTrial
             return parts;
         }
 
-        internal static ReplyBlock[] Convert(string? text)
+        // Only plain prose is split early. The following word must already exist, and the final fragment stays held by the stream planner.
+        private static IEnumerable<string> SentenceChunks(string text)
+        {
+            int start = 0, words = 0;
+            bool inWord = false;
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                bool letter = char.IsLetter(c);
+                if (!letter && !char.IsDigit(c) && !char.IsWhiteSpace(c) && ",;'- .!?".IndexOf(c) < 0) break;
+                if (letter && !inWord) words++;
+                inWord = letter;
+                if ((c != '.' && c != '!' && c != '?') || words < 3 || i - start < 15) continue;
+                if (i == 0 || !char.IsLetter(text[i - 1])) continue;
+                int wordStart = i - 1;
+                while (wordStart > start && char.IsLetter(text[wordStart - 1])) wordStart--;
+                string lastWord = text.Substring(wordStart, i - wordStart);
+                if (lastWord.Length < 3 || Abbreviation.IsMatch(lastWord)) continue;
+                int next = i + 1;
+                while (next < text.Length && char.IsWhiteSpace(text[next])) next++;
+                if (next == i + 1 || next + 2 >= text.Length || !char.IsUpper(text[next]) ||
+                    !char.IsLower(text[next + 1]) || !char.IsLower(text[next + 2])) continue;
+                yield return text.Substring(start, i + 1 - start);
+                start = i + 1;
+                words = 0;
+                inWord = false;
+            }
+            if (start < text.Length) yield return text.Substring(start);
+        }
+
+        internal static ReplyBlock[] Convert(string? text, bool sentenceChunks = false)
+            => Convert(text, out _, sentenceChunks);
+
+        internal static ReplyBlock[] Convert(string? text, out int completedBlocks, bool sentenceChunks = false)
         {
             var blocks = new List<ReplyBlock>();
             var paragraph = new List<string>();
             bool inFence = false, fenceNoted = false;
+            completedBlocks = 0;
 
             void Add(string kind, string value, int number)
             {
-                string clean = RemoveInlineMarkup(value);
-                if (clean.Length == 0 || !Word.IsMatch(clean)) return;
-                foreach (string piece in SplitLongText(clean))
-                    blocks.Add(new ReplyBlock { Id = "b" + (blocks.Count + 1), Kind = kind, Text = piece, Number = kind == "step" ? Math.Max(1, number) : 0 });
+                foreach (string chunk in sentenceChunks && kind == "paragraph" ? SentenceChunks(value) : new[] { value })
+                {
+                    string clean = RemoveInlineMarkup(chunk);
+                    if (clean.Length == 0 || !Word.IsMatch(clean)) continue;
+                    foreach (string piece in SplitLongText(clean))
+                        blocks.Add(new ReplyBlock { Id = "b" + (blocks.Count + 1), Kind = kind, Text = piece, Number = kind == "step" ? Math.Max(1, number) : 0 });
+                }
             }
             void Flush()
             {
@@ -79,9 +117,10 @@ namespace ReadAlongTrial
                 paragraph.Clear();
             }
 
-            foreach (string raw in (text ?? string.Empty).Replace("\r\n", "\n").Replace("\r", "\n").Split('\n'))
+            string[] lines = (text ?? string.Empty).Replace("\r\n", "\n").Replace("\r", "\n").Split('\n');
+            for (int lineIndex = 0; lineIndex < lines.Length; lineIndex++)
             {
-                string line = raw.TrimEnd();
+                string line = lines[lineIndex].TrimEnd();
                 if (Fence.IsMatch(line))
                 {
                     Flush();
@@ -90,7 +129,13 @@ namespace ReadAlongTrial
                     continue;
                 }
                 if (inFence) continue;
-                if (line.Trim().Length == 0) { Flush(); fenceNoted = false; continue; }
+                if (line.Trim().Length == 0)
+                {
+                    Flush(); fenceNoted = false;
+                    // The empty split element after one newline is not a blank line; prose can continue on the next line.
+                    if (lineIndex < lines.Length - 1) completedBlocks = blocks.Count;
+                    continue;
+                }
                 if (TableSeparator.IsMatch(line)) continue;
                 if (line.TrimStart().StartsWith("|", StringComparison.Ordinal))
                 {
@@ -111,6 +156,7 @@ namespace ReadAlongTrial
             {
                 blocks.RemoveRange(MaxBlocks - 1, blocks.Count - (MaxBlocks - 1));
                 blocks.Add(new ReplyBlock { Id = "b" + MaxBlocks, Kind = "paragraph", Text = TruncationNote });
+                completedBlocks = Math.Min(completedBlocks, MaxBlocks - 1);
             }
             return blocks.ToArray();
         }

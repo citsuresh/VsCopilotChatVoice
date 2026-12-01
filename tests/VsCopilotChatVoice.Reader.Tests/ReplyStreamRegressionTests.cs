@@ -21,6 +21,8 @@ internal static class ReplyStreamRegressionTests
         try
         {
             Planner();
+            Sentences();
+            DelimitedBodies();
             Registry();
             HeaderLoss();
             InsertedRows();
@@ -79,6 +81,144 @@ internal static class ReplyStreamRegressionTests
             "The truncation note was not added at the end.");
         Check(Next(new List<ReplyBlock>(), "", true, out add) == ReplyStreamStep.Nothing && Next(new List<ReplyBlock>(), "", false, out add) == ReplyStreamStep.Nothing,
             "Empty text produced blocks.");
+    }
+
+    private static void Sentences()
+    {
+        const string first = "The first sentence is ready.";
+        const string second = "The second sentence is ready.";
+        var sent = new List<ReplyBlock>();
+        ReplyStreamStep Plan(string text, bool final, out ReplyBlock[] add) =>
+            ReplyStreamPlanner.Next(sent, text, final, out add, sentenceChunks: true);
+
+        Check(Plan(first, false, out ReplyBlock[] add) == ReplyStreamStep.Nothing && add.Length == 0,
+            "Sentence-ending punctuation alone released the final fragment.");
+        Check(Plan(first + " Ne", false, out add) == ReplyStreamStep.Nothing, "An incomplete following word released a sentence.");
+        string growing = first + " The second sentence is growing";
+        Check(Plan(growing, false, out add) == ReplyStreamStep.Append && add.Length == 1 && add[0].Text == first && add[0].Id == "b1",
+            "An eligible sentence in the first paragraph did not become available before a second paragraph.");
+        ReplyBlock[] candidate = add;
+        Check(ReplyStreamPlanner.StablePrefix(Array.Empty<ReplyBlock>(), candidate) == 0,
+            "A first observation was treated as stable.");
+        Check(Plan(growing + " more", false, out add) == ReplyStreamStep.Append && ReplyStreamPlanner.StablePrefix(candidate, add) == 1,
+            "Growth of the uncommitted tail invalidated the stable candidate.");
+        sent.AddRange(add);
+        Check(Plan(growing + " more", false, out add) == ReplyStreamStep.Nothing, "A committed sentence was offered twice.");
+        Check(Plan(first + " " + second + " Another sentence is growing", false, out add) == ReplyStreamStep.Append &&
+            add.Length == 1 && add[0].Id == "b2" && add[0].Text == second, "The next stable sentence lost its prefix cursor or identity.");
+        sent.AddRange(add);
+        string finalText = first + " " + second + " Final unfinished tail";
+        Check(Plan(finalText, true, out add) == ReplyStreamStep.Append && add.Length == 1 && add[0].Id == "b3" && add[0].Text == "Final unfinished tail",
+            "Finalization replayed sentences or dropped the final fragment.");
+        sent.AddRange(add);
+        Check(Plan(finalText, true, out add) == ReplyStreamStep.Nothing, "Sentence finalization appended the same text twice.");
+        Check(Plan(finalText.Replace("first", "changed"), true, out add) == ReplyStreamStep.Mismatch && add.Length == 0,
+            "A change to committed sentence text did not fail closed.");
+        Check(Plan(first, true, out add) == ReplyStreamStep.Mismatch, "A shortened final sentence stream was accepted.");
+        Check(ReplyBlockConverter.Convert(growing).Length == 1, "The streaming trial changed ordinary paragraph conversion.");
+
+        foreach (string guarded in new[]
+        {
+            "Use **the emphasized sentence. Another sentence is growing",
+            "Use [the linked sentence. Another sentence is growing",
+            "Use `the inline code sentence. Another sentence is growing",
+            "Use https://example.test. Another sentence is growing",
+            "The answer is (not finalized. Another sentence is growing",
+            "The value is 1.2. Another sentence is growing",
+            "You should consult Dr. Another sentence is growing",
+            "The explanation trails off... Another sentence is growing",
+            "- The bullet sentence is ready. Another sentence is growing",
+            "1. The step sentence is ready. Another sentence is growing",
+            "# The heading sentence is ready. Another sentence is growing",
+            "```csharp\nThe code sentence is ready. Another sentence is growing\n"
+        })
+        {
+            Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), guarded, false, out add, sentenceChunks: true) == ReplyStreamStep.Nothing && add.Length == 0,
+                "Ambiguous or structured text was split early: " + guarded);
+        }
+
+        string markedTail = first + " The remaining **formatted text is growing";
+        Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), markedTail, false, out add, sentenceChunks: true) == ReplyStreamStep.Append &&
+            add.Length == 1 && add[0].Text == first, "Later markup changed an already safe plain-prose prefix.");
+        var changed = new[] { new ReplyBlock { Id = candidate[0].Id, Kind = candidate[0].Kind, Text = "Changed candidate." } };
+        Check(ReplyStreamPlanner.StablePrefix(candidate, changed) == 0, "A changed candidate passed the consecutive-observation guard.");
+        Check(ReplyStreamPlanner.StablePrefix(candidate, candidate.Concat(changed).ToArray()) == 1,
+            "A growing candidate list lost its already stable prefix.");
+
+        sent.Clear();
+        string many = string.Join(" ", Enumerable.Range(1, ReplyBlockConverter.MaxBlocks + 5).Select(i => "Sentence number " + i + " is ready."));
+        Check(Plan(many, false, out add) == ReplyStreamStep.Append && add.Length == ReplyBlockConverter.MaxBlocks - 1,
+            "Sentence streaming did not reserve the final truncation slot.");
+        sent.AddRange(add);
+        Check(Plan(many, true, out add) == ReplyStreamStep.Append && add.Length == 1 && add[0].Text == ReplyBlockConverter.TruncationNote,
+            "Sentence capacity overflow lost the visible truncation note.");
+        sent.AddRange(add);
+        Check(sent.Select(block => block.Id).Distinct().Count() == sent.Count && Plan(many, true, out add) == ReplyStreamStep.Nothing,
+            "Sentence truncation produced duplicate identities or replay.");
+    }
+
+    private static void DelimitedBodies()
+    {
+        const string first = "The **formatted** paragraph contains `code` and a [link](https://example.test).";
+        string clean = ReplyBlockConverter.Convert(first)[0].Text;
+        foreach (string boundary in new[] { "\n\n", "\r\n\r\n", "\n \t\n", "\r\r" })
+        {
+            Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), first + boundary, false, out ReplyBlock[] add, sentenceChunks: true) == ReplyStreamStep.Append &&
+                add.Length == 1 && add[0].Text == clean, "A delimited formatted paragraph was held until the next block started.");
+            Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), first + boundary, false, out add) == ReplyStreamStep.Nothing,
+                "Explicit boundary release changed the default paragraph planner.");
+        }
+        foreach (string unfinished in new[] { "", "\n", "\r\n", "   ", "\n \t" })
+            Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), first + unfinished, false, out _, sentenceChunks: true) == ReplyStreamStep.Nothing,
+                "Whitespace or a single trailing newline released an unfinished paragraph.");
+
+        object header = new object(), body = new object(), tool = new object(), second = new object();
+        ChatItemInfo Header() => new ChatItemInfo("GitHub Copilot", Array.Empty<string>(), 1, header);
+        ChatItemInfo Body(string text, object identity) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer }, 5, identity);
+        ChatItemInfo Tool() => new ChatItemInfo("Tool", new[] { "toolCallExpander" }, 6, tool);
+        var buffer = new ChatTranscriptBuffer();
+        var sent = new List<ReplyBlock>();
+        DateTime now = new DateTime(2026, 12, 1, 10, 6, 28, DateTimeKind.Utc);
+        ChatReplySnapshot beforeTool = buffer.Observe(new[] { Header(), Body(first, body) }, now)!;
+        Check(ReplyStreamPlanner.Next(sent, beforeTool.StreamText, false, out _, sentenceChunks: true) == ReplyStreamStep.Nothing,
+            "An open formatted body was released before the following tool appeared.");
+        ChatReplySnapshot atTool = buffer.Observe(new[] { Header(), Body(first, body), Tool() }, now.AddMilliseconds(100))!;
+        Check(ReplyStreamPlanner.Next(sent, atTool.StreamText, false, out ReplyBlock[] candidate, sentenceChunks: true) == ReplyStreamStep.Append &&
+            candidate.Length == 1 && candidate[0].Text == clean && ReplyStreamPlanner.StablePrefix(Array.Empty<ReplyBlock>(), candidate) == 0,
+            "A tool boundary failed to propose exactly one completed body, or bypassed candidate stability.");
+        ChatReplySnapshot repeat = buffer.Observe(new[] { Body(first, body), Tool() }, now.AddMilliseconds(200))!;
+        ReplyStreamStep repeated = ReplyStreamPlanner.Next(sent, repeat.StreamText, false, out ReplyBlock[] stable, sentenceChunks: true);
+        Check(buffer.Status == ChatTranscriptStatus.Recovered && repeated == ReplyStreamStep.Append &&
+            ReplyStreamPlanner.StablePrefix(candidate, stable) == 1, "Recovered tool-boundary text did not retain its stable candidate.");
+        sent.AddRange(stable);
+        Check(ReplyStreamPlanner.Next(sent, repeat.StreamText, false, out _, sentenceChunks: true) == ReplyStreamStep.Nothing,
+            "A tool pause replayed the already admitted body.");
+        Check(ReplyStreamPlanner.Next(sent, first.Replace("formatted", "changed"), false, out _, sentenceChunks: true) == ReplyStreamStep.Mismatch,
+            "A changed committed last block escaped validation when its closing delimiter disappeared.");
+
+        const string tail = "The next paragraph is still growing";
+        ChatReplySnapshot growing = buffer.Observe(new[] { Body(first, body), Tool(), Body(tail, second) }, now.AddSeconds(8))!;
+        Check(ReplyStreamPlanner.Next(sent, growing.StreamText, false, out _, sentenceChunks: true) == ReplyStreamStep.Nothing,
+            "The next body replayed the tool-closed prefix or released its unfinished tail.");
+        ChatReplySnapshot final = buffer.Observe(new[] { Body(first, body), Tool(), Body(tail + ".", second) }, now.AddSeconds(9))!;
+        Check(ReplyStreamPlanner.Next(sent, final.StreamText, true, out ReplyBlock[] remaining, sentenceChunks: true) == ReplyStreamStep.Append &&
+            remaining.Length == 1 && remaining[0].Id == "b2" && remaining[0].Text == tail + ".",
+            "Finalization changed canonical body boundaries or dropped the remaining paragraph.");
+        sent.AddRange(remaining);
+        Check(ReplyStreamPlanner.Next(sent, final.StreamText, true, out _, sentenceChunks: true) == ReplyStreamStep.Nothing,
+            "Finalizing a tool-delimited stream replayed paragraphs.");
+        Check(ReplyStreamPlanner.Next(Array.Empty<ReplyBlock>(), final.Text, true, out ReplyBlock[] ordinary) == ReplyStreamStep.Append && ordinary.Length == 1,
+            "Stream-only body boundaries changed ordinary completed-reply conversion.");
+
+        string many = string.Join("\n\n", Enumerable.Range(1, ReplyBlockConverter.MaxBlocks + 5).Select(i => "Paragraph " + i + ".")) + "\n\n";
+        sent.Clear();
+        Check(ReplyStreamPlanner.Next(sent, many, false, out ReplyBlock[] bounded, sentenceChunks: true) == ReplyStreamStep.Append &&
+            bounded.Length == ReplyBlockConverter.MaxBlocks - 1 && bounded.All(block => block.Text != ReplyBlockConverter.TruncationNote),
+            "Completed-body boundaries consumed the reserved truncation slot early.");
+        sent.AddRange(bounded);
+        Check(ReplyStreamPlanner.Next(sent, many, true, out remaining, sentenceChunks: true) == ReplyStreamStep.Append &&
+            remaining.Length == 1 && remaining[0].Text == ReplyBlockConverter.TruncationNote,
+            "Completed-body finalization omitted the truncation warning.");
     }
 
     private static void HeaderLoss()

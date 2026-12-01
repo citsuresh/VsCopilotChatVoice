@@ -304,10 +304,12 @@ internal sealed class ReaderPlaybackController : IDisposable
             {
                 if (!Current(value)) return;
                 value.Attach(existing!);
+                ReaderSpeechBackend.Log?.Invoke("speech command dispatched chars=" + value.Text.Length);
                 start = existing!.SpeakAsync(value.Text, value.Token);
             }).ConfigureAwait(false);
             if (start == null) return;
             long generation = await start.ConfigureAwait(false);
+            ReaderSpeechBackend.Log?.Invoke("speech command acknowledged generation=" + generation);
             await OnDispatcherAsync(() =>
             {
                 if (!Current(value)) return;
@@ -477,6 +479,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         internal long Generation;
         internal long Command;
         internal int LastOffset = -1;
+        internal bool FirstProgressLogged;
 
         internal PromptOperation(ReaderPlaybackController owner, long id, long version, int promptBase, string text)
         {
@@ -491,8 +494,21 @@ internal sealed class ReaderPlaybackController : IDisposable
             value.Faulted += Faulted;
         }
 
-        private void Progress(long generation, int offset) { if (offset >= 0 && offset < Text.Length) Receive(generation, offset, false); }
-        private void Completed(long generation) => Receive(generation, -1, true);
+        private void Progress(long generation, int offset)
+        {
+            if (offset < 0 || offset >= Text.Length) return;
+            if (!FirstProgressLogged)
+            {
+                FirstProgressLogged = true;
+                ReaderSpeechBackend.Log?.Invoke("first speech progress generation=" + generation + " offset=" + offset);
+            }
+            Receive(generation, offset, false);
+        }
+        private void Completed(long generation)
+        {
+            ReaderSpeechBackend.Log?.Invoke("speech completed generation=" + generation);
+            Receive(generation, -1, true);
+        }
         private void Faulted(string message)
         {
             lock (sync) { if (closed) return; fault = "Speech failed: " + message; Schedule(); }

@@ -1571,8 +1571,9 @@ The local VoiceType working tree is not copied or changed.
 
 `CaptureSession` owns one source on a dedicated driver thread and exposes explicit
 Idle/Starting/Recording/Stopping/Completed/Cancelled/Failed states. Ready means the first audio buffer
-was delivered by the recorder's loop (`WaveInAudioSource.Start` blocks for it, bounded by a two-second
-startup limit), not merely that native start returned: NAudio's `StartRecording` only queues the loop,
+was delivered by the recorder's loop (`WaveInAudioSource.Start` blocks for it, bounded by a six-second
+startup limit; a redirected Remote Desktop microphone took 2.1-2.5 s, which the former two-second limit
+reported as "The microphone was lost"), not merely that native start returned: NAudio's `StartRecording` only queues the loop,
 which later overwrites an earlier stop. Stop before readiness, duplicate Stop,
 late callbacks and cancellation are fenced. Cancel yields no result and deletes the owned WAV;
 success leaves the caller-owned result until the caller deletes it. Existing files are never overwritten.
@@ -1582,8 +1583,8 @@ Capture uses 16 kHz, 16-bit mono PCM, exclusive WAV creation, exact tick-derived
 ceilings, RIFF/data-size finalization and aggregate RMS/peak normalized by 32768. Constructor bounds
 are positive duration up to five minutes and even byte limits up to 9,600,000; incoming buffers are
 at most 65,536 bytes. The recording watchdog includes startup; a stop acknowledgement has a two-second
-wait and Dispose a four-second driver wait. A failed microphone startup reports its own timeout after the
-two-second startup limit; the source acknowledges that stop itself so no second wait is added. Native Start/Stop/Dispose/file calls cannot be forcibly
+wait and Dispose a ten-second driver wait (longer than a stalled startup plus the stop). A failed microphone startup reports its own timeout after the
+six-second startup limit; the source acknowledges that stop itself so no second wait is added. Native Start/Stop/Dispose/file calls cannot be forcibly
 interrupted, so these are not unconditional whole-call deadlines.
 
 `CaptureSession.Level` is a smoothed 0..1 live microphone level for the Mic button fill and the pill
@@ -1600,7 +1601,7 @@ try { & .\tests\VsCopilotChatVoice.Reader.Tests\bin\Debug\net48\VsCopilotChatVoi
 finally { Remove-Item Env:VSCOPILOTCHATVOICE_CAPTURE_HW -ErrorAction SilentlyContinue }
 ```
 
-Synthetic capture passes 218 assertions, including a model of NAudio's deferred recording loop (early
+Synthetic capture passes 251 assertions, including a model of NAudio's deferred recording loop (early
 Stop/Cancel and a loop that never starts), the exact 100 ms/3,200-byte and three-second/96,000-byte
 ceilings, WAV contents, RMS/peak, all cancellation phases, source faults and cleanup. The disabled
 hardware gate refuses without opening the microphone. The approved default-device probe returned

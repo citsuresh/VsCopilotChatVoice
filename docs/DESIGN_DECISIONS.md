@@ -2520,3 +2520,11 @@ On a fresh Exp instance with a new chat session, the chat input clicked and a pl
 - **Delivery:** Build Debug version 0.5.100 for user installation, retaining identity/compatibility and CLR assembly version. This is offline-verified
   preview work, not a main-instance installation or native acceptance claim. The earlier ordered-recovery case separately passed live in Exp 0.5.99:
   two progressively appended seven-block streams completed and the user confirmed multipart Reader capture.
+
+## 2026-12-01 - Microphone startup limit raised to six seconds
+
+- **Decision:** `WaveInAudioSource.DefaultStartupTimeout` is six seconds (was two). The `CaptureSession.Dispose` driver wait and the
+  `ExternalCaptureDriver` retirement wait are ten seconds so they outlast a stalled startup plus the two-second stop acknowledgement.
+- **Rationale:** Over Remote Desktop the redirected microphone delivered its first buffer after 2.1-2.5 s (three probes), so the two-second limit
+  mapped a working microphone to `DeviceLost` ("The microphone was lost. Nothing was inserted.").
+- **Alternatives:** Making the startup wait cancellable would keep the limit short for cancels but does not fix slow devices; not done.

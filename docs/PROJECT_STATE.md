@@ -2,6 +2,10 @@
 
 ## Current focus: reviewed 0.5.100 preview (2026-11-30)
 
+- 2026-12-01: mic startup limit raised 2 s -> 6 s (RDP mic first buffer 2.1-2.5 s); Dispose/retirement waits 10 s. Synthetic capture probe passes
+  (251 assertions); installed into the Exp hive only and user-confirmed working over RDP (main instance not updated). Reader latency
+  diagnosis pending a `devenv /Log` reproduction.
+
 - Combined scope: ordered transcript recovery, recovery retry, pill picker/preview and live appearance transport, installed Debug self-enabling,
   package-managed controller lifecycle, main-instance helpers and complete controller/PillHost packaging. Preserve external speech/capture/transcription.
 - Manual review found five introduced blockers, now fixed: implicit capture in no-mic launcher mode; package mode ignoring NoInsert; default-output

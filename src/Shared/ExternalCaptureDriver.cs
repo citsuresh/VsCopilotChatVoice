@@ -276,7 +276,7 @@ internal sealed class ExternalCaptureDriver : IDisposable
 
     private static bool SafeWait(Task task)
     {
-        try { return task.Wait(TimeSpan.FromSeconds(4)); }
+        try { return task.Wait(TimeSpan.FromSeconds(10)); }
         catch (AggregateException) { return true; }
     }
 }

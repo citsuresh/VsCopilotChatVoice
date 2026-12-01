@@ -279,7 +279,8 @@ namespace VsCopilotChatVoice.Capture
                 Cancel();
                 running = driver ?? throw new InvalidOperationException("Capture cleanup was not scheduled.");
             }
-            if (!running.Wait(TimeSpan.FromSeconds(4)))
+            // Must outlast a stalled microphone startup (WaveInAudioSource.DefaultStartupTimeout) plus the stop acknowledgement.
+            if (!running.Wait(TimeSpan.FromSeconds(10)))
                 throw new TimeoutException("Capture cleanup is still running; native audio calls cannot be forcibly interrupted.");
             lock (gate)
             {

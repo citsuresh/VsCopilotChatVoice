@@ -218,7 +218,9 @@ internal static class CaptureRegressionTests
         Reject<TimeoutException>(silentSession.Dispose, "Startup timeout was hidden by disposal.");
         Check(!File.Exists(silentPath) && silent.Disposals == 1, "Failed startup left a WAV or an undisposed recorder.");
 
-        // With the production two-second startup limit the stop must not add a second timeout wait.
+        // The production startup limit must tolerate a slow redirected microphone (first buffer after about 2.5 s over Remote Desktop).
+        Check(WaveInAudioSource.DefaultStartupTimeout >= TimeSpan.FromSeconds(5), "The default microphone startup limit is too short for a redirected microphone.");
+        // With a two-second startup limit the stop must not add a second timeout wait.
         var slow = new DeferredLoopRecorder { NeverEnterLoop = true };
         string slowPath = Path.Combine(root, "deferred-default.wav");
         var slowSession = new CaptureSession(new WaveInAudioSource(() => slow, TimeSpan.FromSeconds(2)), slowPath, TimeSpan.FromSeconds(5), 96000);

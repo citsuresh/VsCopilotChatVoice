@@ -34,7 +34,8 @@ namespace VsCopilotChatVoice.Capture
     // therefore published from the first delivered buffer, and Start does not return until then.
     public sealed class WaveInAudioSource : IAudioSource
     {
-        internal static readonly TimeSpan DefaultStartupTimeout = TimeSpan.FromSeconds(2);
+        // A redirected (Remote Desktop) microphone delivered its first buffer after 2.1-2.5 s, so two seconds reported a working microphone as lost.
+        internal static readonly TimeSpan DefaultStartupTimeout = TimeSpan.FromSeconds(6);
         private readonly Func<IWaveIn> createRecorder;
         private readonly TimeSpan startupTimeout;
         private readonly ManualResetEventSlim loopEntered = new ManualResetEventSlim();

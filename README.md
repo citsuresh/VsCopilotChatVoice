@@ -3,6 +3,11 @@
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
 
+## 0.5.102 preview (recovery retry observation-refresh fix; not deployed)
+
+- Recovery retry now tolerates a recreated Copilot Chat observation when the same VS window, owner process, conversation session and client remain stable. The retry still re-resolves the live target and relies on the UIA draft, focus, foreground, trust, responding and mutation-boundary guards; a different session or window remains refused.
+- The VSIX manifest and extension package/file versions target 0.5.102, retaining the existing extension ID and CLR assembly version so the installer can recognize an upgrade from 0.5.101. The candidate was rebuilt with deployment disabled, then installed into the `Agent` hive only and restarted for runtime use; Exp and main-instance installation remain separate and require explicit approval.
+
 ## 0.5.101 preview (paragraph-gap trial installed in Exp only)
 
 - The VSIX manifest and extension package/file versions target 0.5.101, retaining the existing extension ID and CLR assembly version so the installer can recognize an upgrade from 0.5.100. The fresh paragraph-gap build below is installed in Exp only, replacing the earlier frozen 0.5.100 sentence trial. Main-instance installation still requires explicit approval.

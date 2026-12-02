@@ -116,10 +116,10 @@ internal static class InputInsertionCoordinatorRegressionTests
     {
         private readonly World world;
         private readonly UiaDraftHelper helper;
-        internal Adapter(World world)
+        internal Adapter(World world, InsertionTargetModel target)
         {
             this.world = world;
-            world.Rig.Provider = UiaChatProvider.Attach(world.Rig.Desktop, world.Rig.Tree, Window, Owner, world.Rig.Origin,
+            world.Rig.Provider = UiaChatProvider.Attach(world.Rig.Desktop, world.Rig.Tree, Window, Owner, target.Origin,
                 world.AllowBusy || world.AllowNonEmpty ? new UiaProviderOptions(allowBusyDraft: world.AllowBusy, allowNonEmptyDraft: world.AllowNonEmpty) : null,
                 paste: new UiaPasteServices(world.PasteClipboard, world.Keys, verifyAttempts: 1, verifyInterval: TimeSpan.Zero));
             helper = world.Rig.Helper(allowBusy: world.AllowBusy, sender: world.AutoSend ? new TestSender(world) : null, sendAuthorized: world.AutoSend, allowNonEmpty: world.AllowNonEmpty);
@@ -160,7 +160,7 @@ internal static class InputInsertionCoordinatorRegressionTests
         }
         internal InsertionCoordinator? Create(string? insert, string? capture, long window = 0x2000) =>
             InsertionCoordinator.Create(insert, capture, Guid.NewGuid(), new IntPtr(window), Owner, Resolver,
-                target => { Factories++; return LastAdapter = new Adapter(this); }, RecoveryClipboard, Surfaces, Reports.Add, allowBusyDraft: AllowBusy, autoSend: AutoSend);
+                target => { Factories++; return LastAdapter = new Adapter(this, target); }, RecoveryClipboard, Surfaces, Reports.Add, allowBusyDraft: AllowBusy, autoSend: AutoSend);
         internal Adapter? LastAdapter;
         public void Dispose() { Coordinator.Dispose(); Rig.Dispose(); }
     }
@@ -458,9 +458,24 @@ internal static class InputInsertionCoordinatorRegressionTests
                 "A stale successful retry inserted twice.");
         }
 
+        using (var world = new World())
+        {
+            world.Coordinator.RetryInsertion = () => world.Coordinator.TryAgain(() => true, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available,
+                "The observation-refresh fixture did not retain recovery.");
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            world.Resolver.Metadata.Epoch = Guid.NewGuid();
+            world.Resolver.Metadata.Revision++;
+            world.Surfaces.Last!.Last!.Retry!();
+            Check(world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available,
+                "A recreated observation epoch blocked a safe retry.");
+        }
+
         var refusals = new (string Name, Action<World> Change)[]
         {
-            ("other-chat", w => w.Resolver.Metadata.Epoch = Guid.NewGuid()),
+            ("other-chat", w => w.Resolver.Metadata.SessionId = Guid.NewGuid()),
             ("other-instance", w => w.Resolver.Instance = Guid.NewGuid()),
             ("changed-draft", w => { w.Resolver.Metadata.Revision++; w.Rig.Input.Text = "SYNTHETIC-NEW-DRAFT"; }),
             ("missing", w => w.Resolver.Missing = true),

@@ -24,6 +24,12 @@ internal sealed class InsertionTargetModel
     internal CommitTargetState State { get; }
     internal bool SameOrigin(InsertionTargetModel other) => InstanceId == other.InstanceId && Window == other.Window &&
         OwnerPid == other.OwnerPid && Origin.Equals(other.Origin);
+
+    // An observation epoch is tied to the lifetime of the passive binding, not the conversation itself. Recovery may
+    // rebind to a new epoch only when the stable VS window and session/client identity are unchanged.
+    internal bool SameRetryTarget(InsertionTargetModel other) => InstanceId == other.InstanceId && Window == other.Window &&
+        OwnerPid == other.OwnerPid && Origin.SessionId == other.Origin.SessionId &&
+        string.Equals(Origin.ClientId, other.Origin.ClientId, StringComparison.Ordinal);
 }
 
 internal interface IInsertionTargetResolver
@@ -71,6 +77,7 @@ internal sealed class InsertionCoordinator : IDisposable
     private ChatCommitSession? session;
     private OriginRecoveryPresenter? presenter;
     private bool forcedFailure, cancelled, completed, disposed, prepared;
+    private bool allowObservationRefresh;
 
     internal static bool IsEnabled(string? insertionGate, string? captureGate) => insertionGate == "1" && captureGate == "1";
     internal static InsertionCoordinator? Create(string? insertionGate, string? captureGate, Guid request, IntPtr window, int owner,
@@ -106,17 +113,20 @@ internal sealed class InsertionCoordinator : IDisposable
     internal CommitNotice? Notice { get; private set; }
     internal RecoveryView Recovery { get { thread.Enter(); return session?.View ?? RecoveryView.Empty; } }
 
-    internal void Prepare(CancellationToken cancellation, InsertionTargetModel? expected = null)
+    internal void Prepare(CancellationToken cancellation, InsertionTargetModel? expected = null, bool allowObservationRefresh = false)
     {
         Enter();
         if (prepared) throw new InvalidOperationException("Insertion was already prepared.");
+        this.allowObservationRefresh = allowObservationRefresh;
         cancellation.ThrowIfCancellationRequested();
         prepared = true;
         frozen = window == IntPtr.Zero ? null : resolver.Resolve(window, owner, cancellation);
         if (frozen == null) { Refuse("OriginUnavailable"); return; }
         if (frozen.Window != window || frozen.OwnerPid != owner) { frozen = null; Refuse("OriginMismatch"); return; }
-        if (expected != null && !expected.SameOrigin(frozen)) { Refuse("OriginChanged"); return; }
-        if (expected != null && expected.Revision != frozen.Revision) { Refuse("DraftChanged"); return; }
+        if (expected != null && !(allowObservationRefresh ? expected.SameRetryTarget(frozen) : expected.SameOrigin(frozen)))
+        { Refuse("OriginChanged"); return; }
+        if (expected != null && !allowObservationRefresh && expected.Revision != frozen.Revision)
+        { Refuse("DraftChanged"); return; }
         if (!frozen.State.Reachable || !frozen.State.Trusted || (frozen.State.Responding && !allowBusyDraft))
         { Refuse(frozen.State.Responding && !allowBusyDraft ? "ChatBusy" : "OriginUnavailable"); return; }
         try
@@ -184,8 +194,9 @@ internal sealed class InsertionCoordinator : IDisposable
         if (!forcedFailure && frozen != null && binding != null && adapter != null)
         {
             InsertionTargetModel? current = resolver.Resolve(window, owner, cancellation);
-            if (current == null || !frozen.SameOrigin(current)) Refuse("OriginChanged");
-            else if (current.Revision != frozen.Revision) Refuse("DraftChanged");
+            if (current == null || !(allowObservationRefresh ? frozen.SameRetryTarget(current) : frozen.SameOrigin(current)))
+                Refuse("OriginChanged");
+            else if (!allowObservationRefresh && current.Revision != frozen.Revision) Refuse("DraftChanged");
             else if (!current.State.Reachable || !current.State.Trusted || (current.State.Responding && !allowBusyDraft)) Refuse("ChatBusy");
             else
             {
@@ -225,7 +236,8 @@ internal sealed class InsertionCoordinator : IDisposable
 
     internal Func<RecoveryRetryResult>? RetryInsertion { get; set; }
 
-    // Keep the original identity and draft revision across retries. A new provider reruns desktop guards, but must never rebind to another chat.
+    // Keep the stable chat identity across retries. The passive observation may have been recreated, so its epoch and
+    // content-free revision can change; the new provider still reruns the live UIA and mutation-boundary guards.
     internal RecoveryRetryResult TryAgain(Func<bool> bringForward, CancellationToken cancellation)
     {
         Enter();
@@ -240,7 +252,7 @@ internal sealed class InsertionCoordinator : IDisposable
             if (!bringForward()) return new RecoveryRetryResult("ForegroundChanged");
             using (fresh = new InsertionCoordinator(Guid.NewGuid(), window, owner, resolver, factory, clipboard, surfaces, report, allowBusyDraft, autoSend: false))
             {
-                fresh.Prepare(cancellation, frozen);
+                fresh.Prepare(cancellation, frozen, allowObservationRefresh: true);
                 if (fresh.Refusal != "None") return new RecoveryRetryResult(fresh.Refusal);
                 bool inserted = fresh.Complete(recovery.Transcript!, cancellation, presentRecovery: false);
                 return new RecoveryRetryResult(inserted ? null : fresh.Refusal != "None" ? fresh.Refusal : fresh.Notice?.Reason ?? "InsertFailed",

@@ -2,6 +2,12 @@
 
 Append-only dated log. Supersede a decision with a new entry rather than rewriting history.
 
+## 2026-12-02 - Reconcile recreated chat observations during recovery retry
+
+- **Decision:** Recovery retry may accept a new observation epoch and revision only when the VS instance, chat window, owner process, session ID and client ID are unchanged. The fresh target is still resolved and the UIA provider rechecks the current draft and mutation boundary before writing.
+- **Rationale:** Copilot Chat can recreate its passive observation while the visible conversation remains the same, which previously caused `SameOrigin` to reject a valid retry. Session/window identity and the live UIA guards preserve protection against rebinding to another conversation or overwriting a changed target during the retry.
+- **Alternative:** Require the original observation epoch and revision; rejected because it fails when the visible chat is rebound without changing the conversation.
+
 ## 2026-11-20 - Independent repository and process boundary
 
 - **Decision:** Keep the VSIX, bundled reader/toolkit and eventual companion skill in this

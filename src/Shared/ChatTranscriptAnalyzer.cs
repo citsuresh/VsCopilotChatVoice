@@ -40,6 +40,7 @@ namespace VsCopilotChatVoice.Monitor
         internal static readonly TimeSpan ExtractionLossLimit = TimeSpan.FromSeconds(20);
         private List<ChatItemInfo> retained = new List<ChatItemInfo>();
         private object[]? turnBaseline;
+        private object[]? startupBaseline;
         private DateTime? unavailableSince;
 
         internal ChatTranscriptStatus Status { get; private set; } = ChatTranscriptStatus.Unavailable;
@@ -49,12 +50,62 @@ namespace VsCopilotChatVoice.Monitor
         {
             retained.Clear();
             turnBaseline = null;
+            startupBaseline = null;
             unavailableSince = null;
             Status = ChatTranscriptStatus.Unavailable;
             RecoveryDetail = string.Empty;
         }
 
         internal bool ExtractionExpired(DateTime utcNow) => unavailableSince.HasValue && utcNow - unavailableSince.Value >= ExtractionLossLimit;
+
+        internal bool BaselineLogicalRows(IReadOnlyList<object?>? identities)
+        {
+            startupBaseline = IdentifiedRows(identities) ? identities!.Select(identity => identity!).ToArray() : null;
+            return startupBaseline != null;
+        }
+
+        internal bool TryBeginInitialReplyTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?>? identities)
+        {
+            if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
+            if ((Status != ChatTranscriptStatus.Current && Status != ChatTranscriptStatus.Recovered) ||
+                turnBaseline != null || startupBaseline == null || !IdentifiedRows(identities) ||
+                identities!.Count < startupBaseline.Length || snapshot.PrecedingUserIdentities.Count < 2 || snapshot.BodyIdentities.Count == 0)
+                return false;
+            for (int i = 0; i < startupBaseline.Length; i++)
+                if (!ReferenceEquals(startupBaseline[i], identities[i])) return false;
+
+            // Only a new question and answer appended after the complete idle baseline qualify, not newly realized old rows.
+            int previous = startupBaseline.Length - 1;
+            foreach (object? identity in snapshot.PrecedingUserIdentities.Concat(new[] { snapshot.HeaderIdentity }).Concat(snapshot.BodyIdentities))
+            {
+                if (identity == null) return false;
+                int index = -1;
+                for (int i = previous + 1; i < identities.Count; i++)
+                    if (ReferenceEquals(identity, identities[i])) { index = i; break; }
+                if (index < 0) return false;
+                previous = index;
+            }
+            turnBaseline = startupBaseline;
+            startupBaseline = null;
+            snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot);
+            return snapshot.HasNewBodyIdentity;
+        }
+
+        private static bool IdentifiedRows(IReadOnlyList<object?>? identities)
+        {
+            if (identities == null || identities.Count > MaxRows) return false;
+            for (int i = 0; i < identities.Count; i++)
+            {
+                object? identity = identities[i];
+                if (identity == null || identity is string || identity.GetType().IsValueType) return false;
+                for (int j = 0; j < i; j++)
+                    if (ReferenceEquals(identity, identities[j])) return false;
+            }
+            return true;
+        }
+
+        private bool HasFreshBodies(ChatReplySnapshot snapshot) => turnBaseline != null && snapshot.BodyIdentities.Count != 0 &&
+            snapshot.BodyIdentities.All(identity => identity != null && !turnBaseline.Any(old => ReferenceEquals(old, identity)));
 
         internal bool BeginReplyTurn()
         {
@@ -130,8 +181,7 @@ namespace VsCopilotChatVoice.Monitor
                     if (snapshot == null) snapshot = ChatTranscriptAnalyzer.LastReply(combined);
                     if (snapshot == null) reason = ChatTranscriptRecovery.UnclassifiedRecovery;
                     // A row can be cached before its body marker is realized. Compare with the frozen turn baseline, not the previous poll.
-                    else snapshot.HasNewBodyIdentity = turnBaseline != null && snapshot.BodyIdentities.Count != 0 &&
-                        snapshot.BodyIdentities.All(identity => identity != null && !turnBaseline.Any(old => ReferenceEquals(old, identity)));
+                    else snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot);
                 }
             }
             if (snapshot == null) unavailableSince ??= utcNow;
@@ -165,6 +215,8 @@ namespace VsCopilotChatVoice.Monitor
         internal string Text { get; set; } = string.Empty;
         internal string StreamText { get; set; } = string.Empty;
         internal IReadOnlyList<object?> BodyIdentities { get; set; } = Array.Empty<object?>();
+        internal object? HeaderIdentity { get; set; }
+        internal IReadOnlyList<object?> PrecedingUserIdentities { get; set; } = Array.Empty<object?>();
         internal bool HasNewBodyIdentity { get; set; }
         internal bool HasFooter { get; set; }
         internal int LaterTurns { get; set; }
@@ -189,6 +241,10 @@ namespace VsCopilotChatVoice.Monitor
 
         private enum Role { Header, Assistant, User, Footer, Tool, Unknown }
 
+        internal static bool IsHeaderCandidate(ChatItemInfo item) => item.ChildCount <= 2 && item.Name.Length <= 60 &&
+            !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
+            !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") && !CostFooter.IsMatch(item.Name);
+
         internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
@@ -204,7 +260,7 @@ namespace VsCopilotChatVoice.Monitor
                     roles.Add((turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name, item.Identity));
                 else if (item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) roles.Add((Role.Tool, turn, name, item.Identity));
                 else if (name.Length <= 200 && CostFooter.IsMatch(name)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
-                else if (item.ChildCount <= 2 && name.Length <= 60 &&
+                else if (IsHeaderCandidate(item) &&
                     (turnRole != "Assistant" || name == AssistantHeader || name == RestoreHeader || userHeaders.Contains(name)))
                 {
                     if (turnRole != "Assistant" && name != AssistantHeader && name != RestoreHeader) userHeaders.Add(name);
@@ -219,6 +275,9 @@ namespace VsCopilotChatVoice.Monitor
             if (lastTurn < 0) return null;
             var parts = roles.Where(row => row.Turn == lastTurn).ToList();
             var bodies = parts.Where(row => row.Role == Role.Assistant).ToList();
+            var question = roles.Where(row => row.Turn == lastTurn - 1).ToList();
+            bool hasQuestion = question.Any(row => row.Role == Role.Header && row.Name.Length != 0 && row.Name != AssistantHeader) &&
+                question.Any(row => row.Role == Role.User);
             string streamText = string.Join("\n\n", bodies.Select(row => row.Name));
             int lastBody = parts.FindLastIndex(row => row.Role == Role.Assistant);
             // A following identified tool closes this body, not the reply. A footer alone can appear before text finishes.
@@ -233,6 +292,10 @@ namespace VsCopilotChatVoice.Monitor
                 Text = string.Join("\n", bodies.Select(row => row.Name)),
                 StreamText = streamText,
                 BodyIdentities = bodies.Select(row => row.Identity).ToArray(),
+                HeaderIdentity = parts.First(row => row.Role == Role.Header).Identity,
+                PrecedingUserIdentities = hasQuestion
+                    ? question.Where(row => row.Role == Role.Header || row.Role == Role.User).Select(row => row.Identity).ToArray()
+                    : Array.Empty<object?>(),
                 HasFooter = parts.Any(row => row.Role == Role.Footer),
                 LaterTurns = turn - lastTurn
             };

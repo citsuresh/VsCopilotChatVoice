@@ -44,6 +44,18 @@ namespace VsCopilotChatVoice.Monitor
         }
     }
 
+    internal sealed class ReceivedReplyBlock
+    {
+        internal ReplyBlock Block { get; }
+        internal DateTimeOffset ReceivedAtUtc { get; }
+
+        internal ReceivedReplyBlock(ReplyBlock block, DateTimeOffset receivedAtUtc)
+        {
+            Block = block ?? throw new ArgumentNullException(nameof(block));
+            ReceivedAtUtc = receivedAtUtc.ToUniversalTime();
+        }
+    }
+
     // Blocks appended to replies that were handed to the Reader before they were finished, by reply ID. The monitor opens a stream when it
     // delivers the first part of a reply, appends later blocks, and closes it when the reply is finished (or abandoned). The Reader applies the
     // appended blocks to the reply it is showing, now or when that reply starts. Bounded: only the most recent streams are kept. UI thread only.
@@ -54,12 +66,18 @@ namespace VsCopilotChatVoice.Monitor
 
         private sealed class Stream
         {
-            internal readonly List<ReplyBlock> Appended = new List<ReplyBlock>();
+            internal readonly List<ReceivedReplyBlock> Appended = new List<ReceivedReplyBlock>();
             internal bool Closed;
         }
 
         private readonly Dictionary<string, Stream> streams = new Dictionary<string, Stream>(StringComparer.Ordinal);
         private readonly List<string> order = new List<string>();
+        private readonly Func<DateTimeOffset> utcNow;
+
+        internal ReplyStreamRegistry(Func<DateTimeOffset>? utcNow = null)
+        {
+            this.utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+        }
 
         // Raised with the reply ID whenever a stream gains blocks or is closed.
         internal event Action<string>? Changed;
@@ -79,7 +97,10 @@ namespace VsCopilotChatVoice.Monitor
             if (!streams.TryGetValue(replyId, out Stream? stream) || stream.Closed) return false;
             if (blocks.Count == 0) return true;
             if (stream.Appended.Count + blocks.Count > MaxAppendedBlocks) return false;
-            stream.Appended.AddRange(blocks);
+            DateTimeOffset receivedAt = utcNow();
+            var received = new ReceivedReplyBlock[blocks.Count];
+            for (int i = 0; i < blocks.Count; i++) received[i] = new ReceivedReplyBlock(blocks[i], receivedAt);
+            stream.Appended.AddRange(received);
             Changed?.Invoke(replyId);
             return true;
         }
@@ -91,9 +112,9 @@ namespace VsCopilotChatVoice.Monitor
             Changed?.Invoke(replyId);
         }
 
-        internal bool TryGet(string replyId, out IReadOnlyList<ReplyBlock> appended, out bool closed)
+        internal bool TryGet(string replyId, out IReadOnlyList<ReceivedReplyBlock> appended, out bool closed)
         {
-            appended = Array.Empty<ReplyBlock>();
+            appended = Array.Empty<ReceivedReplyBlock>();
             closed = true;
             if (replyId == null || !streams.TryGetValue(replyId, out Stream? stream)) return false;
             appended = stream.Appended.ToArray();

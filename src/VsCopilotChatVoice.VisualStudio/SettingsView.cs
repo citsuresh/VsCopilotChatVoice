@@ -245,9 +245,21 @@ internal sealed class SettingsView : UserControl, IDisposable
         SetResourceReference(FontSizeProperty, Microsoft.VisualStudio.Shell.VsFonts.EnvironmentFontSizeKey);
         // Keyboard order follows child order, so the scrolling form is added before the footer (Reset last).
         var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition());
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.SetResourceReference(Panel.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
+
+        var versionHeader = new TextBlock
+        {
+            Text = ExtensionVersion.DisplayName,
+            FontWeight = FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            Margin = new Thickness(16, 12, 16, 0)
+        };
+        AutomationProperties.SetAutomationId(versionHeader, "VoiceSettingsExtensionVersion");
+        AutomationProperties.SetName(versionHeader, versionHeader.Text);
+        root.Children.Add(versionHeader);
 
         // Footer: status on the left, Reset on the right. Changes are saved as they are made, like VS Options.
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -265,9 +277,10 @@ internal sealed class SettingsView : UserControl, IDisposable
         var footer = new Border { Padding = new Thickness(16, 10, 16, 10), BorderThickness = new Thickness(0, 1, 0, 0), Child = footerGrid };
         footer.SetResourceReference(Border.BorderBrushProperty, EnvironmentColors.ToolWindowBorderBrushKey);
         footer.SetResourceReference(Border.BackgroundProperty, EnvironmentColors.ToolWindowBackgroundBrushKey);
-        Grid.SetRow(footer, 1);
+        Grid.SetRow(footer, 2);
 
         var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false };
+        Grid.SetRow(scroll, 1);
         var panel = new StackPanel { Margin = new Thickness(16, 12, 16, 12) };
         scroll.Content = panel;
 

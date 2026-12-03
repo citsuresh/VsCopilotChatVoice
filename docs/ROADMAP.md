@@ -4,6 +4,20 @@ Edited deliberately when priorities change; not automatically overwritten each s
 All capabilities below are planned unless checked. Implement and verify in Exp before any
 explicitly approved normal-instance installation.
 
+## Current priority (2026-12-02)
+
+- User parked intermittent transcription duplication and will report another occurrence; no further recording or queue tracing now.
+- Prioritize missed first-reply automatic read-aloud. Local 0.5.103 adds guarded initial-turn admission from an idle logical-item
+	baseline; 324 focused offline assertions, direct-bin builds and the 20-payload package guard pass. Exp installation and
+  all 20 installed hashes are verified; the user closes Exp before functional acceptance. An independent graceful main-instance
+  upgrade/reopen is now explicitly approved. Verify its private result after restart; logical-row eligibility, first-reply
+  delivery and no-old-reply-replay listening acceptance remain pending, not prerequisites silently marked passed.
+  Other missed-read-aloud causes, repeated-text/cross-path replay and the broader acceptance gates remain open.
+- Main0.5.103 upgrade is verified. The requested Settings version display is now implemented locally in0.5.104 with a fixed
+  accessible header using loaded assembly metadata. Builds, 1,304 isolated Settings assertions and the20-payload guard pass;
+  next is native Exp visual validation before any separately approved main upgrade. It is not in installed0.5.103.
+- Another-machine diagnosis is read-only first; inspect its own installed version and stage evidence rather than assuming this cause.
+
 ## Current user-approved follow-ups (2026-11-28; implementation versus acceptance)
 
 1. Implement the verified-insertion pill dismissal fix and saved Mic recording-mode setting in parallel:

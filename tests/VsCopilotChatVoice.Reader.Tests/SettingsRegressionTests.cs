@@ -160,6 +160,18 @@ internal static class SettingsRegressionTests
             editor = Invoke(editorType.GetConstructors(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Single(), null,
                 store, @"C:\Examples\TabOrder\Workspace.slnx", Path.Combine(f.Root, "unused-worker.exe"), provider, setter,
                 new Action(() => { }), new Action<Exception>(error => throw error))!;
+            var root = (Grid)((UserControl)editor).Content;
+            var versionHeader = root.Children.OfType<TextBlock>().Single();
+            string expectedVersion = Version.Parse(FileVersionInfo.GetVersionInfo(c.Dll).FileVersion!).ToString(3);
+            Check(versionHeader.Text == "VS Copilot Chat Voice " + expectedVersion &&
+                AutomationProperties.GetName(versionHeader) == versionHeader.Text &&
+                AutomationProperties.GetAutomationId(versionHeader) == "VoiceSettingsExtensionVersion",
+                "Settings must expose the actual extension version, not CLR version or build hash, as accessible text.");
+            Check(Grid.GetRow(versionHeader) == 0 && root.RowDefinitions[0].Height.IsAuto &&
+                Grid.GetRow(root.Children.OfType<ScrollViewer>().Single()) == 1 &&
+                Grid.GetRow(root.Children.OfType<Border>().Single()) == 2 && !versionHeader.Focusable &&
+                versionHeader.TextWrapping == TextWrapping.Wrap,
+                "Version header must stay above the scrolling Settings form, wrap and preserve keyboard order.");
             // Every focusable Settings control type must draw its own keyboard-focus cue (the styles disable WPF's default
             // focus rectangle), otherwise a keyboard user cannot see which control has focus.
             var resources = ((FrameworkElement)editor).Resources;
@@ -917,7 +929,7 @@ internal static class SettingsRegressionTests
                 const string text = "Synthetic scope reply.";
                 blocks.SetValue(Invoke(blockType.GetConstructors(Members).Single(), null, "body", "paragraph", text, 0), 0);
                 object reply = Invoke(assembly.GetType("VsCopilotChatVoice.History.CapturedReply", true)!.GetConstructors(Members).Single(),
-                    null, id, blocks, null, null, text.Length)!;
+                    null, id, blocks, null, null, text.Length, DateTimeOffset.UtcNow)!;
                 Invoke(adapterType.GetMethod("Receive", Members)!, adapter, reply, true);
             }
             Preferences(); Receive("A-current"); Receive("A-queued");

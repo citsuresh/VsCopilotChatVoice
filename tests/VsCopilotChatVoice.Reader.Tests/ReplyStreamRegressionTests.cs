@@ -24,6 +24,7 @@ internal static class ReplyStreamRegressionTests
             Sentences();
             DelimitedBodies();
             Registry();
+            ReceiptTimes();
             HeaderLoss();
             InsertedRows();
             Console.WriteLine("PASS: reply streaming, " + assertions + " assertions; text only, no UI or speech.");
@@ -244,7 +245,7 @@ internal static class ReplyStreamRegressionTests
         Check(registry.Append("recover", add), "Recovered final paragraphs could not be appended.");
         sent.AddRange(add);
         registry.Close("recover");
-        Check(registry.TryGet("recover", out IReadOnlyList<ReplyBlock> appended, out bool closed) && closed && appended.Count == 2 &&
+        Check(registry.TryGet("recover", out IReadOnlyList<ReceivedReplyBlock> appended, out bool closed) && closed && appended.Count == 2 &&
             sent.Select(block => block.Id).SequenceEqual(new[] { "b1", "b2", "b3" }), "The recovered stream was not closed with exactly the remaining blocks.");
         Check(tracker.Observe(final, false) == null && Next(sent, final.Text, true, out add) == ReplyStreamStep.Nothing, "The recovered reply was offered or appended twice.");
         ChatReplySnapshot changed = buffer.Observe(new[] { Body("CHANGED first paragraph.\n\nSecond paragraph.\n\nFinal paragraph."),
@@ -289,8 +290,8 @@ internal static class ReplyStreamRegressionTests
         Check(registry.Append("insertions", add), "The final inserted paragraph was refused by the open stream.");
         sent.AddRange(add);
         registry.Close("insertions");
-        Check(registry.TryGet("insertions", out IReadOnlyList<ReplyBlock> appended, out bool closed) && closed &&
-            appended.Select(block => block.Text).SequenceEqual(new[] { "Fourth paragraph.", "Last paragraph." }) &&
+        Check(registry.TryGet("insertions", out IReadOnlyList<ReceivedReplyBlock> appended, out bool closed) && closed &&
+            appended.Select(block => block.Block.Text).SequenceEqual(new[] { "Fourth paragraph.", "Last paragraph." }) &&
             sent.Select(block => block.Id).SequenceEqual(new[] { "b1", "b2", "b3", "b4", "b5" }), "The inserted stream lost, duplicated or reordered paragraphs.");
         Check(tracker.Observe(final, false) == null && Next(sent, final.Text, true, out add) == ReplyStreamStep.Nothing,
             "The recovered finished reply was offered or streamed again.");
@@ -308,11 +309,11 @@ internal static class ReplyStreamRegressionTests
         Check(!registry.TryGet("r1", out _, out _), "An unknown stream was found.");
         Check(!registry.Append("r1", new[] { B("b2", "Two.") }), "Blocks were appended to an unknown stream.");
         registry.Open("r1");
-        Check(registry.TryGet("r1", out IReadOnlyList<ReplyBlock> appended, out bool closed) && appended.Count == 0 && !closed, "An opened stream was not empty and open.");
+        Check(registry.TryGet("r1", out IReadOnlyList<ReceivedReplyBlock> appended, out bool closed) && appended.Count == 0 && !closed, "An opened stream was not empty and open.");
         Check(registry.Append("r1", new[] { B("b2", "Two."), B("b3", "Three.") }) && changes.SequenceEqual(new[] { "r1" }), "Appending did not signal once.");
         Check(registry.Append("r1", Array.Empty<ReplyBlock>()) && changes.Count == 1, "An empty append signalled.");
         registry.TryGet("r1", out appended, out closed);
-        Check(appended.Select(b => b.Id).SequenceEqual(new[] { "b2", "b3" }) && !closed, "Appended blocks were lost or reordered.");
+        Check(appended.Select(b => b.Block.Id).SequenceEqual(new[] { "b2", "b3" }) && !closed, "Appended blocks were lost or reordered.");
         registry.Close("r1"); registry.Close("r1");
         Check(changes.Count == 2 && registry.TryGet("r1", out appended, out closed) && closed && appended.Count == 2, "Closing did not signal exactly once or lost blocks.");
         Check(!registry.Append("r1", new[] { B("b4", "Four.") }), "Blocks were appended to a closed stream.");
@@ -326,5 +327,34 @@ internal static class ReplyStreamRegressionTests
         registry.Open("big");
         var tooMany = Enumerable.Range(1, ReplyStreamRegistry.MaxAppendedBlocks + 1).Select(i => B("x" + i, "X.")).ToArray();
         Check(!registry.Append("big", tooMany) && registry.TryGet("big", out appended, out _) && appended.Count == 0, "A stream exceeded its block bound.");
+    }
+
+    private static void ReceiptTimes()
+    {
+        var first = new DateTimeOffset(2020, 2, 3, 4, 5, 6, TimeSpan.FromHours(2));
+        DateTimeOffset now = first;
+        int reads = 0;
+        var registry = new ReplyStreamRegistry(() => { reads++; return now; });
+        ReplyBlock B(string id) => new ReplyBlock { Id = id, Kind = "paragraph", Text = "Section " + id + "." };
+        registry.Open("timed");
+        Check(registry.Append("timed", new[] { B("one"), B("two") }), "Timed batch was refused.");
+        Check(registry.TryGet("timed", out IReadOnlyList<ReceivedReplyBlock> snapshot, out bool closed) && !closed &&
+            snapshot.Count == 2 && snapshot.All(block => block.ReceivedAtUtc == first && block.ReceivedAtUtc.Offset == TimeSpan.Zero) && reads == 1,
+            "A received batch did not share one locally captured UTC instant.");
+        now = first.AddMinutes(2);
+        Check(registry.Append("timed", new[] { B("three") }), "Later timed section was refused.");
+        registry.Close("timed");
+        Check(registry.TryGet("timed", out IReadOnlyList<ReceivedReplyBlock> final, out closed) && closed && final.Count == 3 &&
+            final[0].ReceivedAtUtc == first && final[1].ReceivedAtUtc == first && final[2].ReceivedAtUtc == now && reads == 2,
+            "A later section or stream closure replaced an earlier section's receipt time.");
+        Check(snapshot.Count == 2 && snapshot[0].ReceivedAtUtc == first, "A retained stream snapshot changed after an append.");
+        now = now.AddHours(1);
+        Check(!registry.Append("timed", new[] { B("four") }) && !registry.Append("missing", new[] { B("missing") }) && reads == 2,
+            "Refused sections captured fresh receipt timestamps.");
+        registry.Open("empty");
+        Check(registry.Append("empty", Array.Empty<ReplyBlock>()) && reads == 2, "An empty batch invented a receipt instant.");
+        Check(typeof(ReceivedReplyBlock).GetProperty(nameof(ReceivedReplyBlock.ReceivedAtUtc),
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).SetMethod == null,
+            "A section receipt timestamp is mutable.");
     }
 }

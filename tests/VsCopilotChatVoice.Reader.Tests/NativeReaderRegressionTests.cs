@@ -61,6 +61,8 @@ internal static class NativeReaderRegressionTests
             ReentrantNotifications();
             Gates();
             ExplicitDeliveredContent();
+            ReceiptAndVersion();
+            NativeReplyPlaybackStreamReceipts();
             CopiedReplyContent();
             NativeReplyPlaybackPreferencesAndDuplicates();
             NativeReplyPlaybackColdStartup();
@@ -98,6 +100,154 @@ internal static class NativeReaderRegressionTests
             AppDomain.CurrentDomain.AssemblyResolve -= resolve;
             SynchronizationContext.SetSynchronizationContext(original);
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private static void ReceiptAndVersion()
+    {
+        Type blockType = assembly.GetType("VsCopilotChatVoice.History.CapturedReplyBlock", true);
+        object block = Activator.CreateInstance(blockType, Members, null, new object[] { "receipt", "paragraph", "Receipt fixture body.", 0 }, null);
+        Array blocks = Array.CreateInstance(blockType, 1); blocks.SetValue(block, 0);
+        var instant = new DateTimeOffset(2020, 2, 3, 4, 5, 6, TimeSpan.Zero);
+        object reply = Activator.CreateInstance(assembly.GetType("VsCopilotChatVoice.History.CapturedReply", true), Members, null,
+            new object[] { "receipt-fixture", blocks, null, null, 21, instant }, null);
+        string Receipt(DateTimeOffset value) => "Received: " + value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", System.Globalization.CultureInfo.InvariantCulture);
+        string expected = Receipt(instant);
+        string expectedVersion = "VS Copilot Chat Voice " + assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>().InformationalVersion.Split('+')[0];
+        var observed = new ConcurrentBag<Task>();
+        var backend = new FakeBackend();
+        object Create() => viewType.GetMethod("CreateDelivered", Static).Invoke(null, new object[]
+            { backend.Proxy, Path.Combine(directory, "receipt-version.txt"), reply, new Action(() => { }), new Action<Task>(observed.Add) });
+        object view = Create();
+        try
+        {
+            RichTextBox reader = Field<RichTextBox>(view, "reader");
+            Paragraph[] Receipts(object value) => Field<RichTextBox>(value, "reader").Document.Blocks.Cast<Paragraph>()
+                .Where(p => AutomationProperties.GetAutomationId(p).StartsWith("NativeReaderSectionReceivedAt-", StringComparison.Ordinal)).ToArray();
+            string Text(Paragraph value) => new TextRange(value.ContentStart, value.ContentEnd).Text;
+            Paragraph receipt = Receipts(view).Single();
+            TextBlock version = Field<TextBlock>(view, "extensionVersion");
+            Check(Text(receipt) == expected, "Section receipt did not use the original date, seconds and local UTC offset.");
+            Check(version.Text == expectedVersion && !version.Text.Contains("+"), "Reader version did not use the loaded extension's informational version without build metadata.");
+            Check(AutomationProperties.GetAutomationId(receipt) == "NativeReaderSectionReceivedAt-receipt" &&
+                AutomationProperties.GetName(receipt) == expected && AutomationProperties.GetLiveSetting(receipt) == AutomationLiveSetting.Off && !receipt.Focusable,
+                "Section receipt lost its accessible text/stable ID or introduced a focus stop/live announcement.");
+            Check(AutomationProperties.GetAutomationId(version) == "NativeReaderExtensionVersion" &&
+                UIElementAutomationPeer.CreatePeerForElement(version).GetName() == version.Text &&
+                AutomationProperties.GetLiveSetting(version) == AutomationLiveSetting.Off && !version.Focusable,
+                "Version header accessibility changed.");
+            Check(DockPanel.GetDock(version) == Dock.Top && reader.Document.Blocks.FirstBlock == receipt && receipt.NextBlock != null &&
+                Text(receipt.NextBlock as Paragraph) == "Receipt fixture body.", "The receipt is not immediately above its received section.");
+            Check(viewType.GetField("receivedAt", Members) == null && receipt.FontSize == 11 && receipt.FontStyle == FontStyles.Italic &&
+                receipt.FontWeight == FontWeights.Normal, "Receipt stayed in the header or lost its distinct small italic style.");
+            object segments = viewType.GetField("detailed", Members).GetValue(view);
+            object position = assembly.GetType("ReadAlongTrial.ReadingNavigation", true).GetMethod("FromTextPointer")
+                .Invoke(null, new object[] { segments, receipt.ContentStart });
+            Check(position == null && (int)Get(Owner(view), "SegmentCount") == 1, "A timestamp became a seek target or spoken section.");
+            Void(view, "SetFrameAvailable", true, null);
+            Await(Call(view, "TogglePlaybackAsync"));
+            Check(Text(receipt) == expected && backend.Latest.Last.Text == "Receipt fixture body.", "Playback changed the section receipt timestamp or spoke metadata.");
+            Await(Call(view, "StopAsync"));
+            Void(view, "BeginStream");
+            Type appendType = assembly.GetType("ReadAlongTrial.ReplyBlock", true);
+            object appended = Activator.CreateInstance(appendType);
+            appendType.GetField("Id").SetValue(appended, "appended");
+            appendType.GetField("Kind").SetValue(appended, "paragraph");
+            appendType.GetField("Text").SetValue(appended, "Later streamed text.");
+            Type receivedType = assembly.GetType("VsCopilotChatVoice.Monitor.ReceivedReplyBlock", true);
+            Array additions = Array.CreateInstance(receivedType, 1);
+            additions.SetValue(Activator.CreateInstance(receivedType, Members, null, new[] { appended, (object)instant.AddMinutes(2) }, null), 0);
+            Void(view, "AppendBlocks", additions);
+            Paragraph[] receipts = Receipts(view);
+            Check(receipts.Length == 2 && Text(receipts[0]) == expected && Text(receipts[1]) == Receipt(instant.AddMinutes(2)) &&
+                (int)Get(view, "StreamApplied") == 1 && (int)Get(Owner(view), "SegmentCount") == 2,
+                "Later sections lost their own receipt time, changed the prefix time or created spoken timestamp sections.");
+            object reopened = Create();
+            try
+            {
+                Void(reopened, "BeginStream"); Void(reopened, "AppendBlocks", additions); Void(reopened, "EndStream");
+                Check(Receipts(reopened).Select(Text).SequenceEqual(receipts.Select(Text)), "Recreating the view replaced original section receipt times.");
+            }
+            finally { ((IDisposable)reopened).Dispose(); }
+            Void(view, "EndStream");
+            Await(Call(view, "TogglePlaybackAsync"));
+            Check(backend.Latest.Last.Text == "Receipt fixture body.", "Replay started on receipt metadata.");
+            backend.Latest.Finish(); Settle();
+            Check(backend.Latest.Last.Text == "Later streamed text.", "Appended section playback read a timestamp or replayed the prefix.");
+            Await(Call(view, "StopAsync"));
+            foreach (bool highContrast in new[] { true, false })
+            {
+                Void(view, "ApplyTheme", highContrast);
+                var foreground = (SolidColorBrush)reader.Foreground;
+                Check(receipts.All(p => p.Inlines.OfType<Run>().All(r => ((SolidColorBrush)r.Foreground).Color == foreground.Color)),
+                    "Section receipts lost reader/High Contrast foreground colors.");
+            }
+            foreach (double width in new[] { 250d, 600d })
+            {
+                var element = (FrameworkElement)view;
+                element.Measure(new Size(width, 600)); element.Arrange(new Rect(0, 0, width, 600)); element.UpdateLayout();
+                Check(reader.ExtentWidth <= reader.ViewportWidth + 1 && version.TextWrapping == TextWrapping.Wrap && version.ActualWidth <= width &&
+                    receipts.All(p => Text(p).StartsWith("Received: ", StringComparison.Ordinal)), "Section receipt metadata clipped in a narrow reader.");
+            }
+            reader.SelectAll();
+            Check(reader.Selection.Text.Contains(expected) && reader.Selection.Text.Contains(Receipt(instant.AddMinutes(2))) &&
+                reader.Selection.Text.Contains("Receipt fixture body.") && reader.Selection.Text.Contains("Later streamed text."),
+                "Select All omitted earlier sections or their timestamps from the plain-text selection.");
+            using (var richText = new MemoryStream())
+            {
+                reader.Selection.Save(richText, DataFormats.Rtf);
+                richText.Position = 0;
+                var copied = new FlowDocument();
+                var range = new TextRange(copied.ContentStart, copied.ContentEnd);
+                range.Load(richText, DataFormats.Rtf);
+                Check(range.Text.Contains(expected) && range.Text.Contains(Receipt(instant.AddMinutes(2))) &&
+                    range.Text.Contains("Receipt fixture body.") && range.Text.Contains("Later streamed text."),
+                    "Rich-text copying omitted a received section or its timestamp.");
+                Check(copied.Blocks.OfType<Paragraph>().Where(p => new TextRange(p.ContentStart, p.ContentEnd).Text.StartsWith("Received:", StringComparison.Ordinal))
+                    .All(p => p.FontStyle == FontStyles.Italic || p.Inlines.All(i => i.FontStyle == FontStyles.Italic)),
+                    "Rich-text copying lost the distinct timestamp font style.");
+            }
+        }
+        finally { ((IDisposable)view).Dispose(); foreach (Task work in observed) Await(work); }
+        using (var prepared = new Fixture())
+            Check(!new TextRange(prepared.Reader.Document.ContentStart, prepared.Reader.Document.ContentEnd).Text.Contains("Received:"),
+                "The waiting/preview view fabricated section receipt timestamps.");
+    }
+
+    private static void NativeReplyPlaybackStreamReceipts()
+    {
+        using (var f = new PlaybackFixture())
+        {
+            var instant = new DateTimeOffset(2020, 3, 4, 5, 6, 7, TimeSpan.Zero);
+            Type registryType = assembly.GetType("VsCopilotChatVoice.Monitor.ReplyStreamRegistry", true);
+            object registry = Activator.CreateInstance(registryType, Members, null, new object[] { new Func<DateTimeOffset>(() => instant) }, null);
+            f.Adapter.GetType().GetProperty("Streams", Members).SetValue(f.Adapter, registry);
+            f.Preferences(true, "ReadAll"); f.Deliver("before-stream"); f.Playing(1);
+            object reply = f.Capture("timed-stream");
+            registryType.GetMethod("Open", Members).Invoke(registry, new object[] { "timed-stream" });
+            f.Receive(reply);
+            Type blockType = assembly.GetType("ReadAlongTrial.ReplyBlock", true);
+            object block = Activator.CreateInstance(blockType);
+            blockType.GetField("Id").SetValue(block, "tail");
+            blockType.GetField("Kind").SetValue(block, "paragraph");
+            blockType.GetField("Text").SetValue(block, "Queued streamed section.");
+            Array blocks = Array.CreateInstance(blockType, 1); blocks.SetValue(block, 0);
+            Check((bool)registryType.GetMethod("Append", Members).Invoke(registry, new object[] { "timed-stream", blocks }), "Queued timed stream append failed.");
+            instant = instant.AddHours(1);
+            registryType.GetMethod("Close", Members).Invoke(registry, new object[] { "timed-stream" });
+            f.Finish(); f.Playing(2);
+            Paragraph[] receipts = Field<RichTextBox>(f.View, "reader").Document.Blocks.Cast<Paragraph>()
+                .Where(p => AutomationProperties.GetAutomationId(p).StartsWith("NativeReaderSectionReceivedAt-", StringComparison.Ordinal)).ToArray();
+            string expected = "Received: " + instant.AddHours(-1).ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", System.Globalization.CultureInfo.InvariantCulture);
+            Check(receipts.Length == 2 && new TextRange(receipts[1].ContentStart, receipts[1].ContentEnd).Text == expected &&
+                (int)Get(f.View, "StreamApplied") == 1, "Queued presentation replaced a section's original admission time.");
+            registryType.GetMethod("Close", Members).Invoke(registry, new object[] { "timed-stream" });
+            Check((int)Get(f.View, "StreamApplied") == 1 && Field<RichTextBox>(f.View, "reader").Document.Blocks.Count == 4,
+                "Stream resynchronization duplicated receipt metadata or sections.");
+            f.Finish();
+            Check(f.Backend.Latest.Last.Text == "Queued streamed section.", "Queued streaming read timestamp metadata instead of the appended section.");
+            f.Finish();
+            Check(f.Errors.Count == 0, "Timed stream playback reported an error.");
         }
     }
 

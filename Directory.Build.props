@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <ChatVoiceVersion>0.5.106</ChatVoiceVersion>
+    <OutDir Condition="'$(OutDir)' == ''">$(MSBuildThisFileDirectory)bin\$(ChatVoiceVersion)\</OutDir>
+  </PropertyGroup>
+</Project>

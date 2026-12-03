@@ -26,6 +26,7 @@ internal static class ChatMonitorRegressionTests
         {
             Analyzer();
             TranscriptBuffer();
+            InitialReplyTurn();
             TranscriptInsertions();
             TranscriptDiagnostics();
             Tracker();
@@ -189,6 +190,87 @@ internal static class ChatMonitorRegressionTests
         Check(buffer.Observe(new[] { exactRows.Last() }, now) != null && buffer.Status == ChatTranscriptStatus.Recovered, "Recovery at the exact row limit failed.");
         Check(buffer.Observe(new[] { exactRows.Last(), Body("Extra row", new object()) }, now) == null && buffer.Status == ChatTranscriptStatus.LimitExceeded,
             "Headerless recovery exceeded the row bound or returned stale text.");
+    }
+
+    private static void InitialReplyTurn()
+    {
+        DateTime now = new DateTime(2026, 12, 2, 14, 30, 0, DateTimeKind.Utc);
+        object[] ids = Enumerable.Range(0, 8).Select(_ => new object()).ToArray();
+        object[] baseline = ids.Take(3).ToArray();
+        var firstReply = new[] { Header("User", ids[3]), Body("First question.", ids[4]),
+            Header("GitHub Copilot", ids[5]), Body("First answer.", ids[6]), Footer(ids[7]) };
+        var buffer = new ChatTranscriptBuffer();
+        Check(buffer.Observe(new[] { Body("Old headerless answer.", ids[1]), Footer(ids[2]) }, now) == null,
+            "The startup fixture unexpectedly had a recognized assistant turn.");
+        Check(buffer.BaselineLogicalRows(baseline), "A complete logical baseline was unavailable for headerless startup.");
+        ChatReplySnapshot reply = buffer.Observe(firstReply, now)!;
+        Check(!reply.HasNewBodyIdentity && reply.PrecedingUserIdentities.SequenceEqual(new[] { ids[3], ids[4] }) && ReferenceEquals(reply.HeaderIdentity, ids[5]),
+            "The first reply fabricated freshness or lost its preceding question/header identities.");
+        Check(buffer.TryBeginInitialReplyTurn(reply, ids) && reply.HasNewBodyIdentity,
+            "A newly appended question/answer after a headerless startup baseline could not begin the first turn.");
+        Check(!buffer.TryBeginInitialReplyTurn(reply, ids), "The initial-turn path armed the same turn twice.");
+        var tracker = new ReplyCompletionTracker(3);
+        tracker.Baseline(null);
+        for (int i = 0; i < 4; i++)
+        {
+            ChatReplySnapshot current = buffer.Observe(firstReply, now.AddSeconds(i + 1))!;
+            Check(current.HasNewBodyIdentity && tracker.Observe(current, false) == (i == 2 ? current : null),
+                "First-reply completion lost freshness, skipped stable completion or offered twice.");
+        }
+
+        foreach (object[] invalid in new[]
+        {
+            ids.Skip(1).ToArray(),
+            new[] { ids[1], ids[0] }.Concat(ids.Skip(2)).ToArray(),
+            new[] { new object() }.Concat(ids.Skip(1)).ToArray(),
+            ids.Concat(new[] { ids[0] }).ToArray(),
+            ids.Concat(new object[] { null }).ToArray(),
+            ids.Concat(new object[] { "text" }).ToArray(),
+            ids.Concat(new object[] { 42 }).ToArray(),
+            ids.Take(4).Concat(new[] { ids[5], ids[4] }).Concat(ids.Skip(6)).ToArray()
+        })
+        {
+            buffer.Reset();
+            buffer.BaselineLogicalRows(baseline);
+            ChatReplySnapshot candidate = buffer.Observe(firstReply, now)!;
+            Check(!buffer.TryBeginInitialReplyTurn(candidate, invalid) && !candidate.HasNewBodyIdentity,
+                "Removed/reordered/replaced baseline rows, invalid identities or reordered question/answer rows armed a first reply.");
+            Check(buffer.TryBeginInitialReplyTurn(candidate, ids), "A rejected observation destroyed a valid startup baseline.");
+        }
+        foreach (ChatItemInfo[] stale in new[]
+        {
+            new[] { Header("GitHub Copilot", ids[5]), Body("No question.", ids[6]), Footer(ids[7]) },
+            new[] { Header("User", ids[0]), Body("Old question.", ids[1]), Header("GitHub Copilot", ids[5]), Body("Answer.", ids[6]) },
+            new[] { Header("User", ids[3]), Body("Question.", ids[4]), Header("GitHub Copilot", ids[5]), Body("Old body.", ids[1]) },
+            new[] { Header("User", ids[3]), Body("Question.", ids[4]), Header("GitHub Copilot"), Body("Answer.", ids[6]) },
+            new[] { Header("User", ids[3]), Body("Question.", ids[4]), Header("GitHub Copilot", ids[5]), Body("Unknown body.") },
+            new[] { Header("User", ids[3]), Body("Question.", ids[4]), Header("GitHub Copilot", ids[5]) }
+        })
+        {
+            buffer.Reset();
+            buffer.BaselineLogicalRows(baseline);
+            ChatReplySnapshot candidate = buffer.Observe(stale, now)!;
+            Check(!buffer.TryBeginInitialReplyTurn(candidate, ids) && !candidate.HasNewBodyIdentity,
+                "An absent/old question, old body, missing header/body identity or empty answer armed startup delivery.");
+        }
+        buffer.Reset();
+        buffer.BaselineLogicalRows(ids.Take(5).ToArray());
+        Check(!buffer.TryBeginInitialReplyTurn(buffer.Observe(firstReply, now)!, ids), "A question already present at baseline armed delivery.");
+        buffer.Reset();
+        buffer.BaselineLogicalRows(baseline);
+        ChatReplySnapshot oversized = buffer.Observe(new[] { firstReply[0], firstReply[1], firstReply[2],
+            Body(new string('x', ChatTranscriptBuffer.MaxChars + 1), ids[6]), firstReply[4] }, now)!;
+        Check(buffer.Status == ChatTranscriptStatus.LimitExceeded && !buffer.TryBeginInitialReplyTurn(oversized, ids) && !oversized.HasNewBodyIdentity,
+            "Initial-turn admission bypassed the transcript character limit.");
+        buffer.Reset();
+        Check(!buffer.TryBeginInitialReplyTurn(buffer.Observe(firstReply, now)!, ids), "Chat reset retained a startup baseline.");
+        Check(buffer.BaselineLogicalRows(Array.Empty<object>()) && buffer.TryBeginInitialReplyTurn(buffer.Observe(firstReply, now)!, ids),
+            "The first question in a genuinely empty logical transcript was blocked.");
+        foreach (object[] invalid in new[] { null, new object[] { null }, new object[] { "text" }, new object[] { 1 },
+            new[] { ids[0], ids[0] }, Enumerable.Range(0, ChatTranscriptBuffer.MaxRows + 1).Select(_ => new object()).ToArray() })
+            Check(!buffer.BaselineLogicalRows(invalid), "An unsupported or oversized logical baseline was accepted.");
+        Check(buffer.BaselineLogicalRows(Enumerable.Range(0, ChatTranscriptBuffer.MaxRows).Select(_ => new object()).ToArray()),
+            "The exact logical baseline row limit was rejected.");
     }
 
     private static void TranscriptInsertions()

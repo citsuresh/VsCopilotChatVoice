@@ -16,3 +16,4 @@ TestResults/
 /.*.json
 /.p6f-*/
 /.speech-capability-tests-*/
+/.diag-readaloud-*/

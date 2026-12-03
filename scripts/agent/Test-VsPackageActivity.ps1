@@ -47,6 +47,15 @@ if ($errors.Count -ne $ExpectedErrors) {
 $result = [pscustomobject]@{ Source = $Source; Entries = $entries.Count; Errors = $errors.Count }
 if ($MonitorStateLimit -gt 0) {
     $pattern = '^Reader: (reply monitor (?:started|stopped|baseline taken; replies already on screen are not read|' +
+        'activity responding=(?:True|False|Unknown) baseline=(?:True|False) newTurn=(?:True|False) freshBody=(?:True|False)|' +
+        'admission=(?:NoChat|ExtractionUnavailable|Baseline|NoAssistantTurn|NewTurnUnconfirmed|FreshBodyUnconfirmed|WaitingForCompletion|Streaming|RespondingUnconfirmed|Delivering|ProbeFailed)|' +
+        'observation result=(?:Refreshed|Unavailable|Cancelled|Failed)|rediscovery scheduled delayMs=3000|' +
+        'startup logical baseline=(?:True|False)|responding detected|polling=(?:fast intervalMs=100|normal intervalMs=300)|' +
+        'turn identity baseline (?:captured|unavailable; reply delivery remains blocked)|' +
+        'first turn confirmed by appended logical question and answer identities|new assistant body identity observed|' +
+        'new turn observed later=\d+ source=(?:Current|Recovered|Unavailable|Untracked|LimitExceeded) respondingToTurnMs=(?:\d+|unknown)|' +
+        'first assistant text observed chars=\d+ newTurnToTextMs=(?:\d+|unknown) respondingToTextMs=(?:\d+|unknown)|' +
+        'offers a finished reply chars=\d+|did not deliver: (?:NoEligibleTarget|StillResponding|NoReadableText|Cancelled)|' +
         'sees rows=\d+ tail=\d+ named=\d+ (?:no-assistant-turn|reply bodies=\d+ tools=\d+ footer=(?:True|False) later=\d+ chars=\d+) ' +
         'source=(?:Current|Recovered|Unavailable|Untracked|LimitExceeded)' +
         '(?: logical=(?:-1|\d+) rawBodies=\d+ rawTools=\d+ rawFooters=\d+ ' +
@@ -54,6 +63,7 @@ if ($MonitorStateLimit -gt 0) {
         'OverlapMismatch|DuplicateIdentity|NoIdentities|LimitExceeded|UnclassifiedRecovery) ' +
         'cache=\d+ anchor=(?:-1|\d+) overlap=\d+ matched=\d+ sample=[0-8] ids=[0-8] known=[0-8] ' +
         'anchors=(?:none|(?:-2|-1|\d+)(?:,(?:-2|-1|\d+)){0,7}) ' +
+        '(?:extraction=(?:Complete|Windowed|Unavailable|CharacterLimit|NodeLimit|DepthLimit) )?' +
         'responding=(?:True|False|Unknown) baseline=(?:True|False) saw=(?:True|False) ' +
         'stream=(?:True|False) mismatch=(?:True|False) failed=(?:True|False) sent=\d+)?))$'
     $states = @(

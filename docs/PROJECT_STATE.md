@@ -1,6 +1,236 @@
 # Project state
 
-## Current focus: automatic reply detection latency (2026-12-01)
+## Current handoff: 0.5.106 section timestamps; main redeployment approved (2026-12-02)
+
+- Implemented the requested per-section receipt timestamps instead of the header timestamp, in11-DIP italic theme-aware text. Initial blocks use CapturedReply's instant; registry appends retain one locally captured UTC instant per accepted batch via ReceivedReplyBlock. Native playback forwards those unchanged to visual-only metadata paragraphs outside speech/navigation Segments. Queue delay/recreation must not change arrival times. Ctrl+A selects all displayed sections/timestamps; in-memory plain-text/RTF tests confirm copying without touching the actual clipboard. Extension version stays in the header.
+- Native solution/test MSBuild and IDE extension builds pass. Final targeted checks pass1,449 assertions: streaming106, native Reader1,008, accessibility88, playback247. Published105's26 symbol receipt hashes still match; candidate output is bin\0.5.106. No production rebuild of105. Current main is36616/start23:28:41.101, installed105. An intermediate process probe reported Responding=false; recheck saved-work/ROT responsiveness before any close.
+- User explicitly requests changes/redeployment to THIS VS and says Exp testing is not required this time. Scoped106 waiver: no Exp installation/launch. Strict20-payload verification/publication passes: frozen VSIX2,047,540bytes, SHA256 `E08E4D6D4E5C86D6005160D02446BA7043FEE6A4AFA0ED0EBA3137E9A0D1C98C`, all26 binary/PDB receipt entries verified. Do not rebuild106. Full main dry-run confirms responsive exact main36616/start23:28:41.101, saved expected solution and zero unsaved documents; intermediate false responsiveness was not persistent.
+- **Main installation verified (2026-12-03):** Exp testing remains waived for106; no Exp installation/launch was performed. Worker62008 closed main36616 cleanly, but its uninstall step returned VSIXInstaller exit2004 before install, so that worker receipt is not a successful end-to-end deployment. A later state check confirms the frozen0.5.106 VSIX is installed at `%LOCALAPPDATA%\Microsoft\VisualStudio\18.0_063a2394\Extensions\ipefhqaz.xzq`; the package guard passes all20 runtime payloads, and installed `VsCopilotChatVoice.VisualStudio.dll` and `VsCopilotChatVoice.Reader.exe` hashes match the package. Current main VS PID55452, started09:59:26.491, is responsive. Runtime timestamp/speech/copy behavior remains for user acceptance; no commit/push, replay fix or live106 acceptance is claimed.
+- Changed for106: Directory.Build.props; manifest; Shared\ReplyStream.cs; NativeReaderView.cs; NativeReplyPlayback.cs; streaming/native Reader/accessibility regressions; README and related architecture/decision/flow/state docs. Existing dirty105/earlier work and safety stashes remain. Graph lookup failed with duplicate SpeechOptionsSnapshot key; direct-source fallback used, no graph/tooling changes. No reusable script authored in this implementation.
+
+## Current handoff: 0.5.105 installed and verified; live acceptance pending (2026-12-02)
+
+- Post-reopen verification succeeds: worker exit.json reports0; official uninstall113916/install71700/UpdateConfiguration75216 each exit0. Main86548 closes gracefully with zero unsaved documents; solution reopens as responsive36616/start23:28:41.101. Fresh strict build/package and installed comparisons confirm0.5.105/all20 payloads; package hash unchanged. Installed folder: `%LOCALAPPDATA%\Microsoft\VisualStudio\18.0_063a2394\Extensions\yfco1f0z.c1a`. Private post-reopen-installed-verification.json is beside the worker result/exit receipts. No error log. This supersedes pending handoff status below; no reinstall/rebuild is needed.
+- User additionally clarifies that the latest continuation played only the second paragraph, without replaying the first. Accept that individual continuation and automatic opening, not exhaustive no-replay behavior. Receipt timestamp confirmation and attribution of the earlier intermittent replay remain pending. Exact same-build binaries/PDBs remain preserved under bin\0.5.105; remote debugger stays detached, no commit/push. Current verification changes are documentation only; do not rebuild frozen outputs.
+- User retest23:34: automatic opening works; second part once repeats first+second, then a later reply does not repeat. Keep intermittent no-replay acceptance open. Source-only lead: ReplyMonitor.Streamed calls EndStream after20s no growth with responding!=true; EndStream clears streamId/streamSent without retiring sawNewTurn/sawResponding, allowing a later same-turn stream or whole-reply fallback to replay the prefix. This is a confirmed reachable source path, not established attribution to the user's occurrence. Ask whether the repeating case had a long inter-part/tool pause; no live logs or synthetic reproduction yet. Registry graph has no ReplyMonitor symbol, so direct-source fallback was used. No production changes, build, deployment or new speech action.
+
+- Final native/IDE builds pass. All targeted routes pass3,433 assertions (monitor228, blocks16, streaming98, history657, native Reader991, accessibility87, Settings1,304, publication14, activity privacy38). The earlier Settings constructor fixture failure is fixed and its route passes. Strict20-payload verification passes; published VSIX is `bin\0.5.105\VsCopilotChatVoice.0.5.105.vsix`,2,046,516bytes, SHA256 `C7CD21D608E1E5D828271F9EFC64E6C91063CBB720B16817EB99609F70CD0E86`. All26 binary/PDB hash receipts and eight product symbol pairs are verified. Do not rebuild this folder.
+- Exp gate passes: official uninstall114812/install57660/UpdateConfiguration112864 each exit0; all20 installed payloads match. Isolated Exp3756 starts responsive at23:11:41.088, capture/insertion disabled, no controller/watcher and fresh default-Speaker-Off private preferences. User confirms both version headers; UIA independently confirms Settings0.5.105. Zero-unsaved graceful exit is verified; closed log has27 package entries/zero errors, zero owned product children remain and all31 protected main/preference hashes match. Private installed/session/startup/exit receipts are under `%TEMP%\vcv-upgrade-0.5.105-20261202`; closed activity log is `%TEMP%\vcv-session-20261202-231141\exp-activity.xml`.
+- Reader receipt-label probes were inconclusive with Settings active; no fixture/clipboard/Send/recording/speech was used. UI focus-handback rejected an unsupported ad-hoc parameter; the owned indicator was explicitly cleared and cursors restored. Do not rerun that block. These checks do not close timestamp/first-reply/no-replay listening acceptance.
+- Approved independent handoff is LAUNCHED and readiness verified: worker105780/start23:19:40.473, detached shell `main-upgrade-05105-worker`, exact main86548/start21:22:56.044,90-second countdown after saved-work/package preflight. It uses existing Install-MainVsix through private `worker.ps1`; launch/result/exit/event receipts and transcript are under `%TEMP%\vcv-main-upgrade-0.5.105-20261202`. Initial detached inline attempt exited before creating receipts or closing main; cause unconfirmed, replaced by this instrumented standalone invocation. No duplicate installer is running. After reopen, read result.json/exit.json/events.jsonl/main-upgrade.log (and error log if present), require three official exit0 steps,20 installed matching payloads and responsive reopen; independently reverify before claiming success. Main remains0.5.103 until completion; debugger remains detached. User should resume with continue. First-reply/no-replay listening acceptance stays open.
+
+- Implemented watcher-inspired repairs without copying the permissive orchestration admission rules: independent responding observation with bounded retries, stale/empty-peer rediscovery, bounded aggregate tail extraction and tool-aware body classification. Activity/admission/extraction diagnostics remain content-free; startup, per-snapshot freshness, completion and no-replay guards are retained. The local failing pipeline stage is still unproven; all user-observed misses leave Reader showing older text, not an established TTS failure.
+- The user requests versioned VSIX names and one build folder per version to preserve exact same-build symbols. `Directory.Build.props` defaults all projects to absolute `bin\0.5.105\`; the VSIX is `VsCopilotChatVoice.0.5.105.vsix`. Preserve all product DLL/EXE/PDBs there, never reconstruct matching symbols from the version number or rebuild a published folder. The existing publisher now supports versioned/same-folder publication while preserving legacy defaults; isolated publication regressions were added.
+- Publication regressions initially exposed a missing framework assembly load in the new test; the corrected fixture passes14 assertions. No new dependency installation. Main installation/restart is now verified above; no automated recording/speech, commit or push was performed during verification.
+- Added the subsequently requested Reader receipt timestamp and installed-version header to this same105 package. Immutable `CapturedReply.ReceivedAtUtc` records local capture/import, not playback; native views format the original local date/time/offset and preserve it across append/playback/recreation. `ExtensionVersion` shares the installed-version display with Settings. Header/model/accessibility and the corrected six-argument Settings reflection fixtures all pass in the final totals above. No runtime/personal settings were changed.
+- An earlier read-only main dry-run refused an ISO start string because the existing helper requires `yyyy-MM-dd HH:mm:ss.fff`; this was an invocation-format mistake, not an actual process change or exit. Correct-format preflight subsequently passes; recheck it immediately before the independent handoff.
+- Changed for105: Directory.Build.props; ReplyMonitor/ChatTranscriptReader; extension project/manifest; peer regressions; publication helper and its new PowerShell tests; activity-log helper/tests; README, contributor instructions and directly related memory/script-index docs. Earlier dirty103/104 changes and both safety stashes remain intact.
+
+## Current handoff: 0.5.104 restored; debugging deferred (2026-12-02)
+
+- Preserved the complete 0.5.104 tracked/untracked snapshot in a retained safety stash and verified private copies of its VSIX/DLL/PDB. Temporarily reconstructed 0.5.103 by removing only the Settings header/assertions and version bump; native MSBuild passed, but the rebuilt DLL and PE debug identity did not match the installed 0.5.103 DLL. No mismatched symbols were loaded. Do not retry those symbols or infer a read-aloud cause from the mismatch.
+- On request, detached only remote Main VS PID27860 through local debugger VS86548; both detach and subsequent status report Design mode. No Stop Debugging/termination, pause, function evaluation, deployment, microphone or speech was performed. The user will install the final candidate before another separately controlled debugging session; no automatic reattachment.
+- Restored all five reconstruction-edited files from the exact safety snapshot and verified the complete tracked worktree and untracked diagnostic script against it. Both existing stashes remain. Active source/package is again 0.5.104, including the 0.5.103 startup fixes and Settings version header. Fresh absolute-root-bin native MSBuild Rebuild and IDE project build pass; strict guard verifies all 20 payloads in the 2,041,401-byte VSIX. Targeted checks pass: monitor210, blocks16, streaming98, actual-DLL Settings1,304 (1,628 total). An earlier reconstruction command accidentally selected the playback fallback for the first three routes; its output is not counted as monitor/block/stream coverage. The correctly selected routes above supersede it.
+- Keep the final same-build DLL/PDB/VSIX together on the debugger client; the PDB need not be deployed remotely. Native Exp visual acceptance and first-reply/no-replay listening acceptance remain pending. No confirmed long-conversation miss fix, commit or push. Changed sources/tests remain those listed below; this handoff additionally updates README and PROJECT_STATE. Review the intended commit scope with the user before committing.
+
+## Current implementation: Settings version display (2026-12-02)
+
+- User says proceed after main0.5.103 upgrade verification. Added the requested installed-version display to the top of
+  SettingsView: fixed wrapping accessible header outside the scroll area, no tab stop. Uses the loaded extension assembly's
+  generated informational version without build metadata, not CLR AssemblyVersion, checkout files or a hardcoded label.
+  Missing metadata throws explicitly. Package/file version bumped to0.5.104; identity and CLR version unchanged.
+- Existing actual-DLL Settings tab-order regression now checks exact version against file version, accessibility identity/text,
+  fixed header/form/footer rows, wrapping and nonfocusability, alongside the existing isolated preference/navigation checks.
+	Direct-bin Visual Studio MSBuild and IDE project build pass; existing unrelated warnings remain. Actual-DLL Settings
+  probe passes 1,304 assertions with isolated preferences and no audio. Strict 20-payload package guard passes for0.5.104,
+  2,041,401 bytes; SHA256 5F3163567B123DD3900FA01673B1418DB68165642E68F086ED9891804730D0B6.
+  Native Exp visual acceptance remains pending. No new deployment/restart, settings change, speech, microphone, commit or push.
+- Source changes: SettingsView.cs, extension project/manifest; SettingsRegressionTests.cs. Related README/CODE_SUMMARY/state
+  updated. Normal installed0.5.103 remains unchanged. First-reply listening test and remote long-chat diagnosis remain pending.
+
+## Post-restart verification (2026-12-02)
+
+- Main 0.5.103 upgrade is verified, superseding pending/running statements below. Independent result: zero unsaved documents,
+  old VS88896 gracefully exits; official uninstall/install/UpdateConfiguration each exit zero; solution reopens responsive as
+  VS86548, start 2026-12-02 21:22:56.044. Fresh verification matches all 20 installed payload hashes and version0.5.103.
+  Installed folder: %LOCALAPPDATA%\Microsoft\VisualStudio\18.0_063a2394\Extensions\mlhejl3c.xuq.
+  Metadata returns Ok with one Observed/trusted/writable chat, responding during the check. Live Speaker enabled/On.
+  The independent wrapper exit.json has ExitCode=null; do not cite it as process exit0. Explicit official-step receipts,
+  result.json and fresh installed verification establish upgrade success. First-reply/no-replay audible acceptance is pending.
+- User reports an agent on another machine with its latest version also misses replies during long conversations, with missing
+  assistant headers suspected. Exact remote installed version/logs remain unverified. Distinguish long-chat extraction/freshness
+  failures from the initial-turn startup defect; request content-free per-reply diagnostics before claiming a root cause/fix.
+- Next: user confirms whether this fresh reply is read once without replay. Settings extension-version display remains requested
+  for the subsequent version, not implemented in 0.5.103. No microphone, settings change, new deployment, commit or push here.
+
+## Current focus: first-reply startup admission; transcription duplication parked (2026-12-02)
+
+- Latest user request at 21:11:45: resume the approved main extension upgrade, then continue testing. The initial local
+  read-only diagnosis is recorded below; its pause is now lifted. Launch the independent verified 0.5.103 handoff and inspect
+  its private result after restart; do not claim installed/runtime acceptance before that result. Before handoff, VS88896 runs
+  0.5.100, not 0.5.103. Read-only metadata finds one Observed/trusted/writable chat, responding during this investigation.
+  Two speech-worker processes exist (possibly active plus spare); their presence alone is not duplicate playback proof.
+  The registered ReplyMonitor graph lookup again returns symbol not found; direct source/log fallback is in use.
+	The independent handoff is now LAUNCHED and readiness verified: worker29796, detached shell main-upgrade-05103,
+  exact main target88896/start2026-11-30 20:34:16.325, 90-second graceful-close countdown after successful preflight.
+  It survives this chat/VS exit. Installation is not yet complete at this checkpoint. Check launch.json, result.json,
+  exit.json, main-upgrade.log and main-upgrade.error.log in the private directory below; verify all three official exit codes,
+  20 installed payload hashes and reopened PID/responsiveness before claiming upgrade success. Then test first-reply/no-replay
+  behavior with the user; the separate Settings version-display request remains queued for the subsequent version.
+  The live toolbar is enabled/On, and both saved global/solution Speaker flags are true. The default on-disk normal ActivityLog
+  checked has zero VsCopilotChatVoice entries, so it cannot attribute a missed reply; do not infer a healthy monitor from that.
+  Last owner-correlated capture is generation26 Complete/Succeeded at 17:13:40, not a proven current capture suppression.
+  Read-only default-device audio sampling finds worker29904 inactive, 100% session volume and unmuted; worker106244 is not
+  observed on that device. This is not proof of speech, device routing, pool failure or the intermittent cause.
+	Both read-only UIA Reader status/counter probes return window-not-responding; their playback values remain unknown.
+  A transient UI-thread stall is another lead (the monitor uses a UI DispatcherTimer), not a proven missed-reply cause.
+  User authorizes including an additional fix in the next version IF its cause is established; no new cause/fix is confirmed.
+  User also requests a copyable diagnostic prompt for Copilot on another machine; keep diagnosis read-only first and separate
+  installed runtime/version evidence from checkout/offline-test claims. Ask before enabling logging, restart or reproduction.
+- Next user-requested task, AFTER the main installation: show the installed extension version at the top of the Settings
+  tool window. Do not hardcode the version or use the unchanged CLR AssemblyVersion (1.0.0.0); trace the existing package/file
+  version source and Settings header through the registered graph first. Update README and relevant isolated regression checks,
+  build and validate in Exp before any further main installation. This UI change is not in the 0.5.103 upgrade being handed off.
+  After reopening VS, resume this chat with "continue"; the closing agent cannot automatically resume itself.
+- User explicitly approves closing this normal VS88896 through an independent saved-work upgrade script, installing 0.5.103
+  and reopening this solution. This supersedes the earlier do-not-close-main instruction. No commit/push approval.
+  Main upgrade remains pending until its independent result confirms official steps, installed hashes and responsive reopen.
+	Independent handoff receipt directory: %TEMP%\vcv-main-upgrade-0.5.103-20261202. Check launch.json,
+  main-upgrade.log and result.json after restart before claiming success. No result file means completion is unverified;
+  inspect the transcript for the actual failure rather than retrying blindly. The worker must survive this chat/VS exit.
+  Existing Install-MainVsix now has optional CloseTargetProcessId/ExpectedStart/RestartSolution/HandoffDelaySeconds;
+  Request-ExpExit gains an explicit MainInstance/ExpectedSolution mode while preserving default Exp-only behavior.
+  Exact PID/start/executable/ROT solution, saved documents/solution and design mode are rechecked before graceful Quit;
+  another main VS blocks installation. No save, kill, settings write or automatic fallback. WhatIf stops before countdown/exit.
+  Parsing and real read-only preflight pass, including stale/default-main/missing/wrong-solution refusal tests.
+- Exp0.5.103 replacement completed: official uninstall/install/configuration each exit zero; all 20 installed payload hashes
+  match SHA256 B27ED273CEED683E020053F51BB950AE3DDB5271AE79BA468B1B0F5A85ED9CA4 (2,040,889 bytes).
+  Old Exp47072/controller106604/pill73204 retire gracefully. New Exp106328 starts responsive at 20:53:15.347 with isolated
+  Speaker/Send Off and no watcher. The user closes it and process exit is verified. A metadata EndOfStreamException and a
+  package Metadata bridge failed: System.OperationCanceledException occur around shutdown; clean functional startup,
+  actual logical-row eligibility, first-reply reading and no-replay acceptance are not established. Do not claim them passed.
+  All 31 protected preference/normal-installation hashes match after Exp installation. Private receipts:
+  %TEMP%\vcv-recovery-acceptance-20261202\upgrade-0.5.103-{deployment,installed,session}.json;
+  log %TEMP%\vcv-session-20261202-205314\exp-activity.xml. No upgraded runtime receipt was written after the refused check.
+- User will report transcription duplication if it recurs; no further recording or queue instrumentation is being pursued.
+  User approved prioritizing missed first-reply automatic read-aloud. Traced the circular dependency between recognizing a
+  newer user turn and already having a recognized assistant snapshot at headerless startup.
+- Local 0.5.103 adds an idle-settled logical-item baseline and exposed preceding-question context. The first-turn path requires
+  an unchanged complete old prefix and newly appended ordered question/header/body identities, retaining per-snapshot freshness,
+  streaming, stable completion and policy guards. Unsupported/missing/duplicate/value identities, changed prefixes, non-idle
+  startup and more than 512 logical rows keep the added path unavailable. Runtime eligibility on the real chat is not yet proved.
+  Source changes: Shared/ChatTranscriptAnalyzer, VisualStudio/ChatTranscriptReader and ReplyMonitor; two monitor/extraction test
+	files; extension project/manifest versions target 0.5.103 with unchanged identity/CLR version. Deployment receipts are above.
+- Offline checks pass: monitor 210, blocks 16, streaming 98 assertions (324 total), plus Visual Studio MSBuild direct-bin and
+  IDE workspace builds. Added an explicit OnTick UI-thread guard for the new logical-item reads. Existing unrelated warnings
+	remain. Direct-bin 0.5.103 package verification passes exact entry/version/manifest/forbidden-reference checks and all
+	20 runtime payload hashes. The 324 focused assertions pass again during deployment; runtime acceptance remains pending.
+- Supplied a read-only cross-machine diagnosis prompt covering installed version, effective settings/gates, monitor/baseline/
+  turn/body admission, Reader delivery, queue/capture/meeting suppression and worker progress. No remote evidence was collected;
+	do not assume the startup defect explains every reported missed read-aloud. Exp is now installed 0.5.103 and closed.
+
+- Reconciled the checklist against recorded implementation, test and user-confirmed live evidence through 0.5.102.
+	Both derived dashboards report 110/137 complete (80%), 21 in progress, 3 blocked and 3 open.
+  Speaker remembered-state is complete based on installed 0.5.45 Test13 PASS; controller launch moves from open to partial.
+  Total item count stays 137; all three controlled hardware/dictation gates remain blocked.
+  Generator completed; independent checks verify exact totals and all 137 source item texts in both outputs. `git diff --check` passes.
+- Closed short-recording handling: owner-correlated diagnostics show five user-run 0.5-0.7-second captures at 16:41,
+  all Cancelled/TooShort; the user confirms the notice appears and clears. Installed manifest is 0.5.100, not 0.5.102.
+	One separate 2.6-second EmptyTranscript/NoRecognizedText is not a short-recording pass.
+- Closed both Mic/pill amplitude items: the user confirms speech/silence response, idle reset after Stop and normal text insertion
+  without Send. Owner-correlated generation14 at 16:47 records 10.4 seconds, logs insertion-complete and ends Complete/Succeeded.
+  The existing installation reports 0.5.100. Other cancellation/disconnect/gesture and recording-safety acceptance remains separate.
+- Closed saved mode/key with user-approved scope: Left Ctrl Toggle/Hold, Mic Hold and both mixed Toggle directions pass.
+  Right Ctrl is unavailable on the test keyboard and explicitly untested, not passed; historical persistence/inheritance/Reset receipts
+  are retained, not freshly rerun. Full gesture/hardware acceptance stays blocked.
+  Existing 0.5.101 Exp PID5040 (17:00:11) was prepared with private preferences, Speaker Off, NoInsert and no watcher; no capture ran.
+  It is now gracefully closed: zero unsaved documents, eight closed-log package entries/zero errors, no owned product children.
+  Eight protected preference hashes and normal VS88896 identity/responsiveness remain unchanged. Seven exact owned temporary files and
+  their empty fixture/diagnostic directories were removed. No temporary Exp/fixture is left active for this test.
+- Closed scoped playback/recording hand-off on installed 0.5.100: the user confirms reading stops for Mic, stays silent while
+  recording, inserts without Send and the interrupted reply remains stopped. Generation26 at 17:13 records 4.0 seconds,
+  logs insertion-complete and ends Complete/Succeeded. Incoming-reply-during-capture, all timing/hardware and monitor reliability
+	are not accepted by this case.
+- User approved 0.5.102 Exp-only deployment for recovery retry. Official uninstall/install/UpdateConfiguration each exit zero;
+  strict direct-bin package verification and all 20 installed payload hashes pass. VSIX SHA256 remains
+  `5BDE5419F711BAA0DB55BF17A884163B7E4AEE48AB5022AE209986D5712F79BC` (2,037,305 bytes).
+	Historical Exp PID47072 started `2026-12-02 17:26:57.069`, responsive with eight package startup entries/zero errors.
+  Private fixture `%TEMP%\vcv-recovery-acceptance-20261202` holds settings, reader preference, protected-files CSV, deployment/
+  installed-payload/session/runtime receipts; activity log `%TEMP%\vcv-session-20261202-172656\exp-activity.xml`.
+	Speaker/Send Off, guarded insertion enabled, no watcher. Controller106604 attached after opening Chat; its installed executable
+  hash matches the 0.5.102 build. The original eight-entry/zero-error receipt describes startup only.
+  At 18:51 generation1 records 3.8 seconds, waits 60.1 seconds for the original foreground window and retains recovery.
+  Prepare returned MetadataNoTarget/OriginUnavailable, so no original chat identity was frozen and Retry is disabled.
+  A subsequent package error reports Capture input connection failed: System.IO.IOException (-2146232800).
+	No assistant Retry, Copy or automatic transcript discard. At 19:11 the user approved closing this test recovery;
+  after the Dismiss instruction, the controller-owned recovery window is verified absent. Retry acceptance remains incomplete.
+  Eight protected preference and 23 normal-installation hashes remain unchanged; both VS instances remain responsive.
+	That Exp and its controller/pill have now exited gracefully for the 0.5.103 upgrade. Retain private diagnostic receipts.
+- User confirms speaking once but seeing duplicated recovery text; occasional triple transcription was also reported.
+  One capture generation is logged. The UI assigns rather than appends final text; the underlying live cause is not established.
+  A scoped UIA read returned the static Kept transcript label, not its value; do not treat its zero repetition count as evidence.
+  User-approved silent synthetic comparison calls the existing built runner with the configured engine/model in place.
+  All 12 cases recognize exact words: intentional once/twice/thrice speech, zero/two seconds of verified PCM trailing silence,
+  normal/short-clip modes. Extra-copy cases: zero; no live reproduction or fix is claimed. Genuine repeats are preserved.
+  The first fixture used a final SSML break that System.Speech omitted; the saved helper instead appends and verifies PCM silence.
+  Synthetic WAVs/owned temporary directories are cleaned. Count-only receipt: active fixture's synthetic-repetition-results.json.
+	Saved reusable scripts\agent\Test-TranscriptionRepetition.ps1; no production code/settings, microphone, audible playback,
+	deployment or guard relaxation. User now approves preparation of one user-started, temporarily retained local test recording.
+  Extended the same helper with Record/RecordingSeconds/ReportPath; default synthetic parameters/output remain unchanged.
+  Record requires an interactive, non-redirected console and exact typed RECORD confirmation before microphone creation.
+  Existing capture/ownership classes bound one clip; the same WAV feeds both runner modes, with exact owned-file cleanup.
+	Parsing/parameter sets, Record WhatIf and noninteractive refusal pass without opening the microphone or creating audio directories.
+  The approved user-started test then records 9.2 seconds. Console PID95952 exits zero; the recording-comparison monitor is
+  completed/read, not still running. Both modes return 29 characters with one expected marker occurrence; neither matches
+  the scripted phrase exactly. No whole-phrase duplicate/triple reproduction, identical-wording proof or transcription fix is claimed.
+  Owned run: active fixture's record-46e64f45dd9c4d65927b3fc0b3d2199a. launch.json pins PID/start/script hash;
+  results.json holds two count-only rows. No error.json was created. Exact console identity is exited, WAV/audio directories
+  are absent and all 31 protected file hashes still match. No transcript/audio is retained, no application code/deployment changed.
+  Next useful diagnostic: content-free stage comparisons in the normal dictation/recovery path to locate a future intermittent
+  repeat; no new instrumentation or further recording has been authorized by this completed single-clip comparison.
+  Separately establish metadata binding before another recovery retry attempt. If interrupted, inspect/clean only owned audio paths.
+- Followed the user's duplicate-thread/queued-audio hypothesis through Start admission, recording, final runner and recovery.
+  Start requires no active request and a newer generation; recording operations reject reuse, and their final callback calls
+  the engine once. Parallel stdout/stderr drain tasks read one engine process, not additional transcription submissions.
+  Recovery retention and presentation assign the supplied final text rather than concatenate copies.
+  The affected generation1 explicitly logged livePreview=False: preview/final overlap cannot explain that capture.
+  A separate preview Stop timeout can permit overlap while its worker retires; it is not established as this bug's cause.
+  No duplicate final submission was found in the inspected source path; this does not exclude intermittent races or audio/engine
+  repetition. Standalone comparisons run the two modes sequentially and bypass controller request admission, so do not clear
+  the normal queue. Proposed next step is content-free per-request capture/final-engine/recovery correlation, not repeat stripping.
+  No production instrumentation, further recording, deployment or acceptance closure in this source-audit step.
+- Updated recovery/Send, Settings/pill styling, ordered/streaming read-aloud and release-gate descriptions.
+  Corrected the superseded packaging rule: external Controller/capture/NAudio/pill payloads are intentionally bundled;
+  capture/transcription/speech remain external to devenv, with no bundled engine/model binaries.
+- Headerless startup, repeated-text/cross-path replay, full hardware/safety, accessibility/theme/DPI, meeting audio and
+	final release acceptance remain open. The assistant inspected user-run trials and performed the separately approved Exp-only
+  installation/launch; no automated capture, new build, normal-instance restart/install or normal saved-preference change.
+  Five scoped quick-win items are closed; recovery/startup deployment does not promote another item.
+- Documentation changed: README, CODE_SUMMARY, DESIGN_DECISIONS, ROADMAP, FEATURE_CHECKLIST, both generated dashboards,
+  this state file, KEY_FLOWS and SCRIPTS.
+  Earlier uncommitted contributor-instruction and gitignore/build-cleanup documentation changes are preserved.
+	The reusable silent repetition diagnostic is new; use the existing dashboard generator for checklist refreshes.
+  No commit/push is authorized for this batch.
+
+## Prior work: direct-bin builds and generated-output cleanup (2026-12-02)
+
+- User requested cleanup of unnecessary generated folders and future builds directly to repository-root `bin`.
+  Contributor instructions and README build/test examples now use an absolute `OutDir` targeting `bin`, without per-run output folders.
+  Disposable test preferences belong in the OS temporary directory; real preferences and active runtimes remain protected.
+- Fresh Visual Studio MSBuild Debug solution Rebuild directly into `bin` passes with deployment disabled; existing compiler/analyzer warnings remain.
+  `bin\VsCopilotChatVoice.VisualStudio.vsix` is version 0.5.102, 2,037,305 bytes. Strict verification passes for all 20 runtime payload files.
+  The documented direct-bin actual-DLL playback route passes 247 assertions. No installation, restart, microphone or user-input operation.
+- Latest package-only extension/dependency Rebuild completed at 14:45 local directly into `bin`; strict verification again passes for 0.5.102 / 20 files.
+  The ignored version note matches the new VSIX hash/time. No new regression execution for this package-only rebuild.
+  Removed all 138 inspected old ignored repository-root build/test logs, preserving active VS logs and all files outside that scope.
+- Removed 47 of 48 explicitly inspected obsolete directories, including the dated package output and both old `bin\wire*` folders.
+  Windows denied deleting `VsCopilotChatVoice.Reader.exe` and `VsCopilotChatVoice.VisualStudio.dll` in `.n100-mw201`; that is the remaining cleanup blocker.
+  Kept `.n101-pg1621` for the running Exp controller/pill, and `.n56-run120` / `.n99-retry-exp` for their isolated settings. No process was stopped.
+- Pre-dashboard uncommitted changes: `.github\copilot-instructions.md`, `.gitignore`, README, this state file and the script-index verification date.
+	No new cleanup/build script was added: the historical folders/logs are a one-off cleanup, and normal builds use the existing MSBuild command.
+  No commit/push is authorized for this batch. Next cleanup requires Windows to release the two refused binaries; leave active runtime/settings alone.
+
+## Historical verification: automatic reply detection latency (2026-12-01)
 
 - User approved commit and push. Pre-commit manual review is complete; the initial actual-DLL playback failure exposed direct VS Shell logging
   in the reusable controller. Diagnostics now use the existing package-owned speech logger; no speech behavior/ownership change or copied dependency.
@@ -9,8 +239,8 @@
   subscription 29, model 379, synthetic capture 251 and payload-guard fixtures 21. Reply-wait synthetic checks pass 12 assertions; fallback block
   self-test passes 12 checks; script parsing passes. Existing compiler/analyzer warnings remain. No further introduced review blocker was found.
   Exp remains on `.n101-pg1621`, not the logging-only pre-commit correction; no restart, main installation, speech trigger or preference edit.
-  Stage only reviewed source/tests/scripts/docs, excluding `.diag-readaloud-20261201` and ignored build outputs. Next: approved commit/push and
-  verify the remote commit identity. Startup/headerless detection and cross-path/repeated-text identity limitations remain explicitly open.
+	The approved commit/push completed as `0f941b6`; remote main/HEAD equality was independently verified before the later `b2c562f` recovery fix.
+  Diagnostic/build outputs were excluded. Startup/headerless detection and cross-path/repeated-text identity limitations remain explicitly open.
 
 ### Earlier trial receipts (pending statements are historical; verification above supersedes them)
 

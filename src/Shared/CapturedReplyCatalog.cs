@@ -58,13 +58,15 @@ internal sealed class CapturedReply
     public ReadOnlyCollection<CapturedReplyBlock>? Concise { get; }
     public string? Metadata { get; }
     public int TextUnits { get; }
+    public DateTimeOffset ReceivedAtUtc { get; }
 
     internal CapturedReply(string replyId, CapturedReplyBlock[] detailed, CapturedReplyBlock[]? concise,
-        string? metadata, int textUnits)
+        string? metadata, int textUnits, DateTimeOffset receivedAtUtc)
     {
         ReplyId = replyId; Detailed = Array.AsReadOnly((CapturedReplyBlock[])detailed.Clone());
         Concise = concise == null ? null : Array.AsReadOnly((CapturedReplyBlock[])concise.Clone());
         Metadata = metadata; TextUnits = textUnits;
+        ReceivedAtUtc = receivedAtUtc.ToUniversalTime();
     }
 
     internal bool Matches(CapturedReply other)
@@ -147,7 +149,7 @@ internal sealed class CapturedReplyCatalog : IDisposable
                 foreach (CapturedReplyBlock block in detailed) ids.Add(block.Id);
                 foreach (CapturedReplyBlock block in concise) ReaderBlockValidation.MatchSectionId(ids, block.Id);
             }
-            var candidate = new CapturedReply(replyId!, detailed, concise, metadata, textUnits);
+            var candidate = new CapturedReply(replyId!, detailed, concise, metadata, textUnits, DateTimeOffset.UtcNow);
             if (byId.TryGetValue(replyId!, out CapturedReply existing))
                 return existing.Matches(candidate) ? CaptureReplyResult.Duplicate : CaptureReplyResult.ConflictingReplyId;
             if (replies.Count == MaxReplies || textUnits > MaxRetainedTextUnits - retainedTextUnits)

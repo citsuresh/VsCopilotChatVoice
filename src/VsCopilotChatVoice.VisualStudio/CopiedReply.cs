@@ -31,6 +31,6 @@ internal static class CopiedReply
                 throw new ArgumentException("Copied replies must not exceed 128 readable lines. Copy a smaller reply or selection.");
             blocks.Add(new CapturedReplyBlock("copied-" + blocks.Count.ToString(CultureInfo.InvariantCulture), "paragraph", line, 0));
         }
-        return new CapturedReply(Guid.NewGuid().ToString("N"), blocks.ToArray(), null, SourceMetadata, text.Length);
+        return new CapturedReply(Guid.NewGuid().ToString("N"), blocks.ToArray(), null, SourceMetadata, text.Length, DateTimeOffset.UtcNow);
     }
 }

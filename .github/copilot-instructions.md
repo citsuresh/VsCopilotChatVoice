@@ -12,6 +12,12 @@
   choice and paused current-reply version switching. Tests must use isolated preference paths.
 - Build with Visual Studio MSBuild and run the relevant regression checks documented in README.md.
   Documentation-only updates do not need a rebuild unless tested examples change.
+- Build each version into repository-root `bin\<version>` using an absolute MSBuild `OutDir`,
+  and include the version in the VSIX filename. Preserve that version's same-build DLL/EXE/PDB
+  files; do not rebuild a published version folder for later symbol reconstruction. Do not create
+  per-run `.n*`, `wire*` or timestamped build-output folders. Keep disposable test preferences
+  in the OS temporary directory, separate from real preferences. Preserve any binaries still
+  used by a running instance; never stop it or delete its settings merely to clean build output.
 - Keep automatic extension deployment disabled. Validate extension runtime changes in an
   experimental VS instance before any approved main-instance installation.
 - Do not commit or push without explicit user approval. Do not include personal settings,

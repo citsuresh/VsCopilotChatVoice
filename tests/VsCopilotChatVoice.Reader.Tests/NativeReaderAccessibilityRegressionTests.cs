@@ -93,13 +93,16 @@ internal static class NativeReaderAccessibilityRegressionTests
         internal readonly UserControl View;
         internal readonly string Path;
         internal readonly System.Collections.Generic.List<Task> Observed = new System.Collections.Generic.List<Task>();
-        internal Fixture(string preference = null, string path = null, FakeBackend backend = null)
+        internal Fixture(string preference = null, string path = null, FakeBackend backend = null, bool withReceipts = false)
         {
             Path = path ?? System.IO.Path.Combine(directory, Guid.NewGuid().ToString("N") + ".txt");
             if (preference != null) File.WriteAllText(Path, preference);
             Backend = backend ?? new FakeBackend();
             View = (UserControl)Activator.CreateInstance(viewType, Members, null,
                 new object[] { Backend.Proxy, Path, Detailed, null, new Action(() => { }), new Action<Task>(Observed.Add) }, null);
+            if (withReceipts)
+                foreach (object segment in Field<System.Collections.IEnumerable>(View, "detailed"))
+                    Call(View, "AddReceipt", segment, new DateTimeOffset(2020, 2, 3, 4, 5, 6, TimeSpan.Zero));
             Call(View, "SetFrameAvailable", true, null);
         }
         internal RichTextBox Reader => Field<RichTextBox>(View, "reader");
@@ -127,7 +130,7 @@ internal static class NativeReaderAccessibilityRegressionTests
     private static void ThemeContrast()
     {
         Appearance(0);
-        using (var f = new Fixture())
+        using (var f = new Fixture(withReceipts: true))
         {
             Field<TextBlock>(f.View, "preferenceNotice").Text = "Isolated voice settings warning.";
             object vsText = Get(f.View, "TextKey");
@@ -143,6 +146,13 @@ internal static class NativeReaderAccessibilityRegressionTests
                 Brush expected = theme == 1 ? Brushes.Black : new SolidColorBrush(Color.FromRgb(240, 240, 240));
                 Check(SameColor(f.View.Foreground, expected) && SameColor(f.Reader.Foreground, expected), "Forced reader foreground is inconsistent.");
                 Check(SameColor(f.Status.Foreground, expected), "Forced theme status still uses contrasting VS foreground.");
+                Check(SameColor(Field<TextBlock>(f.View, "extensionVersion").Foreground, expected), "Reader version does not follow the forced reader theme.");
+                Paragraph[] receipts = f.Reader.Document.Blocks.OfType<Paragraph>()
+                    .Where(p => AutomationProperties.GetAutomationId(p).StartsWith("NativeReaderSectionReceivedAt-", StringComparison.Ordinal)).ToArray();
+                Check(receipts.Length == 2 && receipts.All(p => p.FontStyle == FontStyles.Italic && p.FontSize == 11 && !p.Focusable &&
+                    AutomationProperties.GetLiveSetting(p) == AutomationLiveSetting.Off &&
+                    p.Inlines.OfType<Run>().All(r => SameColor(r.Foreground, expected))),
+                    "Section receipts lost their distinct style, forced-theme contrast or passive accessibility.");
                 foreach (string field in new[] { "preferenceNotice", "frameNotice" })
                 {
                     TextBlock notice = Field<TextBlock>(f.View, field);
@@ -156,6 +166,9 @@ internal static class NativeReaderAccessibilityRegressionTests
                 f.Theme(true);
                 Check(SameColor(f.View.Foreground, SystemColors.WindowTextBrush) && SameColor(f.Status.Foreground, SystemColors.WindowTextBrush),
                     "High Contrast must override a forced theme.");
+                Check(SameColor(Field<TextBlock>(f.View, "extensionVersion").Foreground, SystemColors.WindowTextBrush), "Reader version ignores High Contrast.");
+                Check(receipts.All(p => p.Inlines.OfType<Run>().All(r => SameColor(r.Foreground, SystemColors.WindowTextBrush))),
+                    "Section receipt text ignores High Contrast.");
                 Check(SameColor(Field<TextBlock>(f.View, "preferenceNotice").Foreground, SystemColors.WindowTextBrush) &&
                     SameColor(FocusRectangle(f).Stroke, SystemColors.WindowTextBrush), "High Contrast warning/focus resources changed.");
                 f.Theme(false);
@@ -206,6 +219,7 @@ internal static class NativeReaderAccessibilityRegressionTests
                 "A header control was removed from keyboard navigation.");
             Check(KeyboardNavigation.GetTabNavigation(f.View) == KeyboardNavigationMode.Continue,
                 "Reader tab scope no longer permits navigation to continue outside the reader.");
+            AccessibleText(Field<TextBlock>(f.View, "extensionVersion"), "NativeReaderExtensionVersion", AutomationLiveSetting.Off);
         }
     }
 

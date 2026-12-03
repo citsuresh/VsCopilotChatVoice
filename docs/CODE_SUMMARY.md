@@ -9,9 +9,19 @@ Watcher repair (local 2026-11-30): `ChatTranscriptReader` attaches underlying WP
 `ReplyMonitor` resets this state at chat/lifecycle boundaries and closes/logs incomplete streams after sustained extraction loss;
 the existing analyzer, stability tracker and stream planner still own classification, completion gating and no-replay checks.
 `ChatTranscriptReaderRegressionTests` exercises the production extractor with offscreen WPF peers. See KEY_FLOWS.md.
+The 0.5.105 follow-up makes responding observation independent of extraction, retries unavailable metadata and invalidates
+stale cached lists for throttled rediscovery. `ChatTranscriptReader` bounds the attempted tail traversal and aggregate
+character/marker budgets, refuses incomplete classifications, and excludes body markers inside tool subtrees.
+`Directory.Build.props` owns the shared preview build version and absolute default `bin\<version>` output; the VSIX project
+uses that version in its package filename. Speech/capture boundaries and reference-identity admission remain unchanged.
 The local 2026-12-01 follow-up freezes a bounded row-identity baseline in `ChatTranscriptBuffer.BeginReplyTurn` when `ReplyMonitor` confirms a new turn.
 Each snapshot's assistant body identities must be outside that baseline; caching a post-turn row before its body marker appears does not disqualify it.
 Admission is rechecked per snapshot rather than latched after the first fresh body. Speech and capture remain external.
+Local 2026-12-02 startup follow-up (0.5.103, uninstalled): `ChatTranscriptReader` also captures bounded logical item identities
+independently of peer realization and retains the exposed preceding question. `ChatTranscriptBuffer` freezes the complete idle
+startup identity baseline, admitting an initial turn only for an unchanged old prefix followed by new ordered question/header/body
+identities. Unknown/oversized controls and changed prefixes fail closed; existing per-snapshot body freshness still applies.
+Monitor/extraction, block and streaming checks pass offline; Exp acceptance and other missed-read-aloud causes remain open.
 Local sentence-start trial: `ReplyBlockConverter` offers opt-in conservative plain-prose sentence chunks without changing ordinary conversion.
 `ReplyStreamPlanner` uses identical chunking for incremental/final snapshots; `ReplyMonitor` holds candidate prefixes for two eligible observations
 before admission/append, retaining exact committed-block comparison, turn/identity gates and final stable-idle completion. The frozen `.n100-ss1524`
@@ -31,6 +41,16 @@ See KEY_FLOWS.md for the recovery chain. No speech, capture or insertion ownersh
 Settings appearance (local 2026-11-30): `SettingsView` paints a background-only alpha preview with contrasting text/caret and owns the Windows
 ColorDialog via a small native-window owner adapter. A picker delegate enables isolated tests; accepted RGB values use the existing scoped save
 pipeline, while transparency stays separate. Theme/High Contrast subscriptions are released on disposal. Forms/Drawing are framework UI references only.
+Settings version header (local 2026-12-02, 0.5.104): `SettingsView` reads its loaded assembly's build-generated informational
+version (without build metadata) into a fixed wrapping accessible header above the scrollable form. No settings/schema or speech changes.
+The 0.5.105 Reader header uses the same `ExtensionVersion` helper. `CapturedReply` owns an immutable UTC receipt instant
+supplied by local capture/import; `NativeReaderView.CreateDelivered` formats that original instant in local date/time/offset.
+Streaming, playback and reopened views retain it. Header metadata stays outside the spoken/scrolled document and follows existing theme/accessibility rules.
+The 0.5.106 follow-up moves receipt labels into visual-only paragraphs immediately before each received section.
+`ReplyStreamRegistry` captures one local UTC instant per accepted append and retains `ReceivedReplyBlock` values;
+`NativeReplyPlayback.SyncStream` forwards those unchanged, so delayed queue presentation/recreated views preserve arrival times.
+`NativeReaderView.AddReceipt` adds no speech/navigation Segment; timestamps are italic, themed and included in document copying.
+The installed version stays in the fixed header; initial section receipt instants still come from `CapturedReply`.
 
 Live pill style (local 2026-11-30): `VoiceRuntimeSettings` publishes the effective immutable `InputPillStyle`; `ChatInputWiring` forwards changes through
 the negotiated owner/session-bound `InputControllerClient` connection. `CapturePill` retains/replays the style across host launches; capture-mode

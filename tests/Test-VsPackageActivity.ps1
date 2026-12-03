@@ -34,6 +34,27 @@ $reasons = @('Current', 'Recovered', 'Empty', 'MissingFirstIdentity', 'NoRetaine
 try {
     Add-Entry 'Reader: reply monitor started'
     Add-Entry $legacy
+    $newStates = @(
+        'activity responding=Unknown baseline=False newTurn=False freshBody=False',
+        'admission=ProbeFailed', 'admission=NoAssistantTurn', 'observation result=Failed', 'observation result=Unavailable',
+        'rediscovery scheduled delayMs=3000', 'startup logical baseline=True', 'responding detected',
+        'polling=fast intervalMs=100', 'turn identity baseline captured',
+        'first turn confirmed by appended logical question and answer identities', 'new assistant body identity observed',
+        'new turn observed later=0 source=Current respondingToTurnMs=unknown',
+        'first assistant text observed chars=42 newTurnToTextMs=10 respondingToTextMs=500',
+        'offers a finished reply chars=42', 'did not deliver: NoEligibleTarget'
+    )
+    foreach ($state in $newStates) {
+        Add-Entry ('Reader: reply monitor ' + $state)
+        Add-Entry ('Reader: reply monitor ' + $state + ' PRIVATE')
+    }
+    $extractions = @('Complete', 'Windowed', 'Unavailable', 'CharacterLimit', 'NodeLimit', 'DepthLimit')
+    foreach ($extraction in $extractions) { Add-Entry ($prefix + 'Empty' + $suffix.Replace('responding=', ('extraction=' + $extraction + ' responding='))) }
+    Add-Entry ($prefix + 'Empty' + $suffix.Replace('responding=', 'extraction=PRIVATE responding='))
+    Add-Entry 'Reader: reply monitor admission=PRIVATE'
+    Add-Entry 'Reader: reply monitor observation result=PRIVATE'
+    Add-Entry 'Reader: reply monitor rediscovery scheduled delayMs=PRIVATE'
+    Add-Entry 'Reader: reply monitor did not deliver: PRIVATE'
     foreach ($reason in $reasons) { Add-Entry ($prefix + $reason + $suffix) }
     $valid = $prefix + 'NoOverlap' + $suffix
     Add-Entry ($valid + ' PRIVATE FIXTURE TEXT')
@@ -54,7 +75,10 @@ try {
     $zero = & $HelperPath -LogPath $path -MonitorStateLimit 0
     Check (($zero | ConvertTo-Json -Compress) -ceq ($default | ConvertTo-Json -Compress)) 'Explicit zero changed default output.'
     $states = (& $HelperPath -LogPath $path -MonitorStateLimit 100).MonitorStates
-    Check ($states.Count -eq $reasons.Count + 3) 'Whitelist admitted extra text, malformed fields or a different source, or dropped a known reason.'
+    Check ($states.Count -eq $reasons.Count + $newStates.Count + $extractions.Count + 3) 'Whitelist admitted extra text, malformed fields or a different source, or dropped a known reason.'
+    foreach ($state in $newStates) {
+        Check (@($states | Where-Object { $_.State -ceq ('reply monitor ' + $state) }).Count -eq 1) 'A fixed monitor stage was lost or admitted extra text.'
+    }
     foreach ($reason in $reasons) {
         Check (@($states | Where-Object { $_.State -ceq (($prefix + $reason + $suffix).Substring(8)) }).Count -eq 1) ('Diagnostic reason was not retained exactly once: ' + $reason)
     }

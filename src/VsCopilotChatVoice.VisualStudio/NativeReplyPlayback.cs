@@ -81,7 +81,7 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
     // Brings the shown reply up to date with its stream: opens streaming on the view once, appends what it has not seen, closes when finished.
     private void SyncStream(NativeReaderView selected, string replyId)
     {
-        if (streams == null || !streams.TryGet(replyId, out IReadOnlyList<ReplyBlock> appended, out bool closed)) return;
+        if (streams == null || !streams.TryGet(replyId, out IReadOnlyList<ReceivedReplyBlock> appended, out bool closed)) return;
         if (!selected.StreamBegun)
         {
             if (closed && appended.Count == 0) return;
@@ -89,7 +89,7 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
         }
         if (appended.Count > selected.StreamApplied)
         {
-            var missing = new ReplyBlock[appended.Count - selected.StreamApplied];
+            var missing = new ReceivedReplyBlock[appended.Count - selected.StreamApplied];
             for (int i = 0; i < missing.Length; i++) missing[i] = appended[selected.StreamApplied + i];
             selected.AppendBlocks(missing);
         }

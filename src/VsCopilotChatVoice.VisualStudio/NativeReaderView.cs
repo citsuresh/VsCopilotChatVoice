@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Globalization;
 using System.IO;
 using System.Runtime.Serialization.Json;
 using System.Text;
@@ -20,6 +21,7 @@ using System.Windows.Shapes;
 using Microsoft.VisualStudio.PlatformUI;
 using ReadAlongTrial;
 using VsCopilotChatVoice.History;
+using VsCopilotChatVoice.Monitor;
 using VsCopilotChatVoice.Speech;
 
 // The owning WPF dispatcher, not a captured SynchronizationContext, governs every model/view continuation.
@@ -47,6 +49,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     private readonly Button follow = new Button();
     private readonly TextBlock status = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 4, 8, 4) };
     private readonly TextBlock sectionProgress = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4) };
+    private readonly TextBlock extensionVersion = new TextBlock { Text = ExtensionVersion.DisplayName, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 4) };
     private readonly TextBlock preferenceNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly TextBlock frameNotice = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(8, 0, 8, 6) };
     private readonly List<Control> controls = new List<Control>();
@@ -101,6 +104,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         Identify(reader, "NativeReaderDocument", delivered ? "Delivered reply text; select a word to seek" : "Prepared reply text; select a word to seek");
         IdentifyText(status, "NativeReaderStatus");
         IdentifyText(sectionProgress, "NativeReaderSectionProgress", AutomationLiveSetting.Off);
+        IdentifyText(extensionVersion, "NativeReaderExtensionVersion", AutomationLiveSetting.Off);
         IdentifyText(preferenceNotice, "NativeReaderPreferenceNotice");
         IdentifyText(frameNotice, "NativeReaderFrameNotice");
         // POC arrangement: header (title left, Follow right), version strip top-left, paragraph rail beside the
@@ -151,6 +155,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         AddButton(paragraphRail, new Button(), "Next paragraph", "NativeReaderNextParagraph", "\uE70D", () => NavigateAsync(1, true));
         var layout = new DockPanel();
         DockPanel.SetDock(header, Dock.Top); layout.Children.Add(header);
+        DockPanel.SetDock(extensionVersion, Dock.Top); layout.Children.Add(extensionVersion);
         if (ReaderVoiceBridge.Apply != null)
         {
             voiceStrip = BuildVoiceStrip();
@@ -215,8 +220,27 @@ internal sealed class NativeReaderView : UserControl, IDisposable
             new DataContractJsonSerializer(typeof(List<ReplyBlock>)).WriteObject(stream, values);
             return Encoding.UTF8.GetString(stream.ToArray());
         }
-        return new NativeReaderView(backend, preferencePath, Json(reply.Detailed),
+        var view = new NativeReaderView(backend, preferencePath, Json(reply.Detailed),
             null, hide, observe, true, reply.Metadata == CopiedReply.SourceMetadata);
+        foreach (Segment segment in view.detailed) view.AddReceipt(segment, reply.ReceivedAtUtc);
+        view.ApplyResolvedDocumentColors();
+        return view;
+    }
+
+    private void AddReceipt(Segment segment, DateTimeOffset receivedAtUtc)
+    {
+        string text = "Received: " + receivedAtUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture);
+        var receipt = new Paragraph(new Run(text))
+        {
+            FontSize = 11, FontWeight = FontWeights.Normal, FontStyle = FontStyles.Italic,
+            Margin = new Thickness(segment.Paragraph.Margin.Left, 4, 0, 2),
+            ToolTip = "Local time when this section was accepted; receipt does not confirm speech playback."
+        };
+        AutomationProperties.SetAutomationId(receipt, "NativeReaderSectionReceivedAt-" + segment.Id);
+        AutomationProperties.SetName(receipt, text);
+        AutomationProperties.SetLiveSetting(receipt, AutomationLiveSetting.Off);
+        // A separate paragraph is not a Segment: it adds no speech, word offsets or seek target.
+        detailedDocument.Blocks.InsertBefore(segment.Paragraph, receipt);
     }
     internal ReaderPlaybackController Controller { get { Dispatcher.VerifyAccess(); return controller; } }
     internal bool Following { get { Dispatcher.VerifyAccess(); return following; } }
@@ -237,12 +261,18 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         controller.BeginStream();
     }
 
-    internal void AppendBlocks(IReadOnlyList<ReplyBlock> blocks)
+    internal void AppendBlocks(IReadOnlyList<ReceivedReplyBlock> blocks)
     {
         Dispatcher.VerifyAccess();
         if (disposed || !streamBegun || blocks == null || blocks.Count == 0) return;
         var added = new List<Segment>();
-        foreach (ReplyBlock block in blocks) added.Add(DocumentBuilder.Add(detailedDocument, block.Id, block.Kind, block.Text, block.Number));
+        foreach (ReceivedReplyBlock received in blocks)
+        {
+            ReplyBlock block = received.Block;
+            Segment segment = DocumentBuilder.Add(detailedDocument, block.Id, block.Kind, block.Text, block.Number);
+            AddReceipt(segment, received.ReceivedAtUtc);
+            added.Add(segment);
+        }
         detailed.AddRange(added);
         streamApplied += blocks.Count;
         controller.AppendSegments(added);
@@ -794,6 +824,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
         foreach (TextBlock text in voiceTexts) text.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
         status.SetResourceReference(TextBlock.ForegroundProperty, unexpectedError != null || controller.Error != null ? ErrorKey : TextKey);
         sectionProgress.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
+        extensionVersion.SetResourceReference(TextBlock.ForegroundProperty, TextKey);
         var focusShape = new FrameworkElementFactory(typeof(Rectangle));
         focusShape.SetBinding(Shape.StrokeProperty, new Binding(nameof(Foreground)) { Source = this });
         focusShape.SetValue(Shape.StrokeDashArrayProperty, new DoubleCollection { 1, 1 });

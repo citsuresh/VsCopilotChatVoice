@@ -57,7 +57,12 @@ internal sealed class ReplyMonitor : IDisposable
     private DateTime? newTurnObservedAtUtc;
     private DateTime? firstReplyTextObservedAtUtc;
     private FrameworkElement? observationRequestedFor;
+    private bool observationInFlight;
+    private DateTime lastObservationAttempt;
     private string lastSummary = string.Empty;
+    private string lastActivity = string.Empty;
+    private string lastAdmission = string.Empty;
+    private DateTime lastActivityAtUtc;
     private bool delivering;
     private bool disposed;
 
@@ -100,6 +105,7 @@ internal sealed class ReplyMonitor : IDisposable
             sawResponding = false; sawNewTurn = false; sawNewReplyBodyIdentity = false; fastPolling = false;
             respondingObservedAtUtc = null; newTurnObservedAtUtc = null; firstReplyTextObservedAtUtc = null; observationRequestedFor = null;
             lastSummary = string.Empty;
+            lastActivity = string.Empty; lastAdmission = string.Empty;
             chat = null;
             timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = LookInterval };
             timer.Tick += OnTick;
@@ -135,10 +141,18 @@ internal sealed class ReplyMonitor : IDisposable
     private void OnTick(object? sender, EventArgs args)
     {
         if (disposed || timer == null || delivering) return;
+        ThreadHelper.ThrowIfNotOnUIThread();
         try
         {
             FrameworkElement? list = FindChat();
-            if (list == null) return;
+            if (list == null)
+            {
+                Admission("NoChat");
+                transcript.Observe(Array.Empty<ChatItemInfo>(), DateTime.UtcNow);
+                tracker.Observe(null, true);
+                CloseExpiredExtraction();
+                return;
+            }
             if (!ReferenceEquals(list, observedList) || !ReferenceEquals(list.DataContext, observedContext))
             {
                 if (observedList != null) log("reply monitor: the chat was switched; replies already shown in it are not read");
@@ -147,18 +161,35 @@ internal sealed class ReplyMonitor : IDisposable
                 observedList = list; observedContext = list.DataContext;
                 needBaseline = true; settleKey = null; settleCount = 0; sawResponding = false; sawNewTurn = false; sawNewReplyBodyIdentity = false;
                 respondingObservedAtUtc = null; newTurnObservedAtUtc = null; firstReplyTextObservedAtUtc = null;
+                observationRequestedFor = null; lastObservationAttempt = DateTime.MinValue;
                 fastPolling = false; timer.Interval = LookInterval;
             }
-            var items = ChatTranscriptReader.ReadTail(list, out int totalRows);
-            ChatReplySnapshot? snapshot = transcript.Observe(items, DateTime.UtcNow);
-            // Attach the chat's responding observation once per chat; it is read synchronously on every look afterwards.
-            if (!ReferenceEquals(observationRequestedFor, list))
+            // Metadata observation must not depend on successful transcript extraction.
+            bool? responding = delivery.IsResponding(list);
+            if (!observationInFlight && (!ReferenceEquals(observationRequestedFor, list) || !responding.HasValue) &&
+                DateTime.UtcNow - lastObservationAttempt >= RediscoverInterval)
             {
                 observationRequestedFor = list;
-                ThreadHelper.JoinableTaskFactory.RunAsync(async () => { try { await delivery.TargetsAsync(lifetime); } catch (Exception) { /* retried with the next chat */ } })
+                lastObservationAttempt = DateTime.UtcNow;
+                observationInFlight = true;
+                ThreadHelper.JoinableTaskFactory.RunAsync(ObserveTargetAsync)
                     .FileAndForget("vscopilotchatvoice/reply-monitor-observe");
             }
-            bool? responding = delivery.IsResponding(list);
+            string activity = "responding=" + (responding.HasValue ? responding.Value.ToString() : "Unknown") +
+                " baseline=" + needBaseline + " newTurn=" + sawNewTurn + " freshBody=" + sawNewReplyBodyIdentity;
+            if (activity != lastActivity || DateTime.UtcNow - lastActivityAtUtc >= TimeSpan.FromSeconds(30))
+            {
+                lastActivity = activity; lastActivityAtUtc = DateTime.UtcNow;
+                log("reply monitor activity " + activity);
+            }
+            if (!needBaseline && responding == true && !sawResponding)
+            {
+                respondingObservedAtUtc = DateTime.UtcNow;
+                sawResponding = true;
+                log("reply monitor responding detected");
+            }
+            var items = ChatTranscriptReader.ReadTail(list, out int totalRows, out ChatTranscriptReadStatus extraction);
+            ChatReplySnapshot? snapshot = transcript.Observe(items, DateTime.UtcNow);
             if (snapshot == null || !snapshot.HasNewBodyIdentity || responding != true) streamCandidate = Array.Empty<ReplyBlock>();
             bool useFastPolling = responding == true || sawNewTurn || streamId != null || (snapshot != null && snapshot.LaterTurns > 0);
             if (useFastPolling != fastPolling)
@@ -174,11 +205,20 @@ internal sealed class ReplyMonitor : IDisposable
                 " rawBodies=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer)) +
                 " rawTools=" + items.Count(item => item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) +
                 " rawFooters=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.LikeButton)) + " " + transcript.RecoveryDetail +
-                " responding=" + (responding.HasValue ? responding.Value.ToString() : "Unknown") + " baseline=" + needBaseline + " saw=" + sawResponding +
+                " extraction=" + extraction + " responding=" + (responding.HasValue ? responding.Value.ToString() : "Unknown") + " baseline=" + needBaseline + " saw=" + sawResponding +
                 " stream=" + (streamId != null) + " mismatch=" + streamMismatch + " failed=" + streamFailed + " sent=" + streamSent.Count;
             if (summary != lastSummary) { lastSummary = summary; log("reply monitor sees " + summary); }
+            CloseExpiredExtraction();
+            if (extraction != ChatTranscriptReadStatus.Complete && extraction != ChatTranscriptReadStatus.Windowed)
+            {
+                Admission("ExtractionUnavailable");
+                tracker.Observe(null, true);
+                if (extraction == ChatTranscriptReadStatus.Unavailable) ScheduleRediscovery();
+                return;
+            }
             if (needBaseline)
             {
+                Admission("Baseline");
                 tracker.Baseline(snapshot);
                 sawResponding = false;
                 string key = snapshot == null ? "none" : ReplyCompletionTracker.Identity(snapshot.Text) + "|" + snapshot.LaterTurns;
@@ -188,33 +228,22 @@ internal sealed class ReplyMonitor : IDisposable
                     needBaseline = false;
                     lastFinishedFirst = FirstBlock(snapshot?.Text);
                     streamArmed = false; streamFailed = false;
+                    bool logicalBaseline = transcript.BaselineLogicalRows(responding == false ? ChatTranscriptReader.ReadLogicalIdentities(list) : null);
                     log("reply monitor baseline taken; replies already on screen are not read");
+                    log("reply monitor startup logical baseline=" + logicalBaseline);
                 }
                 return;
             }
-            if (responding == true)
-            {
-                if (!sawResponding)
-                {
-                    respondingObservedAtUtc = DateTime.UtcNow;
-                    log("reply monitor responding detected");
-                }
-                sawResponding = true;
-            }
-            if (snapshot == null && streamId != null && !streamMismatch && transcript.ExtractionExpired(DateTime.UtcNow))
-            {
-                streamMismatch = true;
-                streams.Close(streamId);
-                log("reply monitor stopped streaming: transcript identity was unavailable for " + ChatTranscriptBuffer.ExtractionLossLimit.TotalSeconds +
-                    " s; the stream is incomplete and unread text is not guessed");
-            }
-            if (snapshot != null && snapshot.LaterTurns > 0)
+            bool initialTurn = !sawNewTurn && sawResponding && snapshot != null && snapshot.LaterTurns == 0 &&
+                transcript.TryBeginInitialReplyTurn(snapshot, ChatTranscriptReader.ReadLogicalIdentities(list));
+            if (snapshot != null && (snapshot.LaterTurns > 0 || initialTurn))
             {
                 // A newer question: whatever was streaming has ended, and the next reply may be streamed.
                 EndStream("newer turn");
                 if (!sawNewTurn)
                 {
-                    log("reply monitor turn identity baseline " + (transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
+                    log("reply monitor turn identity baseline " + (initialTurn || transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
+                    if (initialTurn) log("reply monitor first turn confirmed by appended logical question and answer identities");
                     newTurnObservedAtUtc = DateTime.UtcNow;
                     long? respondingToTurnMs = respondingObservedAtUtc.HasValue ? (long?)(newTurnObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
                     log("reply monitor new turn observed later=" + snapshot.LaterTurns + " source=" + transcript.Status +
@@ -232,12 +261,14 @@ internal sealed class ReplyMonitor : IDisposable
             }
             if (!sawNewTurn)
             {
+                Admission(snapshot == null ? "NoAssistantTurn" : "NewTurnUnconfirmed");
                 // Do not let a delayed older reply become eligible merely because the chat later reports responding=true.
                 tracker.Observe(snapshot, true);
                 return;
             }
             if (snapshot == null || !snapshot.HasNewBodyIdentity)
             {
+                Admission(snapshot == null ? "NoAssistantTurn" : "FreshBodyUnconfirmed");
                 // WPF virtualization can temporarily re-expose the previous assistant body after a new question.
                 // Do not let that stale text arm streaming or stable-completion delivery.
                 tracker.Observe(snapshot, true);
@@ -252,11 +283,13 @@ internal sealed class ReplyMonitor : IDisposable
                     (newTurnToTextMs.HasValue ? " newTurnToTextMs=" + newTurnToTextMs.Value : " newTurnToTextMs=unknown") +
                     (respondingToTextMs.HasValue ? " respondingToTextMs=" + respondingToTextMs.Value : " respondingToTextMs=unknown"));
             }
-            if (Streamed(snapshot, responding)) return;
+            Admission("WaitingForCompletion");
+            if (Streamed(snapshot, responding)) { Admission("Streaming"); return; }
             ChatReplySnapshot? reply = tracker.Observe(snapshot, responding == true);
             if (reply == null) return;
             if (!sawResponding)
             {
+                Admission("RespondingUnconfirmed");
                 log("reply monitor skipped a reply that appeared without the chat responding (an older chat or a reload), chars=" + reply.Text.Length);
                 return;
             }
@@ -268,13 +301,64 @@ internal sealed class ReplyMonitor : IDisposable
             streamArmed = false; streamFailed = false;
             if (streamId != null) { FinishStream(reply); return; }
             log("reply monitor offers a finished reply chars=" + reply.Text.Length);
+            Admission("Delivering");
             delivering = true;
             ThreadHelper.JoinableTaskFactory.RunAsync(() => DeliverAsync(reply)).FileAndForget("vscopilotchatvoice/reply-monitor");
         }
         catch (Exception error) when (!(error is OperationCanceledException))
         {
+            ScheduleRediscovery();
+            streamCandidate = Array.Empty<ReplyBlock>();
+            transcript.Observe(Array.Empty<ChatItemInfo>(), DateTime.UtcNow);
+            tracker.Observe(null, true);
+            CloseExpiredExtraction();
+            Admission("ProbeFailed");
             report(error);
         }
+    }
+
+    private void Admission(string state)
+    {
+        if (lastAdmission == state) return;
+        lastAdmission = state;
+        log("reply monitor admission=" + state);
+    }
+
+    private async Task ObserveTargetAsync()
+    {
+        string outcome = "Unavailable";
+        try
+        {
+            BridgeTarget[] targets = await delivery.TargetsAsync(lifetime);
+            if (targets.Length == 1 && targets[0].Status == "Observed" && targets[0].Responding.HasValue) outcome = "Refreshed";
+        }
+        catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { outcome = "Cancelled"; }
+        catch (Exception error) when (!(error is OutOfMemoryException))
+        {
+            outcome = "Failed";
+            report(error);
+        }
+        finally
+        {
+            await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync();
+            observationInFlight = false;
+            log("reply monitor observation result=" + outcome);
+        }
+    }
+
+    private void ScheduleRediscovery()
+    {
+        chat = null; observationRequestedFor = null; lastDiscovery = DateTime.UtcNow;
+        log("reply monitor rediscovery scheduled delayMs=" + RediscoverInterval.TotalMilliseconds);
+    }
+
+    private void CloseExpiredExtraction()
+    {
+        if (streamId == null || streamMismatch || !transcript.ExtractionExpired(DateTime.UtcNow)) return;
+        streamMismatch = true;
+        streams.Close(streamId);
+        log("reply monitor stopped streaming: transcript identity was unavailable for " + ChatTranscriptBuffer.ExtractionLossLimit.TotalSeconds +
+            " s; the stream is incomplete and unread text is not guessed");
     }
 
     private async Task DeliverAsync(ChatReplySnapshot reply)

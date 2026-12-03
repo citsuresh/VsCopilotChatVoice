@@ -49,6 +49,7 @@ internal static class ReplyHistoryRegressionTests
         foreach (object reply in Items(snapshot, "Replies"))
         {
             fields.Add(Get<string>(reply, "ReplyId")); fields.Add(Get<string?>(reply, "Metadata") ?? "<null>");
+            fields.Add(Get<DateTimeOffset>(reply, "ReceivedAtUtc").ToString("O", System.Globalization.CultureInfo.InvariantCulture));
             foreach (string variant in new[] { "Detailed", "Concise" })
             {
                 IList? blocks = Get<IList?>(reply, variant);
@@ -150,8 +151,12 @@ internal static class ReplyHistoryRegressionTests
             object detailedA = c.Block("Detailed **alpha**.", "a"), detailedB = c.Block("Detailed beta.", "b", "step", 2);
             Array detailed = c.Blocks(detailedA, detailedB), concise = c.Blocks(c.Block("Beta.", "b", "step", 1), c.Block("Alpha.", "a"));
             object input = c.Input(detailed: detailed, concise: concise, metadata: "fixture");
+            DateTimeOffset beforeCapture = DateTimeOffset.UtcNow;
             Check(c.Capture(catalog, input) == "Added", "Valid reordered pair rejected.");
             object snapshot = c.Snapshot(catalog), reply = Items(snapshot, "Replies")[0]!;
+            DateTimeOffset receivedAt = Get<DateTimeOffset>(reply, "ReceivedAtUtc");
+            Check(receivedAt.Offset == TimeSpan.Zero && receivedAt >= beforeCapture && receivedAt <= DateTimeOffset.UtcNow,
+                "A reply did not record its local receipt as an absolute UTC instant.");
             string before = State(snapshot);
             Set(input, "ReplyId", "changed"); Set(input, "Origin", c.Identity(Guid.NewGuid(), c.Session, "other"));
             Set(input, "Completed", false); Set(input, "Metadata", "changed"); Set(input, "Detailed", null); Set(input, "Concise", null);
@@ -167,7 +172,9 @@ internal static class ReplyHistoryRegressionTests
             Array immutableBlocks = Array.CreateInstance(c.Type("CapturedReplyBlock"), 1);
             immutableBlocks.SetValue(Items(reply, "Detailed")[0], 0);
             object defensiveReply = Invoke(c.Type("CapturedReply").GetConstructors(Members).Single(), null,
-                "defensive", immutableBlocks, immutableBlocks, "fixture", 1)!;
+                "defensive", immutableBlocks, immutableBlocks, "fixture", 1, new DateTimeOffset(2020, 1, 2, 3, 4, 5, TimeSpan.FromHours(2)))!;
+            Check(Get<DateTimeOffset>(defensiveReply, "ReceivedAtUtc") == new DateTimeOffset(2020, 1, 2, 1, 4, 5, TimeSpan.Zero) &&
+                Get<DateTimeOffset>(defensiveReply, "ReceivedAtUtc").Offset == TimeSpan.Zero, "Receipt time was not normalized to UTC.");
             immutableBlocks.SetValue(null, 0);
             Check(Items(defensiveReply, "Detailed")[0] != null && Items(defensiveReply, "Concise")[0] != null, "Immutable reply constructor retains caller arrays.");
             Array immutableReplies = Array.CreateInstance(c.Type("CapturedReply"), 1);
@@ -179,6 +186,8 @@ internal static class ReplyHistoryRegressionTests
             object identical = c.Input(detailed: c.Blocks(c.Block("Detailed **alpha**.", "a"), c.Block("Detailed beta.", "b", "step", 2)),
                 concise: c.Blocks(c.Block("Beta.", "b", "step", 1), c.Block("Alpha.", "a")), metadata: "fixture");
             Check(c.Capture(catalog, identical) == "Duplicate", "Identical delivery not deduplicated.");
+            Check(Get<DateTimeOffset>(Items(c.Snapshot(catalog), "Replies")[0]!, "ReceivedAtUtc") == receivedAt,
+                "A duplicate delivery changed the original receipt time.");
             Check(State(c.Snapshot(catalog)) == before, "Duplicate mutated content/navigation/counters.");
             var conflicts = new List<object>();
             foreach (string field in new[] { "Id", "Kind", "Text", "Number" })

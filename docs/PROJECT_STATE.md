@@ -1,6 +1,44 @@
 # Project state
 
-## Current handoff: 0.5.106 section timestamps; main redeployment approved (2026-12-02)
+## Current handoff: 0.5.116 Exp deployment (2026-12-03)
+
+- Append results carry an explicit `MutationAttempted` fact. Only failed results proven to be pre-write remain eligible for bounded automatic retry; any attempted failed result is classified as `InsertUncertain`, reconciled once and never blindly retried.
+- Focused policy, adapter and coordinator probes pass 203, 635 and 492 assertions. InputController and VisualStudio builds pass.
+- Versioned build `bin\\0.5.116` passed strict VSIX verification and was deployed only to `18.0_063a2394Exp`. Fresh Exp PID 72588 is responsive, runs with `/RootSuffix Exp`, and the activity log records `VsCopilotChatVoice` initialization. Main Visual Studio remains untouched. No commit or push.
+
+## Current handoff: 0.5.111 Debug Exp native-reader deployment (2026-12-03)
+
+- The 0.5.110 Exp deployment used a Release VSIX and launched without `VSCOPILOTCHATVOICE_READER_PREVIEW=1`, so the old fallback appeared. The legacy Speak/Cancel reader control is now removed; the Tool Window uses the current native reader only and fails explicitly when the gate is disabled.
+- Debug 0.5.111 passes the strict 20-file VSIX guard; Exp uninstall/install/UpdateConfiguration each returned exit code 0. Fresh Exp PID 8360 is responsive and was launched with `/RootSuffix Exp` plus `VSCOPILOTCHATVOICE_READER_PREVIEW=1`. Main Visual Studio remains untouched. No commit or push.
+
+## Current handoff: 0.5.110 bounded automatic recovery retries (2026-12-04)
+
+- Initial insertion now suppresses immediate recovery and allows two asynchronous retries for safe pre-mutation transient UIA failures. Uncertain writes, possible draft mutation, changed identity/revision and other non-transient outcomes still go directly to recovery.
+- Automatic success clears the same ChatCommitSession recovery state used by manual **Try inserting again**, so the recovery form closes after a successful retry.
+- Recovery is now positioned near the lower-right of the originating Visual Studio window, clamped to the monitor work area, with centered fallback when the target rectangle is unavailable.
+- InputController and Reader.Tests builds pass; the focused regression executable passes 320 playback/state assertions, 7 live progress mappings and speech-output suppression. Strict 20-file VSIX verification passes for 0.5.110; Exp uninstall/install/UpdateConfiguration each returned exit code 0. Fresh Exp PID 77716 is responsive and loads the package from `%LOCALAPPDATA%\Microsoft\VisualStudio\18.0_063a2394Exp\Extensions\wufroc3s.r20`. Main Visual Studio was not changed. No commit or push.
+
+## Current handoff: 0.5.109 Exp recovery-button correction (2026-12-03)
+
+- 0.5.108 exposed the asynchronous retry path but left **Try inserting again** disabled because the presenter tested only the old synchronous callback. The condition now enables the action when either callback is available.
+- Version bumped to 0.5.109; strict 20-file VSIX verification passes. Exp uninstall/install/UpdateConfiguration each returned exit code 0, and a fresh `RootSuffix Exp` instance is responsive with the 0.5.109 extension installed under `18.0_063a2394Exp`.
+- Main Visual Studio remains unchanged. No commit or push. Live recovery retry behavior is now ready for testing in the fresh Exp instance.
+
+## Current handoff: bounded asynchronous insertion recovery retry (2026-12-03)
+
+- Recovery retry no longer blocks the WinForms form. It runs through an async callback with a 15-second deadline, linked cancellation, attempt identity invalidation and a mutation-admission gate that rejects late UIA completion.
+- UiaRealTree now searches for the composer input first and scopes optional button discovery to the composer ancestor; insertion-only retry no longer requires traversal of the dynamic Copilot results ListView.
+- Added async retry regressions for superseded/stale mutation prevention, successful single insertion and recovery-action restoration; existing recreated-observation tests remain green. InputController and Reader.Tests builds pass; the focused regression executable passes.
+- Changed: OriginRecoveryPresenter.cs; CaptureInsertionHost.cs; InsertionCoordinator.cs; UiaChatProvider.cs; UiaRealPlatform.cs; InputInsertionCoordinatorRegressionTests.cs; README.md; DESIGN_DECISIONS.md. No commit, push, VSIX build, installation or unrelated cleanup was performed. Live UIA validation while Copilot is actively responding remains a limitation.
+
+## Current handoff: 0.5.107 fast-reply admission audit and verification (2026-12-03)
+
+- Completed-reply admission now accepts a fresh turn/body when the transient responding state was missed. The initial post-idle path also accepts a new completion footer after identity-validated logical question/body append. This preserves startup baseline, stable completion, target validation and no-replay protections.
+- Independent audit found one edge: an identical fast reply could remain suppressed by the startup text identity when no intermediate LaterTurns snapshot was observed. Added explicit ReplyCompletionTracker.BeginNewTurn() on confirmed turn transition; regression coverage verifies the identical reply is offered once.
+- 0.5.107 native MSBuild succeeds with14 existing warnings and the focused regression executable passes320 playback/state assertions,7 live-progress mappings and speech-output suppression. Runtime deployment and audible acceptance remain pending; frozen0.5.106 output is untouched.
+- Changed for107: Directory.Build.props; extension manifest; ReplyMonitor.cs; ReplyCompletionTracker.cs; CompletedReplyAdmissionPolicy.cs; visual-studio/test project wiring; ChatMonitorRegressionTests.cs; README. No commit/push or deployment has been performed for107. Graph lookup was unavailable due the known duplicate SpeechOptionsSnapshot key; direct-source review was used.
+
+## Prior handoff: 0.5.106 section timestamps; main redeployment approved (2026-12-02)
 
 - Implemented the requested per-section receipt timestamps instead of the header timestamp, in11-DIP italic theme-aware text. Initial blocks use CapturedReply's instant; registry appends retain one locally captured UTC instant per accepted batch via ReceivedReplyBlock. Native playback forwards those unchanged to visual-only metadata paragraphs outside speech/navigation Segments. Queue delay/recreation must not change arrival times. Ctrl+A selects all displayed sections/timestamps; in-memory plain-text/RTF tests confirm copying without touching the actual clipboard. Extension version stays in the header.
 - Native solution/test MSBuild and IDE extension builds pass. Final targeted checks pass1,449 assertions: streaming106, native Reader1,008, accessibility88, playback247. Published105's26 symbol receipt hashes still match; candidate output is bin\0.5.106. No production rebuild of105. Current main is36616/start23:28:41.101, installed105. An intermediate process probe reported Responding=false; recheck saved-work/ROT responsiveness before any close.

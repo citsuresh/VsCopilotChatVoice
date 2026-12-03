@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Threading;
+using System.Threading.Tasks;
 using VsCopilotChatVoice.Bridge;
 using VsCopilotChatVoice.Gestures;
 
@@ -111,7 +112,23 @@ internal sealed class InsertionCoordinator : IDisposable
 
     internal string Refusal { get; private set; } = "None";
     internal CommitNotice? Notice { get; private set; }
+    internal IntPtr Window => window;
     internal RecoveryView Recovery { get { thread.Enter(); return session?.View ?? RecoveryView.Empty; } }
+    internal bool AutomaticRetryEligible
+    {
+        get
+        {
+            thread.Enter();
+            if (session?.View.Available != true || session.View.TextMayBeInDraft) return false;
+            // Some provider failures are surfaced through the commit policy as InsertFailed while Refusal remains None.
+            // Both codes are safe only because the retained view explicitly says the draft was not mutated.
+            string reason = Refusal != "None" ? Refusal : Notice?.Reason ?? "None";
+            return reason == "InsertFailed" || reason == "TargetBusy" || reason == "WorkerFaulted" ||
+                reason == "WorkerTimeout" || reason == "ReadFailed" || reason == "ElementNotFound" ||
+                reason == "ElementStale" || reason == "ElementChanged" || reason == "ForegroundChanged" ||
+                reason == "NotFocused" || reason == "FocusLost" || reason == "ChatStateUnknown";
+        }
+    }
 
     internal void Prepare(CancellationToken cancellation, InsertionTargetModel? expected = null, bool allowObservationRefresh = false)
     {
@@ -217,6 +234,14 @@ internal sealed class InsertionCoordinator : IDisposable
         { session.Shutdown(); report("insertion-cancelled-before-mutation"); return false; }
         if (adapter != null && adapter.Report.Reason != UiaRefusal.None) Refuse(adapter.Report.Reason.ToString());
         if (adapter != null && adapter.ProviderRefusal != UiaProviderRefusal.None) Refuse(adapter.ProviderRefusal.ToString());
+        if (Notice.Outcome == CommitOutcome.Recovery && Notice.TextMayBeInDraft && adapter != null && frozen != null &&
+            session.View.Transcript != null && adapter.Target.VerifyAppended(frozen.Origin, session.View.Transcript) == true)
+        {
+            Notice = session.RetryInserted(request);
+            presenter = null;
+            report("insertion-reconciled-existing-write");
+            return true;
+        }
         // The text is in the draft for Inserted, InsertedAndSent and SendUncertain. After a send attempt the transcript must never be
         // routed to recovery (it is already in the composer, or was sent), and a send is never retried.
         bool textInDraft = Notice.Outcome == CommitOutcome.Inserted || Notice.Outcome == CommitOutcome.InsertedAndSent ||
@@ -235,6 +260,32 @@ internal sealed class InsertionCoordinator : IDisposable
     }
 
     internal Func<RecoveryRetryResult>? RetryInsertion { get; set; }
+    internal Func<CancellationToken, Task<RecoveryRetryResult>>? RetryInsertionAsync { get; set; }
+
+    internal bool ApplyAutomaticRetrySuccess()
+    {
+        Enter();
+        if (session == null) return false;
+        Notice = session.RetryInserted(request);
+        presenter = null;
+        return Notice.Outcome == CommitOutcome.Inserted;
+    }
+
+    internal void ApplyAutomaticRetryFailure(RecoveryRetryResult result)
+    {
+        Enter();
+        if (session != null) Notice = session.RetryFailed(request, result.Failure ?? "RetryFailed", result.TextMayBeInDraft);
+    }
+
+    internal void DiscardSafeRecovery()
+    {
+        Enter();
+        if (session?.View.Available == true && !session.View.TextMayBeInDraft)
+        {
+            Notice = session.Dismiss();
+            presenter = null;
+        }
+    }
 
     // Keep the stable chat identity across retries. The passive observation may have been recreated, so its epoch and
     // content-free revision can change; the new provider still reruns the live UIA and mutation-boundary guards.
@@ -242,9 +293,33 @@ internal sealed class InsertionCoordinator : IDisposable
     {
         Enter();
         RecoveryView recovery = Recovery;
+        InsertionTargetModel? target = frozen;
+        return TryAgainCore(recovery, target, bringForward, cancellation, () => !cancellation.IsCancellationRequested);
+    }
+
+    internal Task<RecoveryRetryResult> TryAgainAsync(Func<bool> bringForward, CancellationToken cancellation, Func<bool> admitMutation)
+    {
+        Enter();
+        RecoveryView recovery = Recovery;
+        InsertionTargetModel? target = frozen;
+        return Task.Run(() => TryAgainCore(recovery, target, bringForward, cancellation, admitMutation), CancellationToken.None);
+    }
+
+    private RecoveryRetryResult TryAgainCore(RecoveryView recovery, InsertionTargetModel? target, Func<bool> bringForward,
+        CancellationToken cancellation, Func<bool> admitMutation)
+    {
         if (!recovery.Available) return new RecoveryRetryResult("NothingToRecover");
-        if (recovery.TextMayBeInDraft) return new RecoveryRetryResult("InsertUnverified", true);
-        if (frozen == null) return new RecoveryRetryResult("OriginUnavailable");
+        if (recovery.TextMayBeInDraft)
+        {
+            if (adapter != null && target != null && recovery.Transcript != null &&
+                adapter.Target.VerifyAppended(target.Origin, recovery.Transcript) == true)
+            {
+                report("insertion-retry-reconciled-existing-write");
+                return new RecoveryRetryResult(null);
+            }
+            return new RecoveryRetryResult("InsertUnverified", true);
+        }
+        if (target == null) return new RecoveryRetryResult("OriginUnavailable");
         InsertionCoordinator? fresh = null;
         try
         {
@@ -252,9 +327,9 @@ internal sealed class InsertionCoordinator : IDisposable
             if (!bringForward()) return new RecoveryRetryResult("ForegroundChanged");
             using (fresh = new InsertionCoordinator(Guid.NewGuid(), window, owner, resolver, factory, clipboard, surfaces, report, allowBusyDraft, autoSend: false))
             {
-                fresh.Prepare(cancellation, frozen, allowObservationRefresh: true);
+                fresh.Prepare(cancellation, target, allowObservationRefresh: true);
                 if (fresh.Refusal != "None") return new RecoveryRetryResult(fresh.Refusal);
-                bool inserted = fresh.Complete(recovery.Transcript!, cancellation, presentRecovery: false);
+                bool inserted = fresh.Complete(recovery.Transcript!, cancellation, admitMutation, presentRecovery: false);
                 return new RecoveryRetryResult(inserted ? null : fresh.Refusal != "None" ? fresh.Refusal : fresh.Notice?.Reason ?? "InsertFailed",
                     fresh.Recovery.TextMayBeInDraft);
             }
@@ -274,7 +349,8 @@ internal sealed class InsertionCoordinator : IDisposable
         try
         {
             presenter ??= new OriginRecoveryPresenter(binding, session, new Surface(surfaces.Create(binding), clipboard),
-                RetryInsertion == null || frozen == null ? (Func<RecoveryRetryResult>?)null : () => RetryInsertion());
+                RetryInsertion == null || frozen == null ? (Func<RecoveryRetryResult>?)null : () => RetryInsertion(),
+                RetryInsertionAsync == null || frozen == null ? (Func<CancellationToken, Task<RecoveryRetryResult>>?)null : cancellation => RetryInsertionAsync(cancellation));
             presenter.Refresh();
         }
         catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception || error is System.IO.IOException)
@@ -343,7 +419,7 @@ internal sealed class InsertionCoordinator : IDisposable
                 try { value.Copy(); }
                 finally { clipboard.Manual = false; }
             };
-            surface.Present(new RecoveryPresentation(value.View, value.Notice, copy, value.Dismiss, value.Retry));
+            surface.Present(new RecoveryPresentation(value.View, value.Notice, copy, value.Dismiss, value.Retry, value.RetryAsync));
         }
     }
 }

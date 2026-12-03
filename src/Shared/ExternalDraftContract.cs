@@ -123,14 +123,14 @@ internal static class ExternalDraftContract
             case DraftInsertStatus.Inserted:
                 if (!reply.MutationAttempted || !reply.AppendOnly || reply.ExactReadBack != true || reply.NewRevision <= expected.Revision)
                     throw new InvalidDataException("External append was not verified; insertion is uncertain.");
-                return new DraftInsertResult(DraftInsertStatus.Inserted, reply.NewRevision);
+                return new DraftInsertResult(DraftInsertStatus.Inserted, reply.NewRevision, mutationAttempted: true);
             case DraftInsertStatus.RevisionMismatch:
             case DraftInsertStatus.Busy:
             case DraftInsertStatus.Unreachable:
             case DraftInsertStatus.Failed:
                 if (reply.MutationAttempted)
                     throw new InvalidDataException("External mutation may have occurred; insertion is uncertain.");
-                return new DraftInsertResult(reply.Status);
+                return new DraftInsertResult(reply.Status, mutationAttempted: false);
             default:
                 throw new InvalidDataException("Unknown external draft acknowledgement; insertion is uncertain.");
         }

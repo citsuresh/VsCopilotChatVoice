@@ -65,7 +65,27 @@ internal static class Program
             else
             {
                 var recording = options.Recording;
-                Action<string> trace = message => Console.Error.WriteLine(DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture) + " Capture controller: " + message + ".");
+                string? tracePath = null;
+                try
+                {
+                    string traceDirectory = Path.Combine(Path.GetTempPath(), "VsCopilotChatVoice");
+                    Directory.CreateDirectory(traceDirectory);
+                    tracePath = Path.Combine(traceDirectory, "input-controller-" + options.Owner.ToString(CultureInfo.InvariantCulture) + ".log");
+                }
+                catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+                { }
+                object traceLock = new object();
+                Action<string> trace = message =>
+                {
+                    string line = DateTime.Now.ToString("HH:mm:ss.fff", CultureInfo.InvariantCulture) + " Capture controller: " + message + ".";
+                    Console.Error.WriteLine(line);
+                    if (tracePath == null) return;
+                    lock (traceLock)
+                    {
+                        try { File.AppendAllText(tracePath, line + Environment.NewLine); }
+                        catch (Exception error) when (error is IOException || error is UnauthorizedAccessException) { }
+                    }
+                };
                 TranscriptionRunner? engine = null;
                 Func<TranscriptionRunner?>? engineProvider = null;
                 // "Bring Visual Studio to the front when inserting" is on unless the global settings file says bringForward="false"; it is read at the

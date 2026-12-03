@@ -1,7 +1,37 @@
 # VsCopilotChatVoice
 
+## 0.5.116 preview - explicit insertion certainty
+
+- Append results now carry whether the mutation boundary was reached. Only confirmed pre-write failures are eligible for bounded automatic retry; attempted failed writes are treated as uncertain and are never blindly retried. Focused policy, adapter and coordinator probes pass 203, 635 and 492 assertions.
+- Built into `bin\\0.5.116` with strict VSIX verification, deployed only to Visual Studio Experimental instance `18.0_063a2394Exp`, and launched as PID 72588 with `/RootSuffix Exp`. Package initialization was observed in `%TEMP%\\vcv-exp-0.5.116-20261203-165138.log`. Main Visual Studio was not changed.
+
+## 0.5.115 preview - native reader only
+
+- The initial insertion path now performs up to two short, asynchronous retries for failures proven to occur before mutation, instead of showing recovery immediately. A failed append is retryable only when its result explicitly says the mutation boundary was never reached; an attempted failed append is treated as uncertain and is never retried. When Send is off, insertion skips dynamic Send/Stop/Cancel discovery and observes only the composer, reducing UIA timeout exposure. Each completion records a content-free retry decision/result in the controller trace at `%TEMP%\VsCopilotChatVoice\input-controller-<ownerPid>.log`.
+- Writes that may have started, uncertain read-back, draft changes, identity changes and other non-transient states do not retry automatically, preserving the transcript without risking duplicate text.
+- A successful automatic or manual retry clears the retained recovery session and closes the recovery window. Confirmed pre-write failures are retried internally and discarded after the retry budget, so the recovery dialog is reserved for writes that may already have mutated the draft. Before showing it, the controller rereads the same bound composer and closes recovery when the guarded expected post-insert draft is confirmed. The manual recovery form explicitly closes after confirmed insertion. Recovery is positioned near the lower-right of the originating Visual Studio window, where the Copilot composer is located, and clamped to the monitor work area.
+- Removed the legacy Speak/Cancel sample reader fallback. The Reader Tool Window now uses the current native reader only and reports an explicit configuration error when its preview gate is disabled. Debug 0.5.114 passes the strict 20-file VSIX guard and is installed in Exp; fresh Exp PID 79028 is responsive and was launched with `/RootSuffix Exp` and `VSCOPILOTCHATVOICE_READER_PREVIEW=1`. Main Visual Studio remains untouched.
+
+## 0.5.109 preview - recovery retry button wiring
+
+- Fixed the async recovery presenter so **Try inserting again** is enabled when the new asynchronous retry callback is available. Version 0.5.108 accidentally checked only the retired synchronous callback, leaving the button disabled.
+- 0.5.109 passes the strict 20-file VSIX guard and is installed in the Experimental hive `18.0_063a2394Exp`; a fresh Exp instance is responsive. Main Visual Studio remains on its existing installation.
+
 Independent voice input and synchronized read-aloud for Visual Studio Copilot Chat,
 with a themed reader and companion skill. Not an official Microsoft or GitHub product.
+
+## Recovery retry hardening (local, not yet published)
+
+- Insertion recovery now runs asynchronously from the WinForms recovery form. Each attempt has a 15-second end-to-end deadline, linked cancellation, and an attempt identity gate checked immediately before mutation; timed-out or superseded UIA work cannot insert later.
+- Retry insertion binds and reads the composer without searching the dynamic Copilot results pane for Send/Stop/Cancel buttons. Chat changes produce a refusal/retryable outcome rather than blocking the recovery UI indefinitely. The existing synchronous retry path remains for offline compatibility tests.
+- Regression coverage includes recreated observations, stale retry callbacks, async retry success/refusal and recovery-action restoration. InputController and Reader.Tests builds pass, and the focused regression executable passes. Runtime UIA behavior during a live Copilot response remains to be verified; this change has not been installed, committed or pushed.
+
+## 0.5.107 preview - fast completed-reply admission
+
+- Automatic Reader delivery no longer depends solely on observing the short `responding=true` interval. A completed reply is admitted when the monitor confirms a fresh turn and fresh assistant body identity; the initial post-idle reply may also establish that turn from appended logical question/body identities plus a new completion footer. This mirrors the watcher’s baseline/new-footer/grace behavior while retaining identity, stable-completion, target validation and no-replay guards.
+- An independent audit found and the fix closes an identical-fast-reply edge: when a new turn is confirmed in one completed snapshot, the completion tracker now resets its turn identity so a response identical to the startup baseline is not silently dropped or replayed.
+- The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
+- Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
 ## 0.5.106 candidate - per-section receipt timestamps
 

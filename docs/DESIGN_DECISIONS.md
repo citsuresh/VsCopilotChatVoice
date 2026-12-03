@@ -2,6 +2,37 @@
 
 Append-only dated log. Supersede a decision with a new entry rather than rewriting history.
 
+## 2026-12-03 - Carry append mutation certainty explicitly
+
+- **Decision:** `DraftInsertResult` carries whether the append operation reached the mutation boundary. Only a failed result marked as confirmed no-write may enter the bounded automatic retry path; an attempted failed result is retained as `InsertUncertain` and is reconciled without blind retry.
+- **Rationale:** Inferring certainty from the status string alone can classify a failed write or failed read-back as safe, allowing a duplicate transcript. A single explicit boolean preserves the existing policy and recovery flow without adding another orchestration layer.
+
+## 2026-12-03 - Remove the legacy reader fallback
+
+- **Decision:** Delete the legacy `ReaderToolWindowControl` Speak/Cancel/sample surface and make `ReaderToolWindow` native-reader-only. A disabled preview gate now fails explicitly instead of showing the old prototype UI.
+- **Rationale:** The old fallback made a correctly installed package appear to be using stale reader code and exposed prepared sample content unrelated to the current native reader. Keeping two presentation paths also made Exp validation ambiguous.
+- **Boundary:** The external Reader executable remains because it is the speech worker used by the native reader; it is not the removed Tool Window prototype.
+
+## 2026-12-04 - Retry safe insertion failures before recovery
+
+- **Decision:** The initial insertion completion performs at most two asynchronous retries, with a short delay, only when recovery reports no possible draft mutation and the refusal or commit notice reason is a transient pre-mutation failure. This includes policy-level `InsertFailed` and `TargetBusy` outcomes because the guarded policy contract confirms those outcomes did not mutate the draft. Recovery is presented only after those attempts fail.
+- **Rationale:** A transient worker, element or observation failure should not force the user to recover manually when the composer was never changed. The mutation uncertainty flags remain authoritative; writes, uncertain read-back and changed identity/draft states are never retried automatically.
+- **Decision:** A successful automatic retry uses the same session success transition as a successful manual retry, clearing retained recovery and hiding the recovery surface. The manual recovery form closes when the refreshed presentation contains no recovery actions, which is the confirmed-insertion state.
+- **Decision:** The external controller writes content-free insertion retry decisions and results to a per-owner temporary trace file, alongside stderr, so live Exp failures can be distinguished from ineligible retries without recording transcript text.
+- **Decision:** Confirmed pre-write failures no longer retain a recovery dialog after the bounded automatic retry budget. The dialog remains only when the guarded result says a write or read-back may have mutated the draft, preserving the no-duplicate safeguard.
+- **Decision:** An uncertain result is first reconciled by rereading the same bound composer and comparing the guarded expected post-insert draft. A confirmed match is treated as already inserted and closes recovery; an unavailable or mismatched read never triggers another write automatically.
+- **Decision:** Insert-only operations do not inspect dynamic Send/Stop/Cancel controls. Button discovery remains enabled only when Send after insertion is explicitly authorized, because those controls are unrelated to writing the composer and can make UIA observation time out while the visible textbox remains unchanged.
+- **Decision:** The recovery dialog is manually positioned near the lower-right of the originating Visual Studio window and clamped to that monitor's work area; it falls back to centered placement when the target rectangle is unavailable.
+- **Rationale:** The recovery action is about the chat composer, so default screen-centered placement is unnecessarily distant from the input the user is trying to repair.
+
+## 2026-12-04 - Bound recovery retry and scope UIA to the composer
+
+- **Decision:** Recovery retry is asynchronous, bounded to 15 seconds, cancellable, and guarded by an attempt identity that must still be current immediately before mutation. The recovery surface always receives a terminal result so its buttons/status can be restored.
+- **Rationale:** Per-operation UIA timeouts do not stop a System.Windows.Automation call that has already entered a poisoned STA worker. Waiting synchronously on the WinForms thread can therefore leave “Trying to insert again...” indefinitely, and a late worker result must never mutate a superseded draft.
+- **Decision:** Insertion-only retry UIA searches identify the composer input and do not traverse the dynamic results pane for Send/Stop/Cancel controls. Button discovery remains scoped to the composer ancestor only when send-state observation is explicitly required.
+- **Rationale:** Recording/transcription/insertion do not depend on the response ListView. Removing that coupling avoids blocking on a changing results tree while preserving the existing guarded send path.
+- **Alternative:** Increase UIA operation timeouts or blindly repeat the broad search; rejected because neither bounds a stuck call nor prevents stale late mutation.
+
 ## 2026-12-02 - Reconcile recreated chat observations during recovery retry
 
 - **Decision:** Recovery retry may accept a new observation epoch and revision only when the VS instance, chat window, owner process, session ID and client ID are unchanged. The fresh target is still resolved and the UIA provider rechecks the current draft and mutation boundary before writing.

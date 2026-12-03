@@ -298,6 +298,11 @@ internal static class CaptureControllerServer
                 // retained recovery: that would silently discard the user's transcript. Only the user's Copy/Dismiss resolves it.
                 bool recoveryRetained = !inserted && terminal == InputMessageKind.Failed && pillFailure == PillFailure.RecoveryPending &&
                     await insertion.RecoveryPendingAsync(request.Generation).ConfigureAwait(false);
+                if (!inserted && terminal == InputMessageKind.Failed && !recoveryRetained && pillFailure == PillFailure.RecoveryPending)
+                {
+                    pillFailure = PillFailure.WorkerFailure;
+                    trace?.Invoke("capture-recovery-not-retained generation=" + request.Generation);
+                }
                 if (request.Seal() && !recoveryRetained)
                 { terminal = InputMessageKind.Cancelled; reason = "CancelledBeforeInsertion"; await insertion.CancelAsync(request.Generation).ConfigureAwait(false); }
             }

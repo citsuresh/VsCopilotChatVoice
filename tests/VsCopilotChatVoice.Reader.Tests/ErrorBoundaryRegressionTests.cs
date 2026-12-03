@@ -76,21 +76,6 @@ internal static class ErrorBoundaryRegressionTests
                 Check(!output.ToString().Contains(sentinel) && !output.ToString().Contains("recording.wav") && !output.ToString().Contains("C:\\"),
                     "Reader diagnostics exposed exception content or paths.");
             }
-            var cancellation = extension.GetType("VsCopilotChatVoice.VisualStudio.ReaderToolWindowControl", true)!;
-            int cancels = 0, retirements = 0;
-            var notices = new List<string>();
-            Invoke(cancellation, "CancelSpeech", new Action(() => cancels++), new Action(() => retirements++), new Action<string>(notices.Add));
-            Check(cancels == 1 && retirements == 0 && notices.Single() == "Cancelled", "Ordinary cancellation changed.");
-            notices.Clear();
-            Invoke(cancellation, "CancelSpeech", new Action(() => throw new IOException(sentinel)), new Action(() => retirements++), new Action<string>(notices.Add));
-            Check(retirements == 1 && notices.Single().StartsWith("Speech cancellation failed:") && !notices[0].Contains(sentinel),
-                "Failed cancellation became a success-shaped or content-bearing notice.");
-            notices.Clear();
-            Throws<IOException>(() => Invoke(cancellation, "CancelSpeech", new Action(() => throw new IOException(sentinel)),
-                new Action(() => throw new IOException("Synthetic retirement failure.")), new Action<string>(notices.Add)));
-            Check(notices.Single().StartsWith("Speech cancellation failed:"), "Retirement failure erased the original cancellation failure notice.");
-            Throws<ArgumentException>(() => Invoke(cancellation, "CancelSpeech", new Action(() => throw new ArgumentException("Synthetic programmer failure.")),
-                new Action(() => retirements++), new Action<string>(notices.Add)));
             Type backend = extension.GetType("VsCopilotChatVoice.VisualStudio.ReaderSpeechBackend", true)!;
             var errors = new List<Exception>(); int released = 0;
             Invoke(backend, "ReleaseAfterCompletion", new Action(() => released++), new Action<Exception>(errors.Add));

@@ -1,7 +1,9 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -75,6 +77,24 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
         return await result.Task.ConfigureAwait(false);
     }
 
+    private async Task<T> InvokeAsyncOperation<T>(Func<Task<T>> operation, CancellationToken cancellation = default)
+    {
+        if (disposed) throw new ObjectDisposedException(nameof(CaptureInsertionHost));
+        if (await Task.WhenAny(ready.Task, Task.Delay(TimeSpan.FromSeconds(5), cancellation)).ConfigureAwait(false) != ready.Task)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            throw new InvalidOperationException("Insertion dispatcher startup was not acknowledged.");
+        }
+        Control control = await ready.Task.ConfigureAwait(false);
+        var result = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        control.BeginInvoke(new Action(async () =>
+        {
+            try { result.TrySetResult(await operation().ConfigureAwait(true)); }
+            catch (Exception error) { result.TrySetException(error); }
+        }));
+        return await result.Task.ConfigureAwait(false);
+    }
+
     public Task<bool> PrepareAsync(long generation, long? window, bool autoSend, CancellationToken cancellation) => InvokeAsync(() =>
     {
         var retired = new List<long>();
@@ -91,15 +111,21 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
             target => new ProviderInsertionAdapter(target, report, autoSend), new GuardedClipboardAdapter(recoveryClipboard!), surfaces!, report,
             allowBusyDraft: true, autoSend: autoSend)!;
         requests.Add(generation, coordinator);
-        coordinator.RetryInsertion = () => RetryInsertion(coordinator, hwnd);
+        coordinator.RetryInsertionAsync = retryCancellation => RetryInsertionAsync(coordinator, hwnd, retryCancellation);
         coordinator.Prepare(cancellation);
         return true;
     }, cancellation);
 
-    private RecoveryRetryResult RetryInsertion(InsertionCoordinator original, IntPtr hwnd)
+    private long retryAttempt;
+    private const int RetryDeadlineMilliseconds = 15000;
+
+    private async Task<RecoveryRetryResult> RetryInsertionAsync(InsertionCoordinator original, IntPtr hwnd, CancellationToken callerCancellation)
     {
-        report("insertion-retry");
-        RecoveryRetryResult result = original.TryAgain(
+        long attempt = Interlocked.Increment(ref retryAttempt);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(callerCancellation);
+        deadline.CancelAfter(RetryDeadlineMilliseconds);
+        bool valid = true;
+        Task<RecoveryRetryResult> work = original.TryAgainAsync(
             () =>
             {
                 BringResult brought = ForegroundAccess.BringForwardAsync(() => true, () => CaptureControllerServer.IsForegroundWindow(hwnd.ToInt64()), () => ForegroundAccess.IsMinimized(hwnd.ToInt64()),
@@ -107,17 +133,66 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
                     report, CancellationToken.None).GetAwaiter().GetResult();
                 return brought == BringResult.Brought || brought == BringResult.NotNeeded;
             },
-            CancellationToken.None);
+            deadline.Token, () => valid && attempt == Volatile.Read(ref retryAttempt) && !deadline.IsCancellationRequested);
+        Task finished = await Task.WhenAny(work, Task.Delay(RetryDeadlineMilliseconds, callerCancellation));
+        if (finished != work)
+        {
+            valid = false;
+            Interlocked.Increment(ref retryAttempt);
+            deadline.Cancel();
+            string reason = callerCancellation.IsCancellationRequested ? "RetryCancelled" : "RetryTimeout";
+            report("insertion-retry-result:" + reason);
+            return new RecoveryRetryResult(reason);
+        }
+        valid = false;
+        RecoveryRetryResult result = await work;
         report("insertion-retry-result:" + (result.Failure ?? "Inserted"));
         return result;
     }
 
-    public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsync(() =>
+    private const int AutomaticRetryAttempts = 2;
+    private const int AutomaticRetryDelayMilliseconds = 350;
+
+    public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsyncOperation(async () =>
     {
         if (!requests.TryGetValue(generation, out InsertionCoordinator? request)) throw new InvalidOperationException("The insertion request was not prepared.");
         // Bound at the start unless another window was in front then; try again now that the chat window has been brought forward.
         request.Rebind(cancellation);
-        return request.Complete(transcript, cancellation, admitMutation, phase);
+        bool inserted = request.Complete(transcript, cancellation, admitMutation, phase, presentRecovery: false);
+        if (inserted) return true;
+        bool automaticRetryEligible = request.AutomaticRetryEligible;
+        report("insertion-auto-retry-decision:eligible=" + automaticRetryEligible + ":refusal=" + request.Refusal + ":reason=" + (request.Notice?.Reason ?? "None") + ":textMayBeInDraft=" + request.Recovery.TextMayBeInDraft);
+        if (!automaticRetryEligible)
+        {
+            if (request.Recovery.TextMayBeInDraft) request.RefreshRecovery();
+            else request.DiscardSafeRecovery();
+            return false;
+        }
+
+        for (int attempt = 1; attempt <= AutomaticRetryAttempts; attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            await Task.Delay(AutomaticRetryDelayMilliseconds, cancellation).ConfigureAwait(true);
+            report("insertion-auto-retry attempt=" + attempt);
+            RecoveryRetryResult retry = await RetryInsertionAsync(request, request.Window, cancellation).ConfigureAwait(true);
+            if (retry.Failure == null)
+            {
+                if (request.ApplyAutomaticRetrySuccess()) return true;
+                break;
+            }
+            request.ApplyAutomaticRetryFailure(retry);
+        }
+        if (request.Recovery.TextMayBeInDraft)
+        {
+            report("insertion-auto-retry-disposition:RecoveryPending");
+            request.RefreshRecovery();
+        }
+        else
+        {
+            report("insertion-auto-retry-disposition:DiscardedSafeFailure");
+            request.DiscardSafeRecovery();
+        }
+        return false;
     }, cancellation);
 
     // True while any failed insertion's text is retained for the person's Copy or Dismiss decision (the controller is not stopped then).
@@ -194,7 +269,8 @@ internal sealed class ProviderInsertionAdapter : IInsertionAdapter
         provider = UiaChatProvider.Attach(desktop, new UiaRealTree(), target.Window, target.OwnerPid, target.Origin,
             // Each UIA read/write of the live VS chat takes seconds here (a whole-window inspect measured 7 to 57 s), so the
             // earlier 500 ms deadline made every insertion fail with WorkerTimeout before it could act.
-            new UiaProviderOptions(TimeSpan.FromSeconds(20), allowBusyDraft: true, allowNonEmptyDraft: true), paste: CreatePasteServices(report));
+            new UiaProviderOptions(TimeSpan.FromSeconds(20), allowBusyDraft: true, allowNonEmptyDraft: true,
+                inspectChatButtons: autoSend), paste: CreatePasteServices(report));
         // Send exists only when the user's "Send after inserting" choice was on for this recording; otherwise no sender is built
         // and nothing is authorized. Even then the helper sends at most once, only into a verified-empty composer, only when idle.
         helper = new UiaDraftHelper(provider.Observer, provider.Writers, autoSend ? new UiaProviderSendInvoker(provider) : null,
@@ -253,6 +329,18 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
 
     private sealed class RecoveryForm : Form, IOriginRecoverySurface
     {
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool GetWindowRect(IntPtr hWnd, out NativeRect rect);
+
         private readonly ExternalDraftBinding binding;
         private readonly Label status = new Label { AutoSize = true, MaximumSize = new System.Drawing.Size(420, 0) };
         // The retained transcript, shown (read-only, selectable, scrollable) before the Copy/Dismiss choice. It is the ONLY place the
@@ -268,6 +356,8 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
         private readonly Button dismiss = new Button { Text = "Dismiss transcript", AutoSize = true };
         private readonly Button retry = new Button { Text = "Try inserting again", AutoSize = true };
         private RecoveryPresentation? presentation;
+        private CancellationTokenSource? retryCancellation;
+        private bool retryRunning;
         internal RecoveryForm(ExternalDraftBinding binding, Action<string> report)
         {
             this.binding = binding;
@@ -280,9 +370,34 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             layout.Controls.Add(status); layout.Controls.Add(transcriptLabel); layout.Controls.Add(transcript);
             layout.Controls.Add(retry); layout.Controls.Add(copy); layout.Controls.Add(dismiss); Controls.Add(layout);
             ApplyAccessibility(layout);
-            retry.Click += (sender, args) =>
+            retry.Click += async (sender, args) =>
             {
-                // The retry runs on this thread and can take a few seconds (bringing Visual Studio forward, typing): say so before it starts.
+                Func<CancellationToken, Task>? runAsync = presentation?.RetryAsync;
+                if (runAsync != null)
+                {
+                    retry.Enabled = false; copy.Enabled = false; dismiss.Enabled = false;
+                    status.Text = "Trying to insert again...";
+                    Update();
+                    retryCancellation?.Cancel();
+                    retryCancellation = new CancellationTokenSource();
+                    retryRunning = true;
+                    try { await runAsync(retryCancellation.Token); }
+                    finally
+                    {
+                        retryRunning = false;
+                        retryCancellation.Dispose(); retryCancellation = null;
+                        bool inserted = presentation != null && presentation.RetryAsync == null && presentation.Retry == null &&
+                            presentation.Copy == null && presentation.Dismiss == null;
+                        if (inserted) Close();
+                        else
+                        {
+                            retry.Enabled = presentation?.RetryAsync != null || presentation?.Retry != null;
+                            copy.Enabled = presentation?.Copy != null;
+                            dismiss.Enabled = presentation?.Dismiss != null;
+                        }
+                    }
+                    return;
+                }
                 Action? run = presentation?.Retry;
                 if (run == null) return;
                 retry.Enabled = false; copy.Enabled = false; dismiss.Enabled = false;
@@ -300,7 +415,13 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             dismiss.Click += (sender, args) => presentation?.Dismiss?.Invoke();
             FormClosing += (sender, args) =>
             {
-                if (args.CloseReason == CloseReason.UserClosing) { args.Cancel = true; presentation?.Dismiss?.Invoke(); Hide(); }
+                if (args.CloseReason == CloseReason.UserClosing)
+                {
+                    args.Cancel = true;
+                    retryCancellation?.Cancel();
+                    if (!retryRunning) presentation?.Dismiss?.Invoke();
+                    Hide();
+                }
             };
             report("insertion-recovery-surface-created");
         }
@@ -356,7 +477,31 @@ internal sealed class InsertionRecoverySurfaces : IInsertionRecoverySurfaceFacto
             copy.Enabled = value.Copy != null; dismiss.Enabled = value.Dismiss != null; retry.Enabled = value.Retry != null;
             // Show the kept text before the Copy/Dismiss offer; clear it as soon as nothing is retained so it does not linger in memory.
             SetTranscript(value.View.Available ? value.View.Transcript : null);
-            if (value.View.Available) Show(); else Hide();
+            if (value.View.Available)
+            {
+                PositionNearTargetWindow();
+                Show();
+            }
+            else Hide();
+        }
+
+        private void PositionNearTargetWindow()
+        {
+            StartPosition = FormStartPosition.Manual;
+            if (binding.Window == IntPtr.Zero || !GetWindowRect(binding.Window, out NativeRect target))
+            {
+                StartPosition = FormStartPosition.CenterScreen;
+                return;
+            }
+
+            Rectangle targetBounds = Rectangle.FromLTRB(target.Left, target.Top, target.Right, target.Bottom);
+            Screen screen = Screen.FromRectangle(targetBounds);
+            Rectangle workArea = screen.WorkingArea;
+            int x = targetBounds.Right - Width - 24;
+            int y = targetBounds.Bottom - Height - 72;
+            x = Math.Max(workArea.Left + 8, Math.Min(x, workArea.Right - Width - 8));
+            y = Math.Max(workArea.Top + 8, Math.Min(y, workArea.Bottom - Height - 8));
+            Location = new Point(x, y);
         }
 
         // Separate so it can be exercised without ever showing the window.

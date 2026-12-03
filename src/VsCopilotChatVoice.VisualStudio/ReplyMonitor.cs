@@ -234,7 +234,10 @@ internal sealed class ReplyMonitor : IDisposable
                 }
                 return;
             }
-            bool initialTurn = !sawNewTurn && sawResponding && snapshot != null && snapshot.LaterTurns == 0 &&
+            // A very fast first reply can complete between monitor ticks. A fresh completion footer plus
+            // the transcript's appended question/body identities is sufficient; responding is only a hint.
+            bool initialTurn = !sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 &&
+                (sawResponding || snapshot.HasFooter) &&
                 transcript.TryBeginInitialReplyTurn(snapshot, ChatTranscriptReader.ReadLogicalIdentities(list));
             if (snapshot != null && (snapshot.LaterTurns > 0 || initialTurn))
             {
@@ -242,8 +245,9 @@ internal sealed class ReplyMonitor : IDisposable
                 EndStream("newer turn");
                 if (!sawNewTurn)
                 {
+                    tracker.BeginNewTurn();
                     log("reply monitor turn identity baseline " + (initialTurn || transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
-                    if (initialTurn) log("reply monitor first turn confirmed by appended logical question and answer identities");
+                    if (initialTurn) log("reply monitor first turn confirmed by appended logical question and answer identities" + (sawResponding ? "" : " without an observed responding state"));
                     newTurnObservedAtUtc = DateTime.UtcNow;
                     long? respondingToTurnMs = respondingObservedAtUtc.HasValue ? (long?)(newTurnObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
                     log("reply monitor new turn observed later=" + snapshot.LaterTurns + " source=" + transcript.Status +
@@ -287,12 +291,14 @@ internal sealed class ReplyMonitor : IDisposable
             if (Streamed(snapshot, responding)) { Admission("Streaming"); return; }
             ChatReplySnapshot? reply = tracker.Observe(snapshot, responding == true);
             if (reply == null) return;
-            if (!sawResponding)
+            if (!CompletedReplyAdmissionPolicy.CanDeliver(sawResponding, sawNewTurn, reply.HasNewBodyIdentity))
             {
                 Admission("RespondingUnconfirmed");
-                log("reply monitor skipped a reply that appeared without the chat responding (an older chat or a reload), chars=" + reply.Text.Length);
+                log("reply monitor skipped a reply without responding or confirmed fresh-turn evidence, chars=" + reply.Text.Length);
                 return;
             }
+            if (!sawResponding)
+                log("reply monitor accepted a completed reply after the responding state ended before observation, chars=" + reply.Text.Length);
             if (streamId != null && responding != false) { tracker.Unoffer(reply); return; }
             sawResponding = false;
             sawNewTurn = false;

@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\..\src\Shared\ChatTranscriptAnalyzer.cs" Link="Shared\ChatTranscriptAnalyzer.cs" />
+    <Compile Include="..\..\src\Shared\CompletedReplyAdmissionPolicy.cs" Link="Shared\CompletedReplyAdmissionPolicy.cs" />
     <Compile Include="..\..\src\VsCopilotChatVoice.VisualStudio\ChatTranscriptReader.cs" Link="VisualStudio\ChatTranscriptReader.cs" />
     <Compile Include="..\..\src\Shared\ReplyCompletionTracker.cs" Link="Shared\ReplyCompletionTracker.cs" />
     <Compile Include="..\..\src\Shared\ReplyBlockConverter.cs" Link="Shared\ReplyBlockConverter.cs" />

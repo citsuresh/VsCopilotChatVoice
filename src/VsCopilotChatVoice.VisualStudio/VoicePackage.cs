@@ -577,7 +577,7 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
     private void EnsureSpareSpeechWorker()
     {
         if (!VoiceRuntimeSettings.SpeakerEnabled || ReadAloudCaptureStop.IsCaptureHeld) return;
-        ReaderSpeechBackend.Prewarm(ReaderVoiceBridge.WorkerPath ?? "", Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1");
+        ReaderSpeechBackend.Prewarm(ReaderVoiceBridge.WorkerPath ?? "", NativeReaderPreview.IsSpeechSilent());
     }
 
     private void OnPlaybackTick(object sender, EventArgs args)

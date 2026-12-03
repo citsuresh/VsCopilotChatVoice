@@ -31,7 +31,8 @@ internal sealed class UiaProviderOptions
 {
     internal UiaProviderOptions(TimeSpan? operationTimeout = null, string inputName = "Ask Copilot",
         string inputIdentity = "WpfTextView", string hostAutomationId = "WpfTextViewHost", string sendButtonName = "Send",
-        IReadOnlyList<string>? busyButtonNames = null, bool allowBusyDraft = false, bool allowNonEmptyDraft = false)
+        IReadOnlyList<string>? busyButtonNames = null, bool allowBusyDraft = false, bool allowNonEmptyDraft = false,
+        bool inspectChatButtons = true)
     {
         TimeSpan timeout = operationTimeout ?? TimeSpan.FromSeconds(5);
         if (timeout < UiaStaWorker.MinimumTimeout || timeout > UiaStaWorker.MaximumTimeout)
@@ -47,6 +48,7 @@ internal sealed class UiaProviderOptions
         BusyButtonNames = busyButtonNames ?? new[] { "Stop", "Cancel" };
         AllowBusyDraft = allowBusyDraft;
         AllowNonEmptyDraft = allowNonEmptyDraft;
+        InspectChatButtons = inspectChatButtons;
     }
 
     internal static UiaProviderOptions Default { get; } = new UiaProviderOptions();
@@ -64,6 +66,7 @@ internal sealed class UiaProviderOptions
     // Off by default: paste is admitted only for an empty draft. On, the paste may APPEND to existing text, but only with the caret
     // at the very end and nothing selected, and the result must equal the old draft plus the payload exactly.
     internal bool AllowNonEmptyDraft { get; }
+    internal bool InspectChatButtons { get; }
 }
 
 // A poll-based revision: it advances whenever an observation sees different text. It cannot see an edit that was made
@@ -275,9 +278,13 @@ internal sealed class UiaChatProvider : IDisposable
         this.ownerProcessId = ownerProcessId;
         this.ownerStartTicks = ownerStartTicks;
         this.origin = origin;
-        var names = new List<string> { options.SendButtonName };
-        names.AddRange(options.BusyButtonNames);
-        buttonNames = names;
+        if (options.InspectChatButtons)
+        {
+            var names = new List<string> { options.SendButtonName };
+            names.AddRange(options.BusyButtonNames);
+            buttonNames = names;
+        }
+        else buttonNames = Array.Empty<string>();
         using (var md5 = MD5.Create())
         {
             byte[] hash = md5.ComputeHash(Encoding.UTF8.GetBytes("vcv-uia-instance:" + ownerProcessId + ":" + ownerStartTicks));
@@ -603,12 +610,12 @@ internal sealed class UiaChatProvider : IDisposable
         }
 
         readCheckpoint[4] = Environment.TickCount;
-        if (searched)
+        if (searched && options.InspectChatButtons)
         {
             DescribeButtons(find, reading, obs);
             lastResponding = obs.Responding;
         }
-        else obs.Responding = lastResponding;
+        else obs.Responding = options.InspectChatButtons ? lastResponding : null;
         obs.ForegroundWindow = desktop.ForegroundWindow();
         readCheckpoint[5] = Environment.TickCount;
         obs.Trusted = true;

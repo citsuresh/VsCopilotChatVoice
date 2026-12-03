@@ -29,19 +29,16 @@ public sealed class ReaderToolWindow : ToolWindowPane
         Caption = "Copilot Voice Reader (Preview)";
         string packageFolder = Path.GetDirectoryName(typeof(ReaderToolWindow).Assembly.Location) ?? "";
         string workerPath = Path.Combine(packageFolder, "Reader", "VsCopilotChatVoice.Reader.exe");
-        bool silent = Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1";
-        if (NativeReaderPreview.IsEnabled())
+        if (!NativeReaderPreview.IsEnabled())
+            throw new InvalidOperationException("The native Reader preview is disabled. Launch the approved Experimental instance with VSCOPILOTCHATVOICE_READER_PREVIEW=1.");
+        var view = NativeReaderPreview.Create(workerPath, NativeReaderPreview.IsSpeechSilent(), () =>
         {
-            var view = NativeReaderPreview.Create(workerPath, silent, () =>
-            {
-                ThreadHelper.ThrowIfNotOnUIThread();
-                ErrorHandler.ThrowOnFailure(((IVsWindowFrame)Frame).Hide());
-            }, OpenSettings);
-            nativeHost = CreateNativeHost(view);
-            Content = nativeHost;
-            lifecycle = new ReaderFrameLifecycle(view);
-        }
-        else Content = new ReaderToolWindowControl(workerPath, silent);
+            ThreadHelper.ThrowIfNotOnUIThread();
+            ErrorHandler.ThrowOnFailure(((IVsWindowFrame)Frame).Hide());
+        }, OpenSettings);
+        nativeHost = CreateNativeHost(view);
+        Content = nativeHost;
+        lifecycle = new ReaderFrameLifecycle(view);
     }
 
     [DllImport("user32.dll")]
@@ -65,9 +62,8 @@ public sealed class ReaderToolWindow : ToolWindowPane
         ThreadHelper.ThrowIfNotOnUIThread();
         if (disposed || nativeHost == null || displayedReply == null || Frame is not IVsWindowFrame) return;
         string folder = Path.GetDirectoryName(typeof(ReaderToolWindow).Assembly.Location) ?? "";
-        bool silent = Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1";
         var previous = nativeHost.Content as NativeReaderView;
-        var view = NativeReaderPreview.Create(Path.Combine(folder, "Reader", "VsCopilotChatVoice.Reader.exe"), silent, () =>
+        var view = NativeReaderPreview.Create(Path.Combine(folder, "Reader", "VsCopilotChatVoice.Reader.exe"), NativeReaderPreview.IsSpeechSilent(), () =>
         {
             ThreadHelper.ThrowIfNotOnUIThread();
             ErrorHandler.ThrowOnFailure(((IVsWindowFrame)Frame).Hide());
@@ -165,7 +161,7 @@ public sealed class ReaderToolWindow : ToolWindowPane
         if (retained) return;
         string folder = Path.GetDirectoryName(typeof(ReaderToolWindow).Assembly.Location) ?? "";
         var view = NativeReaderView.CreateDelivered(new ReaderSpeechBackend(Path.Combine(folder, "Reader", "VsCopilotChatVoice.Reader.exe"),
-            Environment.GetEnvironmentVariable(ReaderToolWindowControl.SilentVariable) == "1",
+            NativeReaderPreview.IsSpeechSilent(),
             () => VoiceRuntimeSettings.Speech, () => VoiceRuntimeSettings.Audio), NativeReaderPreview.PreferencePath(), reply,
             () =>
             {

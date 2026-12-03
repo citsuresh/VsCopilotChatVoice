@@ -13,6 +13,7 @@ namespace VsCopilotChatVoice.VisualStudio;
 internal static class NativeReaderPreview
 {
     internal const string GateVariable = "VSCOPILOTCHATVOICE_READER_PREVIEW";
+    internal const string SpeechSilentVariable = "VSCOPILOTCHATVOICE_SPEECH_SILENT";
     internal const string PreferenceVariable = "VSCOPILOTCHATVOICE_READER_PREFERENCE_PATH";
     internal const string SettingsRootVariable = "VSCOPILOTCHATVOICE_SETTINGS_ROOT";
     // What the Reader shows before any reply has been delivered to it.
@@ -31,13 +32,11 @@ internal static class NativeReaderPreview
 
     internal static bool IsEnabled(string[]? args = null, string? optIn = null)
     {
-#if DEBUG
         args = args ?? Environment.GetCommandLineArgs();
         return (optIn ?? FeatureGates.Value(GateVariable)) == "1" && DebugInstanceGate.IsAllowed(args);
-#else
-        return false;
-#endif
     }
+
+    internal static bool IsSpeechSilent() => Environment.GetEnvironmentVariable(SpeechSilentVariable) == "1";
 
     internal static string PreferencePath(string[]? args = null, string? optIn = null, string? overridePath = null)
     {

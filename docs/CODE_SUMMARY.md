@@ -86,16 +86,16 @@ remain independently gated and do not provide production insertion or reply deli
 approved the earlier 24-DIP group-height correction in Exp; full runtime acceptance remains separate.
 Phase 4a adapts VoiceType capture/WAV/level logic at revision7c0b6f8 with recorded permission.
 The capture project is not referenced or bundled by VSIX/Reader; no engine/model assets are copied.
-The reader retains prototype branding and a pale-yellow palette.
+The current native reader owns the Reader Tool Window presentation; the legacy Speak/Cancel sample fallback has been removed. The external worker remains the speech backend.
 Phase 2 part 1 moves its speech-free document/navigation/preference types into
 `src\Shared\ReaderDocument.cs`, compiled into Reader and VSIX. Their public names/behavior and
 standalone assembly identity remain unchanged; the speech-owning ReaderWindow/CLI stay external.
 Candidate30 adds a separate literal document path for explicitly copied text; existing paired
 reply parsing is unchanged. The package owns this manual in-memory selection/reopen/retirement,
 independent of native reply identity, catalog admission and automatic policy.
-The ungated native PoC view still uses its original sample. The 0.4.3 audited single-reply playback
-controller/typed external-worker adapter are wired only into the 0.4.8 Debug/Exp/launch-gated native
-prepared-pair view. Native frame/layout/focus/theme acceptance remains pending. The owner separates
+The native single-reply view is launch-gated for the approved Exp environment. The 0.4.3 audited single-reply
+playback controller/typed external-worker adapter are wired into the native prepared-reply view; there is no legacy
+Speak/Cancel fallback. Native frame/layout/focus/theme acceptance remains pending. The owner separates
 reply/version/operation and speech-generation lifetimes,
 dispatcher-bound selection/state, true acknowledged pause/resume and bounded event coalescing.
 It has no preference-file, scrolling, activation or focus side effects; typed dispatcher change/task
@@ -181,9 +181,8 @@ Native orchestration/retirement flows are indexed in `KEY_FLOWS.md`; current liv
 | `VsThemedStyles` | `src\VsCopilotChatVoice.VisualStudio\VsThemedStyles.cs` | Self-contained XAML styles (Button, IconButton, VersionChoice, RadioButton, CheckBox, ComboBox, ComboBoxItem, Slider) driven only by `EnvironmentColors` brush keys; disabled controls dim by opacity; selected/hover/pressed states use an accent `MainWindowActiveDefaultBorder` border (the HoverActive/Down fills are light plates in dark themes, remapped in `Parse`). Used by SettingsView and NativeReaderView; the accent (checkbox, slider, selected Concise/Detailed segment, text highlight) is `MainWindowActiveDefaultBorder`; no dependency on VS-internal themed-dialog styles. |
 | `SpeechPreview` | `src\VsCopilotChatVoice.VisualStudio\SpeechPreview.cs` | Settings Preview helper: sends options plus text and waits for the worker's Completed/Faulted (or cancel/timeout) so the host is not torn down at the options acknowledgement. |
 
-| `ReaderToolWindow` | `src\VsCopilotChatVoice.VisualStudio\ReaderToolWindow.cs` | Same float-first ToolWindowPane registration; old PoC unchanged, gated native view inside a stable non-focusable WPF host captured by VS. Stops/fences child replacement, retains the same reply's view/position, exposes the current native child for hiding and owns frame notifications/sink/view disposal. VS manages geometry. |
-| `ReaderToolWindowControl` | `src\VsCopilotChatVoice.VisualStudio\ReaderToolWindowControl.cs` | Code-built WPF: Speak/Cancel, status, sample reply, VS-themed word highlight, lazy worker launch, UI-thread generation guard. No speech in-process. |
-| `NativeReaderPreview` | `src\VsCopilotChatVoice.VisualStudio\NativeReaderPreview.cs` | Strict Debug/Exp/environment gate, labelled five-section paired fixture, gated isolated preference override and repo-standard FileAndForget observation. No reply feed or automatic speech. |
+| `ReaderToolWindow` | `src\VsCopilotChatVoice.VisualStudio\ReaderToolWindow.cs` | Native-only float-first ToolWindowPane registration inside a stable non-focusable WPF host captured by VS. Stops/fences child replacement, retains the same reply's view/position, exposes the current native child for hiding and owns frame notifications/sink/view disposal. VS manages geometry. Disabled preview configuration fails explicitly; no legacy fallback. |
+| `NativeReaderPreview` | `src\VsCopilotChatVoice.VisualStudio\NativeReaderPreview.cs` | Exp/main-instance environment gate, isolated preference override and repo-standard FileAndForget observation for the native reader. No legacy sample view, reply feed or automatic speech. |
 | `NativeReplyPlayback` | `src\VsCopilotChatVoice.VisualStudio\NativeReplyPlayback.cs` | Native shared-policy adapter over canonical supplied replies and external controller speech. Retains detached pending-Stop ownership; retirement first disconnects dispatcher-owned policy/view callbacks without acknowledging worker exit, then independently awaits verified current/previous view retirement. No authoritative native completion source. |
 | `NativeReaderView` | `src\VsCopilotChatVoice.VisualStudio\NativeReaderView.cs` | Owning-dispatcher presentation over the audited owner; shared documents/navigation/preferences, native accessible transport/version/Follow, exact word seek, focused-text keyboard scope, wrapping and dynamic VS/system/High Contrast resources. Copied replies use literal Detailed text and an unverified-source/completion label. No speech ownership or visibility-disposal coupling. |
 | `CopiedReply` | `src\VsCopilotChatVoice.VisualStudio\CopiedReply.cs` | One explicit injected clipboard read; bounded Unicode/control/line validation and immutable in-memory Detailed-only paragraph conversion. Manual metadata, no fabricated conversation identity, clipboard monitor/writer or persistence. |

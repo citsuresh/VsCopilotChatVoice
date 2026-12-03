@@ -40,6 +40,7 @@
     <Compile Include="..\Shared\SpeechCapabilityQuery.cs" Link="Shared\SpeechCapabilityQuery.cs" />
     <Compile Include="..\Shared\ReaderDocument.cs" Link="Shared\ReaderDocument.cs" />
     <Compile Include="..\Shared\ChatTranscriptAnalyzer.cs" Link="Shared\ChatTranscriptAnalyzer.cs" />
+    <Compile Include="..\Shared\CompletedReplyAdmissionPolicy.cs" Link="Shared\CompletedReplyAdmissionPolicy.cs" />
     <Compile Include="..\Shared\ReplyCompletionTracker.cs" Link="Shared\ReplyCompletionTracker.cs" />
     <Compile Include="..\Shared\ReplyBlockConverter.cs" Link="Shared\ReplyBlockConverter.cs" />
     <Compile Include="..\Shared\ReplyStream.cs" Link="Shared\ReplyStream.cs" />

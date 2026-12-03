@@ -30,6 +30,7 @@ internal static class ChatMonitorRegressionTests
             TranscriptInsertions();
             TranscriptDiagnostics();
             Tracker();
+            CompletedReplyAdmission();
             assertions += ChatTranscriptReaderRegressionTests.Verify();
             Console.WriteLine("PASS: " + assertions + " chat monitor assertions; pure logic and offscreen WPF peers, no live chat or speech.");
             return 0;
@@ -208,6 +209,8 @@ internal static class ChatMonitorRegressionTests
             "The first reply fabricated freshness or lost its preceding question/header identities.");
         Check(buffer.TryBeginInitialReplyTurn(reply, ids) && reply.HasNewBodyIdentity,
             "A newly appended question/answer after a headerless startup baseline could not begin the first turn.");
+        Check(reply.HasFooter && CompletedReplyAdmissionPolicy.CanDeliver(false, true, reply.HasNewBodyIdentity),
+            "A completed first reply with fresh identities was not eligible when responding was missed.");
         Check(!buffer.TryBeginInitialReplyTurn(reply, ids), "The initial-turn path armed the same turn twice.");
         var tracker = new ReplyCompletionTracker(3);
         tracker.Baseline(null);
@@ -388,6 +391,14 @@ internal static class ChatMonitorRegressionTests
     private static ChatReplySnapshot Reply(string text, bool footer = true, int later = 0) =>
         new ChatReplySnapshot { Text = text, HasFooter = footer, LaterTurns = later, BodyCount = 1 };
 
+    private static void CompletedReplyAdmission()
+    {
+        Check(CompletedReplyAdmissionPolicy.CanDeliver(true, false, false), "An observed responding state did not permit completion delivery.");
+        Check(CompletedReplyAdmissionPolicy.CanDeliver(false, true, true), "A confirmed fresh turn did not permit a fast completed reply.");
+        Check(!CompletedReplyAdmissionPolicy.CanDeliver(false, true, false), "A turn without a fresh assistant body was delivered.");
+        Check(!CompletedReplyAdmissionPolicy.CanDeliver(false, false, true), "A fresh body without a confirmed new turn was delivered.");
+    }
+
     private static void Tracker()
     {
         var tracker = new ReplyCompletionTracker();
@@ -398,6 +409,11 @@ internal static class ChatMonitorRegressionTests
         ChatReplySnapshot fresh = Reply("A new answer.");
         Check(tracker.Observe(fresh, false) == null, "A reply was offered on its first look.");
         Check(tracker.Observe(fresh, false) == fresh, "A stable finished reply was not offered on its second look.");
+        tracker.Baseline(existing);
+        tracker.BeginNewTurn();
+        ChatReplySnapshot identicalFastReply = Reply(existing.Text);
+        Check(tracker.Observe(identicalFastReply, false) == null && tracker.Observe(identicalFastReply, false) == identicalFastReply,
+            "An identical completed reply from a confirmed fast new turn was suppressed as the startup baseline.");
         for (int i = 0; i < 5; i++) Check(tracker.Observe(fresh, false) == null, "A reply was offered twice.");
 
         // Busy, unfinished or changing text restarts the count.

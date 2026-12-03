@@ -21,6 +21,7 @@ internal static class InputCommitRegressionTests
         internal CommitOrigin StateOrigin;
         internal long Revision = 5;
         internal DraftInsertStatus InsertStatus = DraftInsertStatus.Inserted;
+        internal bool InsertMutationAttempted;
         internal bool InsertThrows, InsertNull, VerifyThrows, SendThrows;
         internal bool? Verify = true;
         internal SendStatus Send = SendStatus.Accepted;
@@ -43,7 +44,7 @@ internal static class InputCommitRegressionTests
             Expected.Add(expectedRevision);
             if (InsertThrows) throw new InvalidOperationException("Synthetic insert failure.");
             if (InsertNull) return null;
-            if (InsertStatus != DraftInsertStatus.Inserted) return new DraftInsertResult(InsertStatus);
+            if (InsertStatus != DraftInsertStatus.Inserted) return new DraftInsertResult(InsertStatus, mutationAttempted: InsertMutationAttempted);
             Inserted.Add(text);
             Revision++;
             HasText = true;
@@ -210,6 +211,13 @@ internal static class InputCommitRegressionTests
             Check(d.Outcome == CommitOutcome.Recovery && d.Reason == status.Item2 && d.HasRecovery && f.Target.Sends == 0 &&
                 f.Target.Verifies == 0 && f.Clipboard.Calls == 0, "Insert " + status.Item1 + " was not a recovery without send.");
         }
+
+        f = new Fix();
+        f.Target.InsertStatus = DraftInsertStatus.Failed;
+        f.Target.InsertMutationAttempted = true;
+        d = f.Policy.Commit(f.Req());
+        Check(d.Outcome == CommitOutcome.Recovery && d.Reason == "InsertUncertain" && d.TextMayBeInDraft &&
+            f.Target.Appends == 1, "A failed append after mutation was treated as safe to retry.");
 
         f = new Fix();
         f.Target.InsertThrows = true;

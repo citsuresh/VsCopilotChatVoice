@@ -81,14 +81,8 @@ internal sealed class UiaRealTree : IUiaScopedTree
         Condition inputCondition = new AndCondition(
             new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit),
             new PropertyCondition(AutomationElement.NameProperty, inputName));
-        Condition any = inputCondition;
-        if (buttonConditions.Count == 1) any = new OrCondition(inputCondition, buttonConditions[0]);
-        else if (buttonConditions.Count > 1)
-        {
-            var all = new List<Condition> { inputCondition };
-            all.AddRange(buttonConditions);
-            any = new OrCondition(all.ToArray());
-        }
+        // Bind to the composer first. Searching the entire Visual Studio window for Stop/Cancel/Send
+        // traverses the virtualized Copilot results list while it is changing and is not needed to identify the input.
 
         AutomationElementCollection? found = null;
         bool scoped = false;
@@ -96,7 +90,7 @@ internal sealed class UiaRealTree : IUiaScopedTree
         {
             try
             {
-                found = panelScope.FindAll(TreeScope.Descendants, any);
+                found = panelScope.FindAll(TreeScope.Descendants, inputCondition);
                 scoped = HasEdit(found);
             }
             catch (Exception ex) when (ex is ElementNotAvailableException || ex is InvalidOperationException) { found = null; scoped = false; }
@@ -104,7 +98,7 @@ internal sealed class UiaRealTree : IUiaScopedTree
         }
         if (found == null)
         {
-            try { found = root.FindAll(TreeScope.Descendants, any); }
+            try { found = root.FindAll(TreeScope.Descendants, inputCondition); }
             catch (ElementNotAvailableException) { throw new UiaElementStaleException(); }
         }
 
@@ -158,7 +152,7 @@ internal sealed class UiaRealTree : IUiaScopedTree
             for (int depth = 0; ancestor != null && depth < 20; depth++, ancestor = walker.GetParent(ancestor))
             {
                 if (ancestor.FindFirst(TreeScope.Descendants, send) == null) continue;
-                AutomationElement scope = walker.GetParent(ancestor) ?? ancestor;
+                AutomationElement scope = ancestor;
                 var scoped = new List<IUiaElement>();
                 foreach (AutomationElement button in scope.FindAll(TreeScope.Descendants, anyButton)) scoped.Add(new UiaRealElement(button));
                 panel = scope;

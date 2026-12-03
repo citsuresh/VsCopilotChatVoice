@@ -44,6 +44,16 @@ namespace VsCopilotChatVoice.Monitor
             stable = 0;
         }
 
+        // Starts a new confirmed turn. This is needed when a complete fast turn is observed in one snapshot,
+        // so an identical answer is distinct from the startup baseline even without LaterTurns > 0 being observed.
+        internal void BeginNewTurn()
+        {
+            offered = null;
+            beforeOffer = null;
+            candidate = null;
+            stable = 0;
+        }
+
         // Returns the reply to deliver, or null. busy = the chat is still responding (or its state is unknown).
         internal ChatReplySnapshot? Observe(ChatReplySnapshot? current, bool busy)
         {

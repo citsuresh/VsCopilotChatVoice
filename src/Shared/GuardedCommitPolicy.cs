@@ -99,21 +99,25 @@ internal enum DraftInsertStatus { Inserted, RevisionMismatch, Busy, Unreachable,
 
 internal sealed class DraftInsertResult
 {
-    internal DraftInsertResult(DraftInsertStatus status, long newRevision = 0)
+    internal DraftInsertResult(DraftInsertStatus status, long newRevision = 0, bool mutationAttempted = false)
     {
         Status = status;
         NewRevision = newRevision;
+        MutationAttempted = mutationAttempted;
     }
 
     internal DraftInsertStatus Status { get; }
     internal long NewRevision { get; }
+    // True when the append operation reached the mutation boundary, even if its status was not successful.
+    internal bool MutationAttempted { get; }
 }
 
 internal enum SendStatus { Accepted, Rejected, Uncertain }
 
 // A guarded target must append only when the draft revision still equals expectedRevision. No native atomic
 // implementation exists yet, so production code must supply none until one is proven.
-// AppendText contract: the results Failed, Busy, RevisionMismatch and Unreachable assert that nothing was inserted.
+// AppendText reports MutationAttempted when the operation reached the mutation boundary. A failed result with that
+// flag set is uncertain and must not be retried. A failed result without it is a confirmed pre-write failure.
 // An implementation that cannot be sure must throw or return null; the policy then treats the text as possibly in the
 // draft and never retries it. An Inspect that throws is treated as an unreachable chat.
 internal interface ICommitTarget
@@ -351,6 +355,8 @@ internal sealed class GuardedCommitPolicy
         try { inserted = target.AppendText(request.Origin, request.DraftRevision, text); }
         catch (Exception) { return Retain(request, text, "InsertUncertain"); }
         if (inserted == null) return Retain(request, text, "InsertUncertain");
+        if (inserted.Status != DraftInsertStatus.Inserted && inserted.MutationAttempted)
+            return Retain(request, text, "InsertUncertain");
         switch (inserted.Status)
         {
             case DraftInsertStatus.Inserted: break;

@@ -569,6 +569,39 @@ internal static class InputInsertionCoordinatorRegressionTests
         }
     }
 
+    private static void AsyncRetryCases()
+    {
+        using (var world = new World())
+        {
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.RetryInsertionAsync = cancellation => Task.FromResult(new RecoveryRetryResult("RetryCancelled"));
+            world.Coordinator.Prepare(CancellationToken.None);
+            Check(!world.Coordinator.Complete(Payload, CancellationToken.None) && world.Coordinator.Recovery.Available,
+                "The async retry fixture did not retain recovery.");
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            Task retry = world.Surfaces.Last!.Last!.RetryAsync!(CancellationToken.None);
+            retry.GetAwaiter().GetResult();
+            Check(world.Rig.Input.Text.Length == 0 && world.Coordinator.Recovery.Available &&
+                world.Surfaces.Last.Last!.RetryAsync != null && world.Surfaces.Last.Last.Copy != null &&
+                world.Surfaces.Last.Last.Dismiss != null,
+                "A superseded async retry inserted late or failed to restore recovery actions.");
+        }
+
+        using (var world = new World())
+        {
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Busy;
+            world.Coordinator.RetryInsertionAsync = cancellation => Task.FromResult(world.Coordinator.TryAgain(() => true, cancellation));
+            world.Coordinator.Prepare(CancellationToken.None);
+            world.Coordinator.Complete(Payload, CancellationToken.None);
+            world.PasteClipboard.Status = UiaClipboardSaveStatus.Saved;
+            world.Surfaces.Last!.Last!.RetryAsync!(CancellationToken.None).GetAwaiter().GetResult();
+            Check(world.Rig.Input.Text == Payload && !world.Coordinator.Recovery.Available &&
+                world.Surfaces.Last.Last!.RetryAsync == null && world.Surfaces.Last.Last.Copy == null &&
+                world.Surfaces.Last.Last.Dismiss == null,
+                "A successful async retry did not insert once or clear recovery actions.");
+        }
+    }
+
     private static void CoordinatorCases()
     {
         using (var world = new World())
@@ -850,7 +883,7 @@ internal static class InputInsertionCoordinatorRegressionTests
     {
         // The recovery-retention case runs first and alone: its assertions do not depend on the fake pill log, so it stays
         // meaningful even when the fake pill pipe fails (a pre-existing PipeFailed seen in the "success" case of 0.5.45).
-        try { CoordinatorCases(); RetryCases(); RebindCases(); FocusRetryCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
+        try { CoordinatorCases(); RetryCases(); AsyncRetryCases(); RebindCases(); FocusRetryCases(); BusyInsertCases(); ExistingDraftCases(); AutoSendCases(); FocusCases(); CaptureCases(new[] { "cancel-with-recovery", "autosend-start" }); CaptureCases(); Isolation(); }
         catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
         Console.WriteLine("PASS: gated insertion coordinator, focus and capture lifecycle, " + assertions + " assertions (fake effects only; no Send or live actions).");
         return 0;

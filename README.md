@@ -33,6 +33,22 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 - The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
 - Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
+## 0.5.116 fix - other-application audio during Reader pause (uncommitted)
+
+- Reported: with Other audio set to duck or suppress, other apps stayed ducked/muted while the Reader was paused. Cause (from source, not reproduced live): the audio-policy scope was released only on completion (after the 2 s grace), fault, cancel or dispose; `ReaderSpeechBackend.Session.PauseAsync/ResumeAsync` only forwarded to the speech worker.
+- Now an acknowledged pause restores other apps' audio, and an acknowledged resume ducks/mutes them again using their current volumes (so a volume you changed while paused is kept). An unacknowledged, cancelled or faulted pause/resume changes no audio. A failed restore/re-apply is written to the activity log (type and HRESULT only) and does not turn an acknowledged pause/resume into a failure. Speech, capture and the worker stay external.
+- Independently rerun offline on 2026-12-07: `--error-boundaries-probe <VisualStudio.dll>` 27 assertions (new `ApplyAfterAcknowledgementAsync` cases), `--reader-playback-probe` 247, `--playback-driver-probe` 320. Seven additional actual-DLL Session fixture checks confirm pause disposes/clears its scope, resume creates a fresh scope, and another pause releases it. That fixture supplies acknowledged host states with Other audio Off; it does not exercise a live state-change acknowledgement or Windows volume restoration. Existing build output `bin\0.5.116-audio-pause` was tested without rebuilding; the published `bin\0.5.116` folder is untouched. Real duck/suppress restoration still needs a manual check in Exp (play, pause, confirm other audio returns, resume, confirm it ducks again).
+
+## Code graph refresh (2026-12-07)
+
+- Rebuilt the registered solution graph and dependency registry through GraphTools: 13,075 nodes, 49,051 edges, 116.8 seconds. Symbol queries still fail with `An item with the same key has already been added. Key: VsCopilotChatVoice.Pill.PillState`; rebuilding did not resolve the duplicate-ID query failure. Use the documented source-search fallback; no toolkit changes were made.
+
+## 0.5.116 diagnostic - capture-generation correlation (uncommitted)
+
+- Insertion logs now join to capture logs without content. `CaptureInsertionHost.PrepareAsync` writes `insertion-request gen=<capture generation> request=<GUID> autoSend=<bool>`, and `CompleteAsync` writes `insertion-payload gen=<generation> chars=<transcript length>`. No transcript text, draft text or draft fingerprint is logged. Existing `insertion-*` line formats are unchanged.
+- Build check: the solution builds with Debug into `bin\0.5.116-correlation` (VSIX `VsCopilotChatVoice.0.5.116.vsix`, `DeployExtension=false`); the published `bin\0.5.116` folder was not touched.
+- Passing probes: `--input-commit-probe` (204), `--input-helper-probe` (81), `--input-clipboard-probe` (43), `--input-surface-probe` (41), `--input-insertion-adapter-probe` (635). `--input-insertion-coordinator-probe` FAILS while the installed controller and PillHost are running (`PipeFailed`, "Controller published wrong insertion"); it has not been shown to pass in this state. The new lines run only through the live capture path, so they are not exercised offline.
+
 ## 0.5.106 candidate - per-section receipt timestamps
 
 - Receipt timestamps move out of the header and appear immediately above each received section in 11-DIP italic text. The installed extension version remains in the header. Each timestamp shows local date/time to seconds and UTC offset; it records local section acceptance, not server generation or speech playback. Sections accepted together share a timestamp. Waiting/prepared content does not invent timestamps.

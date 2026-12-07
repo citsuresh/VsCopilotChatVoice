@@ -187,8 +187,14 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
                 throw;
             }
         }
-        public Task<bool> PauseAsync(long generation, CancellationToken cancellation) => host.PauseAsync(generation, cancellation);
-        public Task<bool> ResumeAsync(long generation, CancellationToken cancellation) => host.ResumeAsync(generation, cancellation);
+        // Other applications get their audio back while the Reader is paused and are ducked or muted again on resume. Only an acknowledged
+        // state change moves the audio; an unacknowledged pause or resume leaves it as it was.
+        public Task<bool> PauseAsync(long generation, CancellationToken cancellation) =>
+            ApplyAfterAcknowledgementAsync(() => host.PauseAsync(generation, cancellation), () => ReleaseAudio(), ReportPauseAudioError);
+        public Task<bool> ResumeAsync(long generation, CancellationToken cancellation) =>
+            ApplyAfterAcknowledgementAsync(() => host.ResumeAsync(generation, cancellation), BeginOrKeepAudio, ReportPauseAudioError);
+        private static void ReportPauseAudioError(Exception error) => Microsoft.VisualStudio.Shell.ActivityLog.LogError(
+            nameof(VsCopilotChatVoice), "Reader audio change on pause or resume failed: " + error.GetType().FullName + " (" + error.HResult + ").");
         public async Task<bool> CancelAsync()
         {
             try
@@ -244,5 +250,14 @@ internal sealed class ReaderSpeechBackend : IReaderSpeechBackend
     {
         try { release(); }
         catch (Exception error) { reportError(error); }
+    }
+
+    // Runs the audio change only after the worker acknowledged the pause or resume. A failed audio change is reported and never turns an
+    // acknowledged pause/resume into a failure; a cancelled or faulted acknowledgement propagates and changes no audio.
+    internal static async Task<bool> ApplyAfterAcknowledgementAsync(Func<Task<bool>> acknowledge, Action apply, Action<Exception> reportError)
+    {
+        bool acknowledged = await acknowledge().ConfigureAwait(false);
+        if (acknowledged) ReleaseAfterCompletion(apply, reportError);
+        return acknowledged;
     }
 }

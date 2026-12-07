@@ -107,7 +107,10 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
         foreach (long key in retired) requests.Remove(key);
         IntPtr hwnd = window.HasValue ? new IntPtr(window.Value) : IntPtr.Zero;
         var resolver = new MetadataInsertionResolver(report);
-        InsertionCoordinator coordinator = InsertionCoordinator.Create("1", "1", Guid.NewGuid(), hwnd, owner, resolver,
+        Guid requestId = Guid.NewGuid();
+        // Content-free correlation: maps the capture generation to this insertion request so both logs can be joined.
+        report("insertion-request gen=" + generation + " request=" + requestId.ToString("N") + " autoSend=" + autoSend);
+        InsertionCoordinator coordinator = InsertionCoordinator.Create("1", "1", requestId, hwnd, owner, resolver,
             target => new ProviderInsertionAdapter(target, report, autoSend), new GuardedClipboardAdapter(recoveryClipboard!), surfaces!, report,
             allowBusyDraft: true, autoSend: autoSend)!;
         requests.Add(generation, coordinator);
@@ -156,6 +159,8 @@ internal sealed class CaptureInsertionHost : ICaptureInsertion, IDisposable
     public Task<bool> CompleteAsync(long generation, string transcript, CancellationToken cancellation, Func<bool> admitMutation, Action<string>? phase = null) => InvokeAsyncOperation(async () =>
     {
         if (!requests.TryGetValue(generation, out InsertionCoordinator? request)) throw new InvalidOperationException("The insertion request was not prepared.");
+        // Content-free: the transcript length only, so a failed insertion can be matched to its capture without logging text.
+        report("insertion-payload gen=" + generation + " chars=" + transcript.Length);
         // Bound at the start unless another window was in front then; try again now that the chat window has been brought forward.
         request.Rebind(cancellation);
         bool inserted = request.Complete(transcript, cancellation, admitMutation, phase, presentRecovery: false);

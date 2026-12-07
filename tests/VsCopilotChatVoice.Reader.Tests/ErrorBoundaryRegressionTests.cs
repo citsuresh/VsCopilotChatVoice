@@ -85,6 +85,20 @@ internal static class ErrorBoundaryRegressionTests
             Check(errors.Count == 1 && ReferenceEquals(errors[0], releaseFailure), "Deferred audio restoration failure was swallowed.");
             Throws<InvalidOperationException>(() => Invoke(backend, "ReleaseAfterCompletion", new Action(() => throw releaseFailure),
                 new Action<Exception>(_ => throw new InvalidOperationException("Synthetic reporting failure."))));
+            // Pause/resume move other-application audio only after an acknowledged state change.
+            int applied = 0; errors.Clear();
+            bool Acknowledge(System.Threading.Tasks.Task<bool> ack, Action apply) =>
+                ((System.Threading.Tasks.Task<bool>)Invoke(backend, "ApplyAfterAcknowledgementAsync",
+                    new Func<System.Threading.Tasks.Task<bool>>(() => ack), apply, new Action<Exception>(errors.Add))!).GetAwaiter().GetResult();
+            Check(Acknowledge(System.Threading.Tasks.Task.FromResult(true), () => applied++) && applied == 1 && errors.Count == 0,
+                "An acknowledged pause/resume did not change other-application audio exactly once.");
+            Check(!Acknowledge(System.Threading.Tasks.Task.FromResult(false), () => applied++) && applied == 1,
+                "An unacknowledged pause/resume changed other-application audio.");
+            Check(Acknowledge(System.Threading.Tasks.Task.FromResult(true), () => throw releaseFailure) && errors.Count == 1 && ReferenceEquals(errors[0], releaseFailure),
+                "A failed pause/resume audio change was hidden or failed the acknowledged state change.");
+            Throws<IOException>(() => Acknowledge(System.Threading.Tasks.Task.FromException<bool>(new IOException("Synthetic worker failure.")), () => applied++));
+            Throws<OperationCanceledException>(() => Acknowledge(System.Threading.Tasks.Task.FromCanceled<bool>(new System.Threading.CancellationToken(true)), () => applied++));
+            Check(applied == 1, "A faulted or cancelled pause/resume acknowledgement changed other-application audio.");
             Console.WriteLine("PASS: " + assertions + " error boundary assertions."); return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL: error boundaries after " + assertions + " assertions: " + error.GetType().Name); return 1; }

@@ -204,7 +204,9 @@ internal sealed class ReplyMonitor : IDisposable
                 " logical=" + (list is ItemsControl control ? control.Items.Count : -1) +
                 " rawBodies=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer)) +
                 " rawTools=" + items.Count(item => item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) +
-                " rawFooters=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.LikeButton)) + " " + transcript.RecoveryDetail +
+                " rawFooters=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.LikeButton)) +
+                " pendingVisible=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.PendingVisibleMarker)) +
+                " pendingHidden=" + items.Count(item => item.Markers.Contains(ChatTranscriptAnalyzer.PendingHiddenMarker)) + " " + transcript.RecoveryDetail +
                 " extraction=" + extraction + " responding=" + (responding.HasValue ? responding.Value.ToString() : "Unknown") + " baseline=" + needBaseline + " saw=" + sawResponding +
                 " stream=" + (streamId != null) + " mismatch=" + streamMismatch + " failed=" + streamFailed + " sent=" + streamSent.Count;
             if (summary != lastSummary) { lastSummary = summary; log("reply monitor sees " + summary); }

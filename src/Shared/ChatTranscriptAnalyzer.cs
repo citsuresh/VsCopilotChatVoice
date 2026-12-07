@@ -32,6 +32,35 @@ namespace VsCopilotChatVoice.Monitor
         MissingOverlapIdentity, OverlapMismatch, DuplicateIdentity, NoIdentities, LimitExceeded, UnclassifiedRecovery
     }
 
+    // Remembers prompts the user typed during a reply. Such a row shows the Pending label for about a second and has no author header; when
+    // the chat accepts it, the row is replaced by a new item, so the item identity alone does not survive. The exact text is kept too and is
+    // matched only against headerless rows inside an open assistant turn.
+    internal sealed class PendingPromptMemory
+    {
+        private const int MaxEntries = 512;
+        private readonly HashSet<object> identities = new HashSet<object>(new ReferenceComparer());
+        private readonly HashSet<string> texts = new HashSet<string>(StringComparer.Ordinal);
+
+        private sealed class ReferenceComparer : IEqualityComparer<object>
+        {
+            bool IEqualityComparer<object>.Equals(object? x, object? y) => ReferenceEquals(x, y);
+            int IEqualityComparer<object>.GetHashCode(object value) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(value);
+        }
+
+        internal int Count => identities.Count + texts.Count;
+        internal void Clear() { identities.Clear(); texts.Clear(); }
+
+        internal void Remember(ChatItemInfo item)
+        {
+            if (identities.Count >= MaxEntries || texts.Count >= MaxEntries) Clear();
+            if (item.Identity != null) identities.Add(item.Identity);
+            if (item.Name.Length != 0 && item.Name.Length <= ChatTranscriptBuffer.MaxChars) texts.Add(item.Name);
+        }
+
+        internal bool Knows(ChatItemInfo item, bool inAssistantTurn) =>
+            (item.Identity != null && identities.Contains(item.Identity)) || (inAssistantTurn && texts.Contains(item.Name));
+    }
+
     // Retains a known turn's disappearing prefix only when the exposed rows overlap by item identity, never by reply text.
     internal sealed class ChatTranscriptBuffer
     {
@@ -42,6 +71,8 @@ namespace VsCopilotChatVoice.Monitor
         private object[]? turnBaseline;
         private object[]? startupBaseline;
         private DateTime? unavailableSince;
+        // Rows seen pending (the user's own prompts typed during a reply), kept by reference for the life of the transcript.
+        private readonly PendingPromptMemory userRows = new PendingPromptMemory();
 
         internal ChatTranscriptStatus Status { get; private set; } = ChatTranscriptStatus.Unavailable;
         internal string RecoveryDetail { get; private set; } = string.Empty;
@@ -49,6 +80,7 @@ namespace VsCopilotChatVoice.Monitor
         internal void Reset()
         {
             retained.Clear();
+            userRows.Clear();
             turnBaseline = null;
             startupBaseline = null;
             unavailableSince = null;
@@ -120,7 +152,8 @@ namespace VsCopilotChatVoice.Monitor
             if (items == null) throw new ArgumentNullException(nameof(items));
             int cached = retained.Count, anchor = -1, overlap = 0, matched = 0;
             string identities = IdentitySummary(items);
-            ChatReplySnapshot? snapshot = ChatTranscriptAnalyzer.LastReply(items);
+            
+            ChatReplySnapshot? snapshot = ChatTranscriptAnalyzer.LastReply(items, userRows);
             var combined = new List<ChatItemInfo>();
             Status = snapshot == null ? ChatTranscriptStatus.Unavailable : ChatTranscriptStatus.Current;
             ChatTranscriptRecovery reason = ChatTranscriptRecovery.Current;
@@ -178,7 +211,7 @@ namespace VsCopilotChatVoice.Monitor
                 else
                 {
                     retained = combined;
-                    if (snapshot == null) snapshot = ChatTranscriptAnalyzer.LastReply(combined);
+                    if (snapshot == null) snapshot = ChatTranscriptAnalyzer.LastReply(combined, userRows);
                     if (snapshot == null) reason = ChatTranscriptRecovery.UnclassifiedRecovery;
                     // A row can be cached before its body marker is realized. Compare with the frozen turn baseline, not the previous poll.
                     else snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot);
@@ -236,8 +269,12 @@ namespace VsCopilotChatVoice.Monitor
         internal const string BodyViewer = "PART_FlowScrollViewer";
         internal const string AssistantHeader = "GitHub Copilot";
         private const string RestoreHeader = "Restore Checkpoint";
-        private const string PendingLabel = "Pending";
-        private const string UndoPendingLabel = "Undo latest pending message";
+        // Every message row carries a hidden "Pending" label. The reader adds this marker only while that label is on screen, which is
+        // the short moment (about a second) a prompt typed during a reply is shown as pending. That row is the user's prompt: it has no
+        // author header and, once the label is gone, nothing else tells it apart from reply text, so its identity is remembered.
+        internal const string PendingVisibleMarker = "PendingVisible";
+        // The same label found but not on screen (every row normally). Only counted in the diagnostic log line; it changes no decision.
+        internal const string PendingHiddenMarker = "PendingHidden";
         private static readonly Regex CostFooter = new Regex(
             @"^The response (used the .+ model\. The response )?cost [\d.]+ credits?\.?$|^The response used the .+ model\.?$", RegexOptions.CultureInvariant);
 
@@ -247,15 +284,13 @@ namespace VsCopilotChatVoice.Monitor
             !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
             !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") && !CostFooter.IsMatch(item.Name);
 
-        private static bool IsPendingUserHeader(ChatItemInfo item) =>
-            !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
-            !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") &&
-            (string.Equals(item.Name, PendingLabel, StringComparison.OrdinalIgnoreCase) ||
-                item.Name.IndexOf(UndoPendingLabel, StringComparison.OrdinalIgnoreCase) >= 0);
-
-        internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items)
+        // userRows: prompts already seen pending (identity and text). Rows seen pending now are added to it, so the caller keeps it between looks.
+        internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items, PendingPromptMemory? userRows = null)
         {
             if (items == null) throw new ArgumentNullException(nameof(items));
+            if (userRows != null)
+                foreach (ChatItemInfo pending in items)
+                    if (pending.Markers.Contains(PendingVisibleMarker)) userRows.Remember(pending);
             var roles = new List<(Role Role, int Turn, string Name, object? Identity)>();
             var userHeaders = new HashSet<string>(StringComparer.Ordinal);
             string? turnRole = null;
@@ -265,16 +300,12 @@ namespace VsCopilotChatVoice.Monitor
                 string name = item.Name;
                 if (item.Markers.Contains(LikeButton)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
                 else if (item.Markers.Contains(BodyViewer))
-                    roles.Add((turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name, item.Identity));
+                {
+                    bool prompt = item.Markers.Contains(PendingVisibleMarker) || (userRows != null && userRows.Knows(item, turnRole == "Assistant"));
+                    roles.Add((prompt ? Role.User : turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name, item.Identity));
+                }
                 else if (item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) roles.Add((Role.Tool, turn, name, item.Identity));
                 else if (name.Length <= 200 && CostFooter.IsMatch(name)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
-                else if (turnRole == "Assistant" && IsPendingUserHeader(item))
-                {
-                    // A queued prompt has no author header; its Pending label starts a distinct user turn.
-                    turn++;
-                    roles.Add((Role.Header, turn, name, item.Identity));
-                    turnRole = "User";
-                }
                 else if (IsHeaderCandidate(item) &&
                     (turnRole != "Assistant" || name == AssistantHeader || name == RestoreHeader || userHeaders.Contains(name)))
                 {

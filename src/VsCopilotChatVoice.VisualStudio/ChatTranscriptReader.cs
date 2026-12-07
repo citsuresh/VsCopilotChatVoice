@@ -19,6 +19,7 @@ internal static class ChatTranscriptReader
     internal const string ItemClassName = "ChatMessageItem";
     private const int MaxRowNodes = 4000;
     private const int MaxDepth = 60;
+    private const string PendingLabel = "Pending";
 
     // Keep the preceding question when exposed. Budgets cover the whole look, not each individual row.
     internal static List<ChatItemInfo> ReadTail(FrameworkElement sessionList, out int totalRows, out ChatTranscriptReadStatus status)
@@ -113,6 +114,9 @@ internal static class ChatTranscriptReader
         string id = peer.GetAutomationId();
         inTool |= id == "toolCallExpander" || id == "HeaderSite";
         if (!string.IsNullOrEmpty(id) && (id != ChatTranscriptAnalyzer.BodyViewer || !inTool)) ids.Add(id);
+        // Every row holds a hidden "Pending" label; it is on screen only for the moment a prompt typed during a reply is shown as pending.
+        if (string.IsNullOrEmpty(id) && string.Equals(peer.GetName(), PendingLabel, StringComparison.Ordinal))
+            ids.Add(peer.IsOffscreen() ? ChatTranscriptAnalyzer.PendingHiddenMarker : ChatTranscriptAnalyzer.PendingVisibleMarker);
         List<AutomationPeer>? children = peer.GetChildren();
         if (children != null)
             foreach (AutomationPeer child in children)

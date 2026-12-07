@@ -89,21 +89,33 @@ internal static class ChatMonitorRegressionTests
         ChatReplySnapshot author = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Answer"), Header("Suresh"), Body("Q2") })!;
         Check(author.LaterTurns == 1, "A known author name did not end the open reply.");
 
-        // A queued prompt has no author header: its Pending row must start a user turn and keep both identities for reply admission.
-        object pendingIdentity = new object(), promptIdentity = new object();
+        // A prompt typed during a reply has no author header. Its row shows the hidden Pending label on screen only for a moment (the reader adds
+        // the PendingVisible marker then); after that it looks like reply text, so its identity must be remembered.
+        object promptIdentity = new object();
+        ChatItemInfo PendingBody(string text, object identity) => new ChatItemInfo(text, new[] { ChatTranscriptAnalyzer.BodyViewer, ChatTranscriptAnalyzer.PendingVisibleMarker }, 5, identity);
         ChatReplySnapshot queued = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"), Tool(),
-            Header("Pending", pendingIdentity), Body("queued user prompt", promptIdentity) })!;
-        Check(queued.Text == "Working on it" && queued.BodyCount == 1 && queued.LaterTurns == 1 && !queued.StreamText.Contains("queued"),
-            "A queued prompt was counted as reply text: " + queued.Text);
-        var undoPending = new ChatItemInfo("Undo latest pending message", new[] { "UndoPendingButton" }, 1, pendingIdentity);
-        ChatReplySnapshot queuedUndo = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"),
-            undoPending, Body("queued user prompt") })!;
-        Check(queuedUndo.Text == "Working on it" && queuedUndo.LaterTurns == 1,
-            "A prompt beside the undo-pending button was counted as reply text: " + queuedUndo.Text);
-        ChatReplySnapshot queuedThenReply = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Done"), Footer(),
-            Header("Pending", pendingIdentity), Body("queued user prompt", promptIdentity), Header("GitHub Copilot"), Body("Answer to queued") })!;
-        Check(queuedThenReply.Text == "Answer to queued" && queuedThenReply.PrecedingUserIdentities.SequenceEqual(new object[] { pendingIdentity, promptIdentity }),
-            "The reply or pending prompt identities were lost: " + queuedThenReply.Text);
+            PendingBody("queued user prompt", promptIdentity) })!;
+        Check(queued.Text == "Working on it" && queued.BodyCount == 1 && !queued.StreamText.Contains("queued"),
+            "A pending prompt was counted as reply text: " + queued.Text);
+        var remembered = new PendingPromptMemory();
+        ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"), PendingBody("queued user prompt", promptIdentity) }, remembered);
+        var afterPending = new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"), Body("queued user prompt", promptIdentity), Tool(), Body("Reply after") };
+        Check(ChatTranscriptAnalyzer.LastReply(afterPending, remembered)!.Text == "Working on it\nReply after",
+            "A prompt was read as reply text once its Pending label was gone.");
+        // The chat replaces the row with a new item when it accepts the prompt (live log: five of six identities changed), so the text must match too.
+        var replaced = new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"), Body("queued user prompt", new object()), Tool(), Body("Reply after") };
+        Check(ChatTranscriptAnalyzer.LastReply(replaced, remembered)!.Text == "Working on it\nReply after",
+            "A prompt whose row was replaced by a new item was read as reply text.");
+        Check(ChatTranscriptAnalyzer.LastReply(afterPending)!.Text.Contains("queued user prompt"),
+            "Control: without the remembered identity the prompt is indistinguishable from reply text.");
+        var buffer = new ChatTranscriptBuffer();
+        object user = new object(), header = new object(), body1 = new object(), body2 = new object();
+        ChatItemInfo Row(string name, object identity, params string[] markers) => new ChatItemInfo(name, markers, markers.Length == 0 ? 1 : 5, identity);
+        buffer.Observe(new[] { Row("Suresh", user), Row("Q", new object(), ChatTranscriptAnalyzer.BodyViewer), Row("GitHub Copilot", header), Row("Working on it", body1, ChatTranscriptAnalyzer.BodyViewer),
+            Row("queued user prompt", promptIdentity, ChatTranscriptAnalyzer.BodyViewer, ChatTranscriptAnalyzer.PendingVisibleMarker) }, DateTime.UtcNow);
+        ChatReplySnapshot bufferedLater = buffer.Observe(new[] { Row("Suresh", user), Row("Q", new object(), ChatTranscriptAnalyzer.BodyViewer), Row("GitHub Copilot", header), Row("Working on it", body1, ChatTranscriptAnalyzer.BodyViewer),
+            Row("queued user prompt", promptIdentity, ChatTranscriptAnalyzer.BodyViewer), Row("Reply after", body2, ChatTranscriptAnalyzer.BodyViewer) }, DateTime.UtcNow)!;
+        Check(bufferedLater.Text == "Working on it\nReply after" && bufferedLater.BodyCount == 2, "The transcript buffer forgot a pending prompt: " + bufferedLater.Text);
         Check(ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Pending"), Footer() })!.Text == "Pending",
             "A reply body saying Pending was dropped.");
 

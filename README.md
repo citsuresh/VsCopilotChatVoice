@@ -33,7 +33,22 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 - The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
 - Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
-## 0.5.120 fix - queued user prompts read as replies
+## 0.5.122-0.5.123 - pending prompt memory by text, and a diagnostic
+
+- 0.5.121 live result: the `PendingVisible` marker was seen, but when the chat accepted the prompt it replaced the row with a new item (five of six row identities changed), so remembering the row by reference failed and the prompt was counted again.
+- 0.5.123: `PendingPromptMemory` also remembers the prompt's exact text and matches it only against headerless bodies inside an open assistant turn. A reply body whose text equals a remembered prompt exactly is therefore dropped too (accepted trade-off; only prompts seen pending are remembered, and `Reset` clears them).
+- 0.5.122: `reply monitor sees` log lines carry `pendingVisible=` and `pendingHidden=` (row counts, no text).
+- Live check on 0.5.123 (Steer button, new chat): the marker was seen for about six seconds and no body of the prompt's length was ever counted as reply text afterwards. The Reader window's received sections were not read directly (not visible to automation in that run), so confirm by ear or in the Reader.
+
+## 0.5.121 fix - prompts typed during a reply (Steer/Send) are no longer read
+
+- Reported: a prompt sent with Steer or Send while Copilot was still working was read aloud and shown as a received section.
+- Live finding (2026-12-07, Steer button): such a prompt becomes a message row with no author header inside the open assistant turn, so once it is accepted it looks exactly like reply text. "Pending" is **not** a row of its own: every message row holds a hidden "Pending" label and an "Undo latest pending message" button (the label reports `IsOffscreen = true` and an empty rectangle). The label is on screen for only about 1.3 s, from the moment the row appears until the chat accepts the prompt. The Reader log showed the prompt counted as reply text (`chars` equal to the prompt length) from the first look inside that window.
+- Fix: `ChatTranscriptReader.CollectIds` adds the `PendingVisible` marker to a row only while its Pending label is on screen. `ChatTranscriptAnalyzer.LastReply` treats such a row as the user's prompt, and `ChatTranscriptBuffer` remembers its identity by reference (cleared on `Reset`, bounded by `MaxRows`) so the row stays excluded after the label disappears.
+- Supersedes the 0.5.120 rule below (it looked for a row named "Pending", which does not exist in the live tree).
+- Limit: the Reader must look during the roughly 1.3 s window; in the live test its looks were about 0.2 s apart. A prompt it never sees pending is still read as reply text. Verified offline (`--chat-monitor-probe` 239 assertions, `--reply-stream-probe`, `--reply-delivery-probe`); live verification after installing 0.5.121 is pending.
+
+## 0.5.120 fix - queued user prompts read as replies (superseded by 0.5.121)
 
 - Reported: when a follow-up prompt was queued while Copilot was still working, the Reader read the user's prompt aloud as if it were the assistant's reply.
 - Cause: queued prompt rows have no author header. The transcript analyzer kept the open assistant role across the UI's "Pending" row, so the following user body was included in reply text. The pending label also needs to act as the user-turn header; otherwise the next assistant reply loses its preceding-question identities and cannot be admitted.

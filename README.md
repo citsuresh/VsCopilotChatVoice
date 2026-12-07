@@ -33,6 +33,13 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 - The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
 - Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
+## 0.5.120 fix - queued user prompts read as replies
+
+- Reported: when a follow-up prompt was queued while Copilot was still working, the Reader read the user's prompt aloud as if it were the assistant's reply.
+- Cause: queued prompt rows have no author header. The transcript analyzer kept the open assistant role across the UI's "Pending" row, so the following user body was included in reply text. The pending label also needs to act as the user-turn header; otherwise the next assistant reply loses its preceding-question identities and cannot be admitted.
+- Fix: "Pending" and "Undo latest pending message" rows now begin a user turn when encountered inside an assistant turn. They are recognized by their accessible name, independent of unrelated automation IDs, while actual body/tool/footer rows are excluded. Regression coverage checks the prompt is not read, the turn boundary is kept, and a later reply retains both prompt identities. A live UIA capture of this row structure remains unverified.
+- Verified offline on 2026-12-07 with the Debug build in `bin\\0.5.120` (`VsCopilotChatVoice.0.5.120.vsix`, deploy off): `--chat-monitor-probe` results to be recorded after the build. Pending: confirm using Ctrl+Enter to queue a prompt during a real reply; install to the main instance only with approval.
+
 ## 0.5.119 fix - Play does nothing after Stop
 
 - Reported: after pressing Stop during a long reply, Play in the Reader did nothing, and later replies were not read either, until the chat was reopened or Visual Studio restarted.

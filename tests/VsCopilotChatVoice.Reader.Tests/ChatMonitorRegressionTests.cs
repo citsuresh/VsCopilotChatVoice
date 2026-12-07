@@ -89,6 +89,24 @@ internal static class ChatMonitorRegressionTests
         ChatReplySnapshot author = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Answer"), Header("Suresh"), Body("Q2") })!;
         Check(author.LaterTurns == 1, "A known author name did not end the open reply.");
 
+        // A queued prompt has no author header: its Pending row must start a user turn and keep both identities for reply admission.
+        object pendingIdentity = new object(), promptIdentity = new object();
+        ChatReplySnapshot queued = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"), Tool(),
+            Header("Pending", pendingIdentity), Body("queued user prompt", promptIdentity) })!;
+        Check(queued.Text == "Working on it" && queued.BodyCount == 1 && queued.LaterTurns == 1 && !queued.StreamText.Contains("queued"),
+            "A queued prompt was counted as reply text: " + queued.Text);
+        var undoPending = new ChatItemInfo("Undo latest pending message", new[] { "UndoPendingButton" }, 1, pendingIdentity);
+        ChatReplySnapshot queuedUndo = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Working on it"),
+            undoPending, Body("queued user prompt") })!;
+        Check(queuedUndo.Text == "Working on it" && queuedUndo.LaterTurns == 1,
+            "A prompt beside the undo-pending button was counted as reply text: " + queuedUndo.Text);
+        ChatReplySnapshot queuedThenReply = ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Done"), Footer(),
+            Header("Pending", pendingIdentity), Body("queued user prompt", promptIdentity), Header("GitHub Copilot"), Body("Answer to queued") })!;
+        Check(queuedThenReply.Text == "Answer to queued" && queuedThenReply.PrecedingUserIdentities.SequenceEqual(new object[] { pendingIdentity, promptIdentity }),
+            "The reply or pending prompt identities were lost: " + queuedThenReply.Text);
+        Check(ChatTranscriptAnalyzer.LastReply(new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Pending"), Footer() })!.Text == "Pending",
+            "A reply body saying Pending was dropped.");
+
         // A cost-only footer without the like button also finishes the reply.
         var costOnly = new[] { Header("Suresh"), Body("Q"), Header("GitHub Copilot"), Body("Answer"), new ChatItemInfo("The response cost 1.0 credits.", new string[0], 1) };
         Check(ChatTranscriptAnalyzer.LastReply(costOnly)!.Finished, "A cost-only footer did not finish the reply.");
@@ -414,7 +432,7 @@ internal static class ChatMonitorRegressionTests
         ChatReplySnapshot identicalFastReply = Reply(existing.Text);
         Check(tracker.Observe(identicalFastReply, false) == null && tracker.Observe(identicalFastReply, false) == identicalFastReply,
             "An identical completed reply from a confirmed fast new turn was suppressed as the startup baseline.");
-        for (int i = 0; i < 5; i++) Check(tracker.Observe(fresh, false) == null, "A reply was offered twice.");
+        for (int i = 0; i < 5; i++) Check(tracker.Observe(identicalFastReply, false) == null, "A reply was offered twice.");
 
         // Busy, unfinished or changing text restarts the count.
         ChatReplySnapshot next = Reply("Another answer.");

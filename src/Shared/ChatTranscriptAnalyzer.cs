@@ -236,6 +236,8 @@ namespace VsCopilotChatVoice.Monitor
         internal const string BodyViewer = "PART_FlowScrollViewer";
         internal const string AssistantHeader = "GitHub Copilot";
         private const string RestoreHeader = "Restore Checkpoint";
+        private const string PendingLabel = "Pending";
+        private const string UndoPendingLabel = "Undo latest pending message";
         private static readonly Regex CostFooter = new Regex(
             @"^The response (used the .+ model\. The response )?cost [\d.]+ credits?\.?$|^The response used the .+ model\.?$", RegexOptions.CultureInvariant);
 
@@ -244,6 +246,12 @@ namespace VsCopilotChatVoice.Monitor
         internal static bool IsHeaderCandidate(ChatItemInfo item) => item.ChildCount <= 2 && item.Name.Length <= 60 &&
             !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
             !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") && !CostFooter.IsMatch(item.Name);
+
+        private static bool IsPendingUserHeader(ChatItemInfo item) =>
+            !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
+            !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") &&
+            (string.Equals(item.Name, PendingLabel, StringComparison.OrdinalIgnoreCase) ||
+                item.Name.IndexOf(UndoPendingLabel, StringComparison.OrdinalIgnoreCase) >= 0);
 
         internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items)
         {
@@ -260,6 +268,13 @@ namespace VsCopilotChatVoice.Monitor
                     roles.Add((turnRole == "Assistant" ? Role.Assistant : turnRole == "User" ? Role.User : Role.Unknown, turn, name, item.Identity));
                 else if (item.Markers.Contains("toolCallExpander") || item.Markers.Contains("HeaderSite")) roles.Add((Role.Tool, turn, name, item.Identity));
                 else if (name.Length <= 200 && CostFooter.IsMatch(name)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
+                else if (turnRole == "Assistant" && IsPendingUserHeader(item))
+                {
+                    // A queued prompt has no author header; its Pending label starts a distinct user turn.
+                    turn++;
+                    roles.Add((Role.Header, turn, name, item.Identity));
+                    turnRole = "User";
+                }
                 else if (IsHeaderCandidate(item) &&
                     (turnRole != "Assistant" || name == AssistantHeader || name == RestoreHeader || userHeaders.Contains(name)))
                 {

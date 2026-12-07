@@ -427,8 +427,13 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     internal Task TogglePlaybackAsync()
     {
         Dispatcher.VerifyAccess();
-        if (disposed || !frameAvailable) return Task.CompletedTask;
+        if (disposed || !frameAvailable)
+        {
+            ReaderSpeechBackend.Log?.Invoke("view play/pause ignored: disposed=" + disposed + " frameAvailable=" + frameAvailable);
+            return Task.CompletedTask;
+        }
         unexpectedError = null;
+        ReaderSpeechBackend.Log?.Invoke("view play/pause clicked: reader=" + controller.Phase + " policy=" + (PolicyTogglePlayback != null));
         if (PolicyTogglePlayback != null) return PolicyTogglePlayback();
         return controller.Phase == ReaderPlaybackPhase.Speaking ? controller.PauseAsync() : controller.PlayAsync();
     }
@@ -438,6 +443,7 @@ internal sealed class NativeReaderView : UserControl, IDisposable
     { Dispatcher.VerifyAccess(); return controller.RetirePlaybackAsync(); }
     private Task StopFromUserAsync()
     {
+        ReaderSpeechBackend.Log?.Invoke("view stop clicked: reader=" + controller.Phase + " policy=" + (PlaybackStopped != null));
         Task task = StopAsync();
         PlaybackStopped?.Invoke();
         return task;

@@ -33,6 +33,14 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 - The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
 - Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
+## 0.5.118 diagnostic - Reader log file
+
+- Reported: after the user pressed Stop, pressing Play in the Reader did nothing (status "Stopped. Follow suspended.", no error). The cause could not be traced because Reader diagnostics went only to the Visual Studio ActivityLog, which is kept only when Visual Studio runs with `/log`.
+- Reader diagnostics are now also written to `%LOCALAPPDATA%\VsCopilotChatVoice\Logs\reader.log` (time and Visual Studio process id per line; names, phases and counts only, never reply text). The file is bounded like `controller.log`: at 1 MB it becomes `reader.log.1` (replacing the previous one), so at most about 2 MB is kept. Write failures are ignored.
+- New entries: Reader Play/Stop clicks (and a Play ignored because the frame is unavailable), which policy action the toggle chose (Pause, Resume or PlayLatest) and whether it issued a new command, every policy command with its cancellation or failure, Reader play/stop/failure, waiting for and failing to retire the previous speech worker, and playback failure messages. Existing reply-received and speech-worker lines go to the file too.
+- Not fixed yet: the Play-after-Stop issue itself; the log is meant to identify it on the next occurrence.
+- Verified offline on 2026-12-07 with the Debug build in `bin\0.5.118` (`VsCopilotChatVoice.0.5.118.vsix`, deploy off): `--error-boundaries-probe` 37, `--reader-playback-probe` 247, `--playback-driver-probe` 117. Pending: install and confirm the log fills in during real Play/Stop use.
+
 ## 0.5.117 fix - Reader voice and other audio ratcheting quieter
 
 - Reported: the Reader played faintly even at 100% volume, and ducking seemed to get stronger with each reply. Measured with the Windows per-application mixer: Reader worker sessions (`VsCopilotChatVoice.Reader.exe`) at 0.100 and 0.010 while other apps were at 1.000.

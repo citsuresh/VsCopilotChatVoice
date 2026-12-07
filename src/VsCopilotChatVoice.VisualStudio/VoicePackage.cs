@@ -443,10 +443,24 @@ public sealed class VoicePackage : AsyncPackage, IVsSolutionEvents
 
     // Content-free diagnostics for automatic read-aloud (names and flags only, never reply text). A reply that is dropped for a quiet reason
     // (speaker off, a recording still holding read-aloud, an older reply, a copied reply showing) used to leave no trace at all.
-    private static void LogReader(string message) => ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Reader: " + message);
+    // Also written to %LOCALAPPDATA%\VsCopilotChatVoice\Logs\reader.log, because the ActivityLog is only kept when Visual Studio runs with /log.
+    private static readonly BoundedLogFile readerLog = new BoundedLogFile(Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VsCopilotChatVoice", "Logs", "reader.log"));
 
-    private static void ReportPlaybackFailure(Exception error) => ActivityLog.LogError(nameof(VsCopilotChatVoice),
-        "Native reply playback failed: " + error.GetType().FullName + " (" + error.HResult + ").");
+    private static void WriteReaderLog(string message) =>
+        readerLog.Write("[" + System.Diagnostics.Process.GetCurrentProcess().Id + "] " + DateTime.Now.ToString("HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture) + " " + message);
+
+    private static void LogReader(string message)
+    {
+        ActivityLog.LogInformation(nameof(VsCopilotChatVoice), "Reader: " + message);
+        WriteReaderLog(message);
+    }
+
+    private static void ReportPlaybackFailure(Exception error)
+    {
+        ActivityLog.LogError(nameof(VsCopilotChatVoice), "Native reply playback failed: " + error.GetType().FullName + " (" + error.HResult + ").");
+        WriteReaderLog("FAILED " + error.GetType().FullName + " (" + error.HResult + "): " + error.Message);
+    }
 
     private async Task ReceiveNativeReplyAsync(ExplicitReplySelection selection)
     {

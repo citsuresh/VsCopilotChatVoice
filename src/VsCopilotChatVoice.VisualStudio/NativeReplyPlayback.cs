@@ -226,6 +226,7 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
         commandCancellation = decision.Action == ReplyPlaybackAction.Stop ? new CancellationTokenSource() :
             CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         command = decision; generation = decision.Generation;
+        Log("policy command: " + Describe(decision) + " view=" + (view != null));
         commandWork = ExecuteAsync(decision, commandCancellation.Token, operation);
     }
 
@@ -242,9 +243,10 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
                 else OnState(view?.Controller);
             }).Task.ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested || disposed) { }
+        catch (OperationCanceledException) when (token.IsCancellationRequested || disposed) { Log("policy command cancelled: " + Describe(decision)); }
         catch (Exception error)
         {
+            Log("policy command failed: " + Describe(decision));
             report(error);
             if (disposed || token.IsCancellationRequested) return;
             await dispatcher.InvokeAsync(() =>
@@ -281,16 +283,31 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
     {
         VerifyAlive();
         ReaderPlaybackPhase phase = RequireView().Controller.Phase;
+        if (!speaker) Log("policy toggle with read-aloud off: reader=" + phase + " (direct)");
         if (!speaker)
             return phase == ReaderPlaybackPhase.Speaking ? RequireView().Controller.PauseAsync() : RequireView().Controller.PlayAsync();
-        if (phase == ReaderPlaybackPhase.Speaking) driver.Pause();
-        else if (phase == ReaderPlaybackPhase.Paused && driver.Phase == ReplyPlaybackPhase.Paused) driver.Resume();
+        ReplyPlaybackDecision? before = command;
+        string chosen = phase == ReaderPlaybackPhase.Speaking ? "Pause" :
+            phase == ReaderPlaybackPhase.Paused && driver.Phase == ReplyPlaybackPhase.Paused ? "Resume" : "PlayLatest";
+        Log("policy toggle: reader=" + phase + " policy=" + driver.Phase + " -> " + chosen + " pending=" + Describe(command));
+        if (chosen == "Pause") driver.Pause();
+        else if (chosen == "Resume") driver.Resume();
         else driver.PlayLatest();
+        if (ReferenceEquals(before, command))
+            Log("policy toggle issued no new command: policy=" + driver.Phase + " failure=" + (driver.Failure ?? "none"));
         ReportFailure();
         return commandWork;
     }
 
-    private void StopFromUser() { if (!disposed && !retiring) driver.Stop(); }
+    private void StopFromUser()
+    {
+        Log("user stop: policy=" + driver.Phase + " pending=" + Describe(command) + " disposed=" + disposed + " retiring=" + retiring);
+        if (!disposed && !retiring) driver.Stop();
+    }
+
+    private static void Log(string message) => ReaderSpeechBackend.Log?.Invoke(message);
+    private static string Describe(ReplyPlaybackDecision? decision) =>
+        decision == null ? "none" : decision.Action + "#" + decision.CommandId + "/g" + decision.Generation;
 
     private NativeReaderView RequireView() => view ?? throw new InvalidOperationException("The native reply view is unavailable.");
     internal bool IsDisplaying(CapturedReply reply)

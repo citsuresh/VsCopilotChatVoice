@@ -138,6 +138,8 @@ internal sealed class ReaderPlaybackController : IDisposable
     internal Task PlayAsync()
     {
         VerifyAlive();
+        ReaderSpeechBackend.Log?.Invoke("reader play: phase=" + phase + " section=" + index + "/" + segments.Count + " session=" + (session != null) +
+            " waitingForMore=" + waitingForMore + " retirementUnverified=" + retirementUnverified);
         if (waitingForMore && phase == ReaderPlaybackPhase.Paused) { phase = ReaderPlaybackPhase.Speaking; Notify(); return Task.CompletedTask; }
         if (phase == ReaderPlaybackPhase.Paused && active != null) return ChangeStateAsync(false);
         if (phase == ReaderPlaybackPhase.Starting || phase == ReaderPlaybackPhase.Speaking ||
@@ -202,6 +204,7 @@ internal sealed class ReaderPlaybackController : IDisposable
     internal Task StopAsync()
     {
         VerifyAlive();
+        ReaderSpeechBackend.Log?.Invoke("reader stop: phase=" + phase + " session=" + (session != null));
         phase = ReaderPlaybackPhase.Stopped;
         waitingForMore = false;
         error = null;
@@ -275,15 +278,18 @@ internal sealed class ReaderPlaybackController : IDisposable
         IReaderSpeechSession? created = null;
         try
         {
+            bool waitedForRetirement = !released.IsCompleted;
+            if (waitedForRetirement) ReaderSpeechBackend.Log?.Invoke("reader start waiting for the previous speech worker to retire");
 #pragma warning disable VSTHRD003 // Owned cancellation/retirement is asynchronous; no caller blocks the dispatcher.
             await released.ConfigureAwait(false);
 #pragma warning restore VSTHRD003
+            if (waitedForRetirement) ReaderSpeechBackend.Log?.Invoke("reader start: previous speech worker retired");
             if (existing == null)
             {
                 Task<IReaderSpeechSession>? launch = null;
                 await OnDispatcherAsync(() =>
                 {
-                    if (!Current(value)) return;
+                    if (!Current(value)) { ReaderSpeechBackend.Log?.Invoke("reader start superseded before launch"); return; }
                     if (retirementUnverified) throw new IOException("The previous speech worker's retirement could not be confirmed.");
                     launch = backend.LaunchAsync(value.Token);
                 }).ConfigureAwait(false);
@@ -323,6 +329,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is OperationCanceledException ||
             ex is UnauthorizedAccessException || ex is System.ComponentModel.Win32Exception || ex is TimeoutException)
         {
+            ReaderSpeechBackend.Log?.Invoke("reader start failed: " + ex.GetType().Name + ": " + ex.Message);
             if (!dispatcher.HasShutdownStarted)
                 await OnDispatcherAsync(() => { if (Current(value)) Fail("Speech could not start: " + ex.Message); }).ConfigureAwait(false);
         }
@@ -394,6 +401,7 @@ internal sealed class ReaderPlaybackController : IDisposable
         try { await workerRetirement.ConfigureAwait(false); }
         catch (Exception ex) when (ex is IOException || ex is InvalidOperationException || ex is OperationCanceledException || ex is TimeoutException)
         {
+            ReaderSpeechBackend.Log?.Invoke("speech worker retirement failed: " + ex.GetType().Name + ": " + ex.Message);
             if (!dispatcher.HasShutdownStarted)
                 await OnDispatcherAsync(() =>
                 {
@@ -416,6 +424,7 @@ internal sealed class ReaderPlaybackController : IDisposable
 
     private void Fail(string message)
     {
+        ReaderSpeechBackend.Log?.Invoke("reader failed: " + message);
         Task release = InvalidateAsync(true);
         error = message;
         waitingForMore = false;

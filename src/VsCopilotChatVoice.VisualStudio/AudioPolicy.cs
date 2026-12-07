@@ -1,3 +1,4 @@
+#nullable enable
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
@@ -19,83 +20,131 @@ internal sealed class AudioPolicySettings
     }
 }
 
+// One audio session of another process as the policy sees it. The live source wraps Core Audio; tests supply fakes.
+internal sealed class AudioSessionHandle
+{
+    internal AudioSessionHandle(string key, uint processId, Func<float> getVolume, Action<float> setVolume, Func<bool> getMute, Action<bool> setMute)
+    {
+        Key = key ?? throw new ArgumentNullException(nameof(key));
+        ProcessId = processId;
+        GetVolume = getVolume ?? throw new ArgumentNullException(nameof(getVolume));
+        SetVolume = setVolume ?? throw new ArgumentNullException(nameof(setVolume));
+        GetMute = getMute ?? throw new ArgumentNullException(nameof(getMute));
+        SetMute = setMute ?? throw new ArgumentNullException(nameof(setMute));
+    }
+    internal string Key { get; }
+    internal uint ProcessId { get; }
+    internal Func<float> GetVolume { get; }
+    internal Action<float> SetVolume { get; }
+    internal Func<bool> GetMute { get; }
+    internal Action<bool> SetMute { get; }
+}
+
+// Ducking is process-wide and reference-counted: every scope shares one set of ducked sessions, a session already ducked by an
+// overlapping scope is never ducked again (so its captured original is the real one), and only the last scope to end restores.
+// Speech worker processes are never ducked, because Windows remembers an application's volume and a worker that exits while ducked
+// would make every later worker start quieter.
 internal sealed class AudioPolicyScope : IDisposable
 {
-    private readonly List<SessionVolume> sessions = new List<SessionVolume>();
+    internal const string ReaderWorkerProcessName = "VsCopilotChatVoice.Reader";
+    private static readonly object gate = new object();
+    private static readonly List<SessionVolume> ducked = new List<SessionVolume>();
+    private static int holders;
+    private static Func<IReadOnlyList<AudioSessionHandle>> sessionSource = EnumerateSessions;
+    private static Func<uint, string?> processNameOf = ProcessName;
+    private readonly bool held;
     private bool disposed;
 
     private sealed class SessionVolume
     {
-        internal readonly ISimpleAudioVolume Volume;
+        internal readonly AudioSessionHandle Session;
         internal readonly float Original;
         internal readonly bool Muted;
         internal readonly bool MuteChanged;
         internal readonly float Applied;
-        internal SessionVolume(ISimpleAudioVolume volume, float original, bool muted, bool muteChanged, float applied)
-        { Volume = volume; Original = original; Muted = muted; MuteChanged = muteChanged; Applied = applied; }
+        internal SessionVolume(AudioSessionHandle session, float original, bool muted, bool muteChanged, float applied)
+        { Session = session; Original = original; Muted = muted; MuteChanged = muteChanged; Applied = applied; }
     }
 
-    private AudioPolicyScope() { }
+    private AudioPolicyScope(bool held) { this.held = held; }
 
     internal static AudioPolicyScope Begin(AudioPolicySettings settings, int? excludedProcessId = null)
     {
         if (settings == null) throw new ArgumentNullException(nameof(settings));
-        var scope = new AudioPolicyScope();
-        if (settings.Policy == OtherAudioPolicy.Off) return scope;
-        try
+        if (settings.Policy == OtherAudioPolicy.Off) return new AudioPolicyScope(false);
+        lock (gate)
         {
-            scope.Apply(settings, excludedProcessId);
-            return scope;
-        }
-        catch
-        {
-            scope.Dispose();
-            throw;
+            try { Apply(settings, excludedProcessId); }
+            catch
+            {
+                if (holders == 0) RestoreAll();
+                throw;
+            }
+            holders++;
+            return new AudioPolicyScope(true);
         }
     }
 
-    private void Apply(AudioPolicySettings settings, int? excludedProcessId)
+    internal static IDisposable UseSessionsForTest(AudioSessionHandle[] sessions, Func<uint, string?> processName)
+    {
+        if (sessions == null) throw new ArgumentNullException(nameof(sessions));
+        if (processName == null) throw new ArgumentNullException(nameof(processName));
+        lock (gate)
+        {
+            if (holders != 0) throw new InvalidOperationException("Audio is ducked; test sessions cannot replace the live source.");
+            sessionSource = () => sessions;
+            processNameOf = processName;
+        }
+        return new TestSessions();
+    }
+
+    private sealed class TestSessions : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                ducked.Clear();
+                holders = 0;
+                sessionSource = EnumerateSessions;
+                processNameOf = ProcessName;
+            }
+        }
+    }
+
+    private static void Apply(AudioPolicySettings settings, int? excludedProcessId)
     {
         try
         {
-            var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-            Check(enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out IMMDevice device), "GetDefaultAudioEndpoint");
-            Guid iid = typeof(IAudioSessionManager2).GUID;
-            Check(device.Activate(ref iid, 23, IntPtr.Zero, out object managerObject), "Activate");
-            var manager = (IAudioSessionManager2)managerObject;
-            Check(manager.GetSessionEnumerator(out IAudioSessionEnumerator sessionEnumerator), "GetSessionEnumerator");
-            Check(sessionEnumerator.GetCount(out int count), "GetCount");
             uint process = (uint)System.Diagnostics.Process.GetCurrentProcess().Id;
             uint? excluded = excludedProcessId.HasValue ? (uint?)excludedProcessId.Value : null;
-            for (int i = 0; i < count; i++)
+            foreach (AudioSessionHandle session in sessionSource())
             {
-                Check(sessionEnumerator.GetSession(i, out IAudioSessionControl control), "GetSession");
-                var control2 = (IAudioSessionControl2)control;
-                Check(control2.GetProcessId(out uint pid), "GetProcessId");
+                uint pid = session.ProcessId;
                 if (pid == 0 || pid == process || (excluded.HasValue && pid == excluded.Value)) continue;
-                var volume = (ISimpleAudioVolume)control;
-                Check(volume.GetMasterVolume(out float original), "GetMasterVolume");
-                Check(volume.GetMute(out bool muted), "GetMute");
+                if (ducked.Exists(known => known.Session.Key == session.Key)) continue;
+                if (string.Equals(processNameOf(pid), ReaderWorkerProcessName, StringComparison.OrdinalIgnoreCase)) continue;
+                float original = session.GetVolume();
+                bool muted = session.GetMute();
                 float applied = settings.Policy == OtherAudioPolicy.Suppress ? 0f : original * settings.DuckPercent / 100f;
                 bool muteChanged = settings.Policy == OtherAudioPolicy.Suppress;
-                var captured = new SessionVolume(volume, original, muted, muteChanged, applied);
-                sessions.Add(captured);
+                var captured = new SessionVolume(session, original, muted, muteChanged, applied);
+                ducked.Add(captured);
                 try
                 {
-                    Guid context = Guid.Empty;
-                    Check(volume.SetMasterVolume(applied, ref context), "SetMasterVolume");
-                    if (settings.Policy == OtherAudioPolicy.Suppress) Check(volume.SetMute(true, ref context), "SetMute");
+                    session.SetVolume(applied);
+                    if (settings.Policy == OtherAudioPolicy.Suppress) session.SetMute(true);
                 }
                 catch (Exception applyError)
                 {
                     try
                     {
                         Restore(captured);
-                        sessions.Remove(captured);
+                        ducked.Remove(captured);
                     }
                     catch (Exception restoreError) when (restoreError is COMException || restoreError is InvalidCastException || restoreError is Win32Exception)
                     {
-                        // The session stays tracked so Dispose retries it, and the failed restore is reported with the original error.
+                        // The session stays tracked so the last scope retries it, and the failed restore is reported with the original error.
                         throw new IOException("Other-application audio could not be restored after a failed volume change.", new AggregateException(applyError, restoreError));
                     }
                     throw;
@@ -111,28 +160,74 @@ internal sealed class AudioPolicyScope : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        if (!held) return;
+        lock (gate)
+        {
+            if (holders == 0 || --holders != 0) return;
+            RestoreAll();
+        }
+    }
+
+    // Restores only sessions still at the level this policy applied, so a volume the user changed meanwhile is kept.
+    private static void RestoreAll()
+    {
         List<Exception> errors = new List<Exception>();
-        foreach (SessionVolume session in sessions)
+        foreach (SessionVolume session in ducked)
         {
             try
             {
-                Check(session.Volume.GetMasterVolume(out float current), "GetMasterVolume");
-                Check(session.Volume.GetMute(out bool muted), "GetMute");
+                float current = session.Session.GetVolume();
+                bool muted = session.Session.GetMute();
                 bool muteUnchanged = !session.MuteChanged || muted == true;
                 if (Math.Abs(current - session.Applied) < 0.005f && muteUnchanged) Restore(session);
             }
             catch (Exception ex) when (ex is COMException || ex is InvalidCastException || ex is Win32Exception)
             { errors.Add(ex); }
         }
-        sessions.Clear();
+        ducked.Clear();
         if (errors.Count != 0) throw new AggregateException("One or more audio sessions could not be restored.", errors);
     }
 
     private static void Restore(SessionVolume session)
     {
-        Guid context = Guid.Empty;
-        Check(session.Volume.SetMasterVolume(session.Original, ref context), "RestoreMasterVolume");
-        Check(session.Volume.SetMute(session.Muted, ref context), "RestoreMute");
+        session.Session.SetVolume(session.Original);
+        session.Session.SetMute(session.Muted);
+    }
+
+    private static string? ProcessName(uint processId)
+    {
+        try
+        {
+            using (var process = System.Diagnostics.Process.GetProcessById((int)processId)) return process.ProcessName;
+        }
+        catch (ArgumentException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static IReadOnlyList<AudioSessionHandle> EnumerateSessions()
+    {
+        var enumerator = (IMMDeviceEnumerator)new MMDeviceEnumerator();
+        Check(enumerator.GetDefaultAudioEndpoint(EDataFlow.Render, ERole.Multimedia, out IMMDevice device), "GetDefaultAudioEndpoint");
+        Guid iid = typeof(IAudioSessionManager2).GUID;
+        Check(device.Activate(ref iid, 23, IntPtr.Zero, out object managerObject), "Activate");
+        var manager = (IAudioSessionManager2)managerObject;
+        Check(manager.GetSessionEnumerator(out IAudioSessionEnumerator sessionEnumerator), "GetSessionEnumerator");
+        Check(sessionEnumerator.GetCount(out int count), "GetCount");
+        var sessions = new List<AudioSessionHandle>(count);
+        for (int i = 0; i < count; i++)
+        {
+            Check(sessionEnumerator.GetSession(i, out IAudioSessionControl control), "GetSession");
+            var control2 = (IAudioSessionControl2)control;
+            Check(control2.GetProcessId(out uint pid), "GetProcessId");
+            Check(control2.GetSessionInstanceIdentifier(out string instance), "GetSessionInstanceIdentifier");
+            var volume = (ISimpleAudioVolume)control;
+            sessions.Add(new AudioSessionHandle(instance ?? ("pid:" + pid + "#" + i), pid,
+                () => { Check(volume.GetMasterVolume(out float level), "GetMasterVolume"); return level; },
+                level => { Guid context = Guid.Empty; Check(volume.SetMasterVolume(level, ref context), "SetMasterVolume"); },
+                () => { Check(volume.GetMute(out bool mute), "GetMute"); return mute; },
+                mute => { Guid context = Guid.Empty; Check(volume.SetMute(mute, ref context), "SetMute"); }));
+        }
+        return sessions;
     }
 
     private static void Check(int hresult, string operation)

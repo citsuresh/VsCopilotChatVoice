@@ -47,6 +47,55 @@ internal static class ErrorBoundaryRegressionTests
         order.Clear(); dispose(new IDisposable?[] { null, new Resource(() => order.Add(1)) });
         Check(order.SequenceEqual(new[] { 1 }), "Ordinary cleanup changed.");
     }
+    // Overlapping Reader sessions must not ratchet other applications' volume down, and speech workers are never ducked.
+    private static void SharedDucking(Assembly extension)
+    {
+        Type scope = extension.GetType("VsCopilotChatVoice.VisualStudio.AudioPolicyScope", true)!;
+        Type handle = extension.GetType("VsCopilotChatVoice.VisualStudio.AudioSessionHandle", true)!;
+        Type settingsType = extension.GetType("VsCopilotChatVoice.VisualStudio.AudioPolicySettings", true)!;
+        Type policy = extension.GetType("VsCopilotChatVoice.VisualStudio.OtherAudioPolicy", true)!;
+        object Settings(int mode, int percent) => settingsType.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).Single()
+            .Invoke(new object[] { Enum.ToObject(policy, mode), percent });
+        var volumes = new Dictionary<uint, float> { [111] = 1f, [222] = 1f, [333] = 0.8f };
+        var mutes = new Dictionary<uint, bool> { [111] = false, [222] = false, [333] = false };
+        Array sessions = Array.CreateInstance(handle, volumes.Count);
+        int index = 0;
+        foreach (uint pid in volumes.Keys.ToArray())
+            sessions.SetValue(handle.GetConstructors(BindingFlags.Instance | BindingFlags.NonPublic).Single().Invoke(new object[]
+            {
+                "session-" + pid, pid, new Func<float>(() => volumes[pid]), new Action<float>(level => volumes[pid] = level),
+                new Func<bool>(() => mutes[pid]), new Action<bool>(mute => mutes[pid] = mute)
+            }), index++);
+        Func<uint, string?> names = pid => pid == 222 ? "VsCopilotChatVoice.Reader" : "browser";
+        using (var fake = (IDisposable)Invoke(scope, "UseSessionsForTest", sessions, names)!)
+        {
+            IDisposable Begin(int mode, int percent) => (IDisposable)Invoke(scope, "Begin", Settings(mode, percent), null)!;
+            IDisposable first = Begin(1, 10);
+            Check(Math.Abs(volumes[111] - 0.1f) < 0.001f && Math.Abs(volumes[333] - 0.08f) < 0.001f, "Other applications were not ducked.");
+            Check(volumes[222] == 1f, "A speech worker was ducked; Windows would remember its lowered volume.");
+            IDisposable second = Begin(1, 10);
+            Check(Math.Abs(volumes[111] - 0.1f) < 0.001f, "An overlapping Reader session ducked an already ducked application again.");
+            first.Dispose();
+            Check(Math.Abs(volumes[111] - 0.1f) < 0.001f, "Audio was restored while another Reader session still needed it ducked.");
+            second.Dispose();
+            Check(volumes[111] == 1f && Math.Abs(volumes[333] - 0.8f) < 0.001f, "The last Reader session did not restore the original volume.");
+            for (int reply = 0; reply < 5; reply++)
+            {
+                IDisposable previous = Begin(1, 10), next = Begin(1, 10);
+                previous.Dispose(); next.Dispose();
+            }
+            Check(volumes[111] == 1f && volumes[222] == 1f, "Volume ratcheted down across overlapping replies.");
+            IDisposable changed = Begin(1, 10);
+            volumes[111] = 0.5f;
+            changed.Dispose(); changed.Dispose();
+            Check(volumes[111] == 0.5f && Math.Abs(volumes[333] - 0.8f) < 0.001f, "A volume the user changed while ducked was overwritten.");
+            IDisposable suppressed = Begin(2, 10);
+            Check(volumes[111] == 0f && mutes[111] && !mutes[222], "Suppress did not mute other applications only.");
+            suppressed.Dispose();
+            Check(volumes[111] == 0.5f && !mutes[111], "Suppress was not undone.");
+            using (Begin(0, 10)) Check(volumes[111] == 0.5f, "Policy Off changed other-application audio.");
+        }
+    }
     internal static int Run(string dll)
     {
         assertions = 0;
@@ -99,6 +148,7 @@ internal static class ErrorBoundaryRegressionTests
             Throws<IOException>(() => Acknowledge(System.Threading.Tasks.Task.FromException<bool>(new IOException("Synthetic worker failure.")), () => applied++));
             Throws<OperationCanceledException>(() => Acknowledge(System.Threading.Tasks.Task.FromCanceled<bool>(new System.Threading.CancellationToken(true)), () => applied++));
             Check(applied == 1, "A faulted or cancelled pause/resume acknowledgement changed other-application audio.");
+            SharedDucking(extension);
             Console.WriteLine("PASS: " + assertions + " error boundary assertions."); return 0;
         }
         catch (Exception error) { Console.Error.WriteLine("FAIL: error boundaries after " + assertions + " assertions: " + error.GetType().Name); return 1; }

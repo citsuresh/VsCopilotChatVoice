@@ -39,6 +39,7 @@ internal sealed class ReplyMonitor : IDisposable
     private DispatcherTimer? timer;
     private FrameworkElement? chat;
     private DateTime lastDiscovery = DateTime.MinValue;
+    private int lastDiscoveryCount = -1;
     private bool needBaseline = true;
     // After the chat first appears, or the person switches to another chat, whatever the transcript shows is baseline (never read). The baseline
     // is retaken until the transcript has stayed the same for SettleLooks looks, so a chat that is still filling in is not mistaken for a new reply.
@@ -62,6 +63,9 @@ internal sealed class ReplyMonitor : IDisposable
     private string lastSummary = string.Empty;
     private string lastActivity = string.Empty;
     private string lastAdmission = string.Empty;
+    private string lastStartupDetail = string.Empty;
+    private string lastStartupRows = string.Empty;
+    private IReadOnlyList<object?>? previousStartupRows;
     private DateTime lastActivityAtUtc;
     private bool delivering;
     private bool disposed;
@@ -74,6 +78,7 @@ internal sealed class ReplyMonitor : IDisposable
     private readonly List<ReplyBlock> streamSent = new List<ReplyBlock>();
     private ReplyBlock[] streamCandidate = Array.Empty<ReplyBlock>();
     private DateTime streamGrewAt;
+    private bool streamStalled;
     private bool streamMismatch;
     private bool streamFailed;
     // Only a reply written after a new question is streamed: armed when a newer turn is seen after the last finished reply, or when the reply's
@@ -106,6 +111,8 @@ internal sealed class ReplyMonitor : IDisposable
             respondingObservedAtUtc = null; newTurnObservedAtUtc = null; firstReplyTextObservedAtUtc = null; observationRequestedFor = null;
             lastSummary = string.Empty;
             lastActivity = string.Empty; lastAdmission = string.Empty;
+            lastStartupDetail = string.Empty; lastStartupRows = string.Empty; previousStartupRows = null;
+            lastDiscoveryCount = -1;
             chat = null;
             timer = new DispatcherTimer(DispatcherPriority.Background) { Interval = LookInterval };
             timer.Tick += OnTick;
@@ -134,6 +141,11 @@ internal sealed class ReplyMonitor : IDisposable
         if (DateTime.UtcNow - lastDiscovery < RediscoverInterval) return null;
         lastDiscovery = DateTime.UtcNow;
         var targets = ChatBridgePoc.Inspect(Application.Current.Windows.Cast<Window>()).NativeTargets;
+        if (targets.Count != lastDiscoveryCount)
+        {
+            lastDiscoveryCount = targets.Count;
+            log("reply monitor discovery targets=" + targets.Count);
+        }
         chat = targets.Count == 1 ? targets[0] : null;
         return chat;
     }
@@ -156,6 +168,9 @@ internal sealed class ReplyMonitor : IDisposable
             if (!ReferenceEquals(list, observedList) || !ReferenceEquals(list.DataContext, observedContext))
             {
                 if (observedList != null) log("reply monitor: the chat was switched; replies already shown in it are not read");
+                log("reply monitor context reset listChanged=" + !ReferenceEquals(list, observedList) +
+                    " dataContextChanged=" + !ReferenceEquals(list.DataContext, observedContext));
+                lastStartupDetail = string.Empty; lastStartupRows = string.Empty; previousStartupRows = null;
                 EndStream("chat switched");
                 transcript.Reset();
                 observedList = list; observedContext = list.DataContext;
@@ -218,6 +233,13 @@ internal sealed class ReplyMonitor : IDisposable
                 if (extraction == ChatTranscriptReadStatus.Unavailable) ScheduleRediscovery();
                 return;
             }
+            IReadOnlyList<object?>? logicalRows = needBaseline || !sawNewTurn || transcript.NeedsLogicalHistoryFence
+                ? ChatTranscriptReader.ReadLogicalIdentities(list) : null;
+            transcript.ValidateReplyHistory(snapshot, logicalRows);
+            if (snapshot?.HasNewBodyIdentity != true) streamCandidate = Array.Empty<ReplyBlock>();
+            bool activeInitialTurn = ObserveStartup(snapshot, logicalRows, responding);
+            if (!sawNewTurn && transcript.ActiveStartupDetail != "AlreadyConfirmed")
+                LogStartupRows(list, items, logicalRows);
             if (needBaseline)
             {
                 Admission("Baseline");
@@ -230,7 +252,7 @@ internal sealed class ReplyMonitor : IDisposable
                     needBaseline = false;
                     lastFinishedFirst = FirstBlock(snapshot?.Text);
                     streamArmed = false; streamFailed = false;
-                    bool logicalBaseline = transcript.BaselineLogicalRows(responding == false ? ChatTranscriptReader.ReadLogicalIdentities(list) : null);
+                    bool logicalBaseline = transcript.BaselineLogicalRows(responding == false ? logicalRows : null);
                     log("reply monitor baseline taken; replies already on screen are not read");
                     log("reply monitor startup logical baseline=" + logicalBaseline);
                 }
@@ -238,33 +260,10 @@ internal sealed class ReplyMonitor : IDisposable
             }
             // A very fast first reply can complete between monitor ticks. A fresh completion footer plus
             // the transcript's appended question/body identities is sufficient; responding is only a hint.
-            bool initialTurn = !sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 &&
+            bool initialTurn = activeInitialTurn || (!sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 &&
                 (sawResponding || snapshot.HasFooter) &&
-                transcript.TryBeginInitialReplyTurn(snapshot, ChatTranscriptReader.ReadLogicalIdentities(list));
-            if (snapshot != null && (snapshot.LaterTurns > 0 || initialTurn))
-            {
-                // A newer question: whatever was streaming has ended, and the next reply may be streamed.
-                EndStream("newer turn");
-                if (!sawNewTurn)
-                {
-                    tracker.BeginNewTurn();
-                    log("reply monitor turn identity baseline " + (initialTurn || transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
-                    if (initialTurn) log("reply monitor first turn confirmed by appended logical question and answer identities" + (sawResponding ? "" : " without an observed responding state"));
-                    newTurnObservedAtUtc = DateTime.UtcNow;
-                    long? respondingToTurnMs = respondingObservedAtUtc.HasValue ? (long?)(newTurnObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
-                    log("reply monitor new turn observed later=" + snapshot.LaterTurns + " source=" + transcript.Status +
-                        (respondingToTurnMs.HasValue ? " respondingToTurnMs=" + respondingToTurnMs.Value : " respondingToTurnMs=unknown"));
-                }
-                firstReplyTextObservedAtUtc = null;
-                sawNewTurn = true;
-                sawNewReplyBodyIdentity = false;
-                streamArmed = true; streamFailed = false;
-            }
-            if (sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 && snapshot.HasNewBodyIdentity && !sawNewReplyBodyIdentity)
-            {
-                sawNewReplyBodyIdentity = true;
-                log("reply monitor new assistant body identity observed");
-            }
+                transcript.TryBeginAppendedReplyTurn(snapshot, logicalRows, responding));
+            ObserveReplyTurn(snapshot, initialTurn, activeInitialTurn);
             if (!sawNewTurn)
             {
                 Admission(snapshot == null ? "NoAssistantTurn" : "NewTurnUnconfirmed");
@@ -302,11 +301,7 @@ internal sealed class ReplyMonitor : IDisposable
             if (!sawResponding)
                 log("reply monitor accepted a completed reply after the responding state ended before observation, chars=" + reply.Text.Length);
             if (streamId != null && responding != false) { tracker.Unoffer(reply); return; }
-            sawResponding = false;
-            sawNewTurn = false;
-            sawNewReplyBodyIdentity = false;
-            lastFinishedFirst = FirstBlock(reply.Text);
-            streamArmed = false; streamFailed = false;
+            RetireReplyTurn(reply, logicalRows ?? ChatTranscriptReader.ReadLogicalIdentities(list));
             if (streamId != null) { FinishStream(reply); return; }
             log("reply monitor offers a finished reply chars=" + reply.Text.Length);
             Admission("Delivering");
@@ -323,6 +318,77 @@ internal sealed class ReplyMonitor : IDisposable
             Admission("ProbeFailed");
             report(error);
         }
+    }
+
+    private void ObserveReplyTurn(ChatReplySnapshot? snapshot, bool initialTurn, bool activeInitialTurn)
+    {
+        if (snapshot != null && (snapshot.LaterTurns > 0 || initialTurn))
+        {
+            EndStream("newer turn");
+            if (!sawNewTurn)
+            {
+                tracker.BeginNewTurn();
+                log("reply monitor turn identity baseline " + (initialTurn || transcript.BeginReplyTurn() ? "captured" : "unavailable; reply delivery remains blocked"));
+                if (initialTurn) log(activeInitialTurn ? (snapshot.BodyCount == 0
+                    ? "reply monitor first turn confirmed by a fully exposed native empty responding turn; fresh body still required"
+                    : "reply monitor first turn confirmed by an observed empty responding turn and fresh logical body identities") :
+                    (snapshot.BodyCount == 0
+                        ? "reply monitor turn confirmed by appended logical question and empty native responding header; fresh body still required"
+                        : "reply monitor turn confirmed by appended logical question and answer identities" + (sawResponding ? "" : " without an observed responding state")));
+                newTurnObservedAtUtc = DateTime.UtcNow;
+                long? respondingToTurnMs = respondingObservedAtUtc.HasValue ? (long?)(newTurnObservedAtUtc.Value - respondingObservedAtUtc.Value).TotalMilliseconds : null;
+                log("reply monitor new turn observed later=" + snapshot.LaterTurns + " source=" + transcript.Status +
+                    (respondingToTurnMs.HasValue ? " respondingToTurnMs=" + respondingToTurnMs.Value : " respondingToTurnMs=unknown"));
+            }
+            firstReplyTextObservedAtUtc = null;
+            sawNewTurn = true;
+            sawNewReplyBodyIdentity = false;
+            streamArmed = true; streamFailed = false;
+        }
+        if (sawNewTurn && snapshot != null && snapshot.LaterTurns == 0 && snapshot.HasNewBodyIdentity && !sawNewReplyBodyIdentity)
+        {
+            sawNewReplyBodyIdentity = true;
+            log("reply monitor new assistant body identity observed");
+        }
+    }
+
+    private void RetireReplyTurn(ChatReplySnapshot reply, IReadOnlyList<object?>? logicalRows)
+    {
+        bool logicalBaseline = transcript.CompleteReplyTurn(reply, logicalRows);
+        log("reply monitor completed turn logical baseline=" + logicalBaseline);
+        sawResponding = false;
+        sawNewTurn = false;
+        sawNewReplyBodyIdentity = false;
+        lastFinishedFirst = FirstBlock(reply.Text);
+        streamArmed = false; streamFailed = false;
+    }
+
+    private bool ObserveStartup(ChatReplySnapshot? snapshot, IReadOnlyList<object?>? logicalRows, bool? responding)
+    {
+        if (needBaseline && responding != false && transcript.BaselineActiveLogicalRows(logicalRows))
+            log("reply monitor active startup logical baseline captured");
+        if (sawNewTurn) return false;
+        bool confirmed = transcript.TryBeginActiveReplyTurn(snapshot, logicalRows, responding);
+        if (lastStartupDetail != transcript.ActiveStartupDetail)
+        {
+            lastStartupDetail = transcript.ActiveStartupDetail;
+            log("reply monitor startup proof=" + lastStartupDetail);
+        }
+        if (!confirmed) return false;
+        needBaseline = false;
+        sawResponding = true;
+        log("reply monitor active startup turn confirmed; existing logical history remains excluded");
+        return true;
+    }
+
+    private void LogStartupRows(FrameworkElement list, IReadOnlyList<ChatItemInfo> items, IReadOnlyList<object?>? logicalRows)
+    {
+        ThreadHelper.ThrowIfNotOnUIThread();
+        string detail = ChatTranscriptReader.DescribeStartupRows(list, items, logicalRows, previousStartupRows);
+        previousStartupRows = logicalRows;
+        if (detail == lastStartupRows) return;
+        lastStartupRows = detail;
+        log("reply monitor startup rows " + detail);
     }
 
     private void Admission(string state)
@@ -435,7 +501,7 @@ internal sealed class ReplyMonitor : IDisposable
             {
                 if (streams.Append(streamId, add))
                 {
-                    streamSent.AddRange(add); streamGrewAt = DateTime.UtcNow;
+                    streamSent.AddRange(add); streamGrewAt = DateTime.UtcNow; streamStalled = false;
                     log("reply monitor streamed blocks=" + add.Length + " total=" + streamSent.Count);
                 }
                 else { streamMismatch = true; streams.Close(streamId); log("reply monitor stopped streaming: the Reader stream is full or closed"); }
@@ -445,8 +511,12 @@ internal sealed class ReplyMonitor : IDisposable
                 streamMismatch = true; streams.Close(streamId);
                 log("reply monitor stopped streaming: earlier paragraphs changed; the rest of this reply is not read");
             }
-            else if (responding != true && DateTime.UtcNow - streamGrewAt > StreamStallLimit)
-                EndStream("no growth for " + StreamStallLimit.TotalSeconds + " s");
+            else if (!streamStalled && responding != true && DateTime.UtcNow - streamGrewAt > StreamStallLimit)
+            {
+                // Idle is not confirmed completion: clearing the prefix here lets the full reply replay on the next look.
+                streamStalled = true;
+                log("reply monitor waiting for confirmed completion after " + StreamStallLimit.TotalSeconds + " s without streaming growth; delivered prefix retained");
+            }
             return false;
         }
         if (streamFailed || responding != true) return false;
@@ -484,7 +554,7 @@ internal sealed class ReplyMonitor : IDisposable
             await ThreadHelper.JoinableTaskFactory.SwitchToMainThreadAsync(lifetime);
             log("reply monitor started streaming blocks=" + head.Length + " result=" + outcome + " totalMs=" + clock.ElapsedMilliseconds);
             if (outcome != "Added") { streams.Close(id); return; }
-            streamId = id; streamSent.Clear(); streamSent.AddRange(head); streamGrewAt = DateTime.UtcNow; streamMismatch = false;
+            streamId = id; streamSent.Clear(); streamSent.AddRange(head); streamGrewAt = DateTime.UtcNow; streamStalled = false; streamMismatch = false;
         }
         catch (OperationCanceledException) { outcome = "Cancelled"; streams.Close(id); }
         catch (Exception error) when (!(error is OutOfMemoryException)) { streams.Close(id); report(error); }
@@ -517,6 +587,7 @@ internal sealed class ReplyMonitor : IDisposable
     private void EndStream(string? reason)
     {
         streamCandidate = Array.Empty<ReplyBlock>();
+        streamStalled = false;
         if (streamId == null) return;
         streams.Close(streamId);
         if (reason != null) log("reply monitor closed the stream: " + reason);

@@ -90,6 +90,37 @@ internal static class ChatTranscriptReaderRegressionTests
                 for (int i = 0; i <= ChatTranscriptBuffer.MaxRows; i++) oversized.Items.Add(new object());
                 Check(ChatTranscriptReader.ReadLogicalIdentities(oversized) == null, "An oversized logical baseline was silently truncated.");
 
+                object[] startupIds = { initial[0].Identity, initial[1].Identity, header, body };
+                var startupList = new ItemsControl { DataContext = new object() };
+                string startup = ChatTranscriptReader.DescribeStartupRows(startupList, initial, startupIds, startupIds);
+                Check(startup.Contains("previousAnchors=0,1,2,3") && startup.Contains("r2:logical=2:flags=AH") &&
+                    startup.Contains("r3:logical=3:flags=B"), "Startup diagnostics lost logical anchors or structural flags.");
+                Check(startup.Contains("contextType=System.Object") && startup.Contains("type=System.Object"),
+                    "Startup diagnostics omitted native context/item type metadata.");
+                Check(!startup.Contains("Question") && !startup.Contains("Paragraph one") && !startup.Contains("GitHub Copilot"),
+                    "Startup diagnostics exposed question, reply or header text.");
+                Check(startup == ChatTranscriptReader.DescribeStartupRows(startupList, initial, startupIds, startupIds),
+                    "Unchanged startup structure produced a different diagnostic signature.");
+                object[] replacedIds = { new object(), new object(), new object(), new object() };
+                string replaced = ChatTranscriptReader.DescribeStartupRows(startupList, initial, replacedIds, startupIds);
+                Check(replaced.Contains("previousAnchors=-1,-1,-1,-1") && replaced.Contains("r2:logical=-1"),
+                    "Startup diagnostics hid replaced logical identities or unmatched realized identities.");
+                Check(ChatTranscriptReader.DescribeStartupRows(startupList, initial, null, null).Contains("logical=unavailable previous=unavailable"),
+                    "Unavailable startup identities were reported as an empty successful baseline.");
+                Check(ChatTranscriptReader.DescribeStartupRows(startupList, Array.Empty<ChatItemInfo>(), Array.Empty<object>(), Array.Empty<object>())
+                    .Contains("logical=0 previous=0 previousAnchors=none realized=0 sample=0"),
+                    "An empty supported transcript was confused with unavailable startup identities.");
+                var diagnosticRows = new List<ChatItemInfo>();
+                for (int i = 0; i < ChatTranscriptBuffer.MaxRows; i++)
+                    diagnosticRows.Add(new ChatItemInfo("private-fixture-content", new[] { ChatTranscriptAnalyzer.BodyViewer }, 5, new object()));
+                string boundedStartup = ChatTranscriptReader.DescribeStartupRows(startupList, diagnosticRows, startupIds, startupIds);
+                Check(boundedStartup.Length < 4096 && boundedStartup.Contains("sample=8") && !boundedStartup.Contains("r8:") &&
+                    !boundedStartup.Contains("private-fixture-content"), "Startup row diagnostics exceeded their bound or leaked text.");
+                int nameReads = row.NameReads, childrenReads = row.ChildrenReads;
+                ChatTranscriptReader.DescribeStartupRows(startupList, initial, startupIds, startupIds);
+                Check(row.NameReads == nameReads && row.ChildrenReads == childrenReads,
+                    "Startup diagnostics performed additional WPF peer traversal.");
+
                 var longList = new TranscriptList();
                 var ignored = new Row("Outside the bounded tail", new object());
                 longList.Rows.Add(UIElementAutomationPeer.CreatePeerForElement(ignored));
@@ -170,6 +201,25 @@ internal static class ChatTranscriptReaderRegressionTests
                 Check(ChatTranscriptAnalyzer.LastReply(Read(out _, new Row("GitHub Copilot", new object()),
                     new Row("GitHub Copilot", new object(), ChatTranscriptAnalyzer.BodyViewer))).BodyCount == 1,
                     "Body text matching the assistant label was mistaken for a header.");
+                foreach (string label in new[] { string.Empty, typeof(Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel).FullName,
+                    new string('h', 100) })
+                {
+                    object[] nativeIds = { new object(), new object(), new Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel(), new object(), new object() };
+                    FrameworkElement nativeList = CreateNativeStartupList(nativeIds, false, label, null);
+                    var nativeRows = ChatTranscriptReader.ReadTail(nativeList, out _, out status);
+                    ChatReplySnapshot native = ChatTranscriptAnalyzer.LastReply(nativeRows);
+                    Check(native != null && native.BodyCount == 0 && native.PrecedingUserIdentities.Count == 2 && nativeRows.Count == 4,
+                        "The native empty response header depended on its delayed accessibility label.");
+                    Check(nativeRows[2].Name == label && nativeRows[2].Markers.Contains(ChatTranscriptAnalyzer.NativeAssistantHeaderMarker),
+                        "Native role extraction changed the original accessibility name or lost its exact-type evidence.");
+                    nativeIds[2] = new object();
+                    Check(ChatTranscriptAnalyzer.LastReply(ChatTranscriptReader.ReadTail(CreateNativeStartupList(nativeIds, false, label, null), out _, out _)) == null,
+                        "An unrecognized model was promoted to assistant by name length, emptiness or a native-looking accessibility name.");
+                    nativeIds[2] = new Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel();
+                    nativeRows = ChatTranscriptReader.ReadTail(CreateNativeStartupList(nativeIds, true, label, "Fresh native answer."), out _, out _);
+                    Check(ChatTranscriptAnalyzer.LastReply(nativeRows).Text == "Fresh native answer.",
+                        "Native header role did not classify the subsequent assistant body.");
+                }
             }
             catch (Exception error) { failure = error; }
         });
@@ -178,6 +228,40 @@ internal static class ChatTranscriptReaderRegressionTests
         thread.Join();
         if (failure != null) throw new InvalidOperationException("Transcript reader peer regression failed: " + failure.Message, failure);
         return assertions;
+    }
+
+    internal static FrameworkElement CreateNativeStartupList(object[] ids, bool includeBody, string headerText, string bodyText,
+        bool includeTool = false, string followingBody = null)
+    {
+        var list = new NativeStartupList { DataContext = new object() };
+        list.Items.Add(new Row("Restore Checkpoint", ids[0]));
+        list.Items.Add(new Row("A neutral fixture question.", ids[1], ChatTranscriptAnalyzer.BodyViewer) { ExtraMarkers = 4 });
+        list.Items.Add(new Row(headerText, ids[2]) { ExtraMarkers = 2 });
+        if (includeBody) list.Items.Add(new Row(bodyText, ids[4], ChatTranscriptAnalyzer.BodyViewer) { ExtraMarkers = 4 });
+        if (includeTool) list.Items.Add(new Row("Tool details must not be spoken", ids[5], "toolCallExpander"));
+        if (followingBody != null) list.Items.Add(new Row(followingBody, ids[6], ChatTranscriptAnalyzer.BodyViewer) { ExtraMarkers = 4 });
+        list.Items.Add(new Row("Actions", ids[3], ChatTranscriptAnalyzer.LikeButton) { ExtraMarkers = 5 });
+        return list;
+    }
+
+    private sealed class NativeStartupList : ItemsControl
+    {
+        protected override AutomationPeer OnCreateAutomationPeer() => new NativeStartupListPeer(this);
+    }
+
+    internal static void RefreshNativeStartupList(FrameworkElement list) =>
+        UIElementAutomationPeer.FromElement(list).ResetChildrenCache();
+
+    private sealed class NativeStartupListPeer : FrameworkElementAutomationPeer
+    {
+        private readonly ItemsControl list;
+        internal NativeStartupListPeer(ItemsControl list) : base(list) { this.list = list; }
+        protected override List<AutomationPeer> GetChildrenCore()
+        {
+            var rows = new List<AutomationPeer>();
+            foreach (Row row in list.Items) rows.Add(UIElementAutomationPeer.CreatePeerForElement(row));
+            return rows;
+        }
     }
 
     private static List<ChatItemInfo> Read(out int count, params Row[] rows)
@@ -277,4 +361,9 @@ internal static class ChatTranscriptReaderRegressionTests
         protected override List<AutomationPeer> GetChildrenCore() => depth == 0 ? new List<AutomationPeer>() :
             new List<AutomationPeer> { new DepthPeer(new FrameworkElement(), depth - 1) };
     }
+}
+
+namespace Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions
+{
+    internal sealed class HarnessResponseHeaderViewModel { }
 }

@@ -22,6 +22,10 @@ independently of peer realization and retains the exposed preceding question. `C
 startup identity baseline, admitting an initial turn only for an unchanged old prefix followed by new ordered question/header/body
 identities. Unknown/oversized controls and changed prefixes fail closed; existing per-snapshot body freshness still applies.
 Monitor/extraction, block and streaming checks pass offline; Exp acceptance and other missed-read-aloud causes remain open.
+The 0.5.129 consecutive-turn candidate renews that complete logical fence only at confirmed completion.
+`ChatTranscriptBuffer` also validates the completed-history prefix per active appended snapshot; `ReplyMonitor`
+can arm a fully exposed empty native appended turn before its new-tail references change. See KEY_FLOWS.md;
+offline fixtures do not establish Exp audible acceptance.
 Local sentence-start trial: `ReplyBlockConverter` offers opt-in conservative plain-prose sentence chunks without changing ordinary conversion.
 `ReplyStreamPlanner` uses identical chunking for incremental/final snapshots; `ReplyMonitor` holds candidate prefixes for two eligible observations
 before admission/append, retaining exact committed-block comparison, turn/identity gates and final stable-idle completion. The frozen `.n100-ss1524`

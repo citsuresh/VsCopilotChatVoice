@@ -70,12 +70,17 @@ namespace VsCopilotChatVoice.Monitor
         private List<ChatItemInfo> retained = new List<ChatItemInfo>();
         private object[]? turnBaseline;
         private object[]? startupBaseline;
+        private object[]? activeStartupBaseline;
+        private object? activeStartupHeader;
+        private object?[] activeStartupQuestion = Array.Empty<object?>();
         private DateTime? unavailableSince;
         // Rows seen pending (the user's own prompts typed during a reply), kept by reference for the life of the transcript.
         private readonly PendingPromptMemory userRows = new PendingPromptMemory();
 
         internal ChatTranscriptStatus Status { get; private set; } = ChatTranscriptStatus.Unavailable;
         internal string RecoveryDetail { get; private set; } = string.Empty;
+        internal string ActiveStartupDetail { get; private set; } = string.Empty;
+        internal bool NeedsLogicalHistoryFence => turnBaseline != null && startupBaseline != null;
 
         internal void Reset()
         {
@@ -83,9 +88,11 @@ namespace VsCopilotChatVoice.Monitor
             userRows.Clear();
             turnBaseline = null;
             startupBaseline = null;
+            ClearActiveStartup();
             unavailableSince = null;
             Status = ChatTranscriptStatus.Unavailable;
             RecoveryDetail = string.Empty;
+            ActiveStartupDetail = string.Empty;
         }
 
         internal bool ExtractionExpired(DateTime utcNow) => unavailableSince.HasValue && utcNow - unavailableSince.Value >= ExtractionLossLimit;
@@ -93,15 +100,133 @@ namespace VsCopilotChatVoice.Monitor
         internal bool BaselineLogicalRows(IReadOnlyList<object?>? identities)
         {
             startupBaseline = IdentifiedRows(identities) ? identities!.Select(identity => identity!).ToArray() : null;
+            if (startupBaseline != null && activeStartupHeader == null) ClearActiveStartup();
             return startupBaseline != null;
         }
 
+        internal bool BaselineActiveLogicalRows(IReadOnlyList<object?>? identities)
+        {
+            if (activeStartupBaseline != null || !IdentifiedRows(identities)) return false;
+            activeStartupBaseline = identities!.Select(identity => identity!).ToArray();
+            return true;
+        }
+
+        internal bool TryBeginActiveReplyTurn(ChatReplySnapshot? snapshot, IReadOnlyList<object?>? identities, bool? responding)
+        {
+            if (snapshot == null) return RejectActiveStartup("NoAssistantTurn");
+            if (turnBaseline != null) return RejectActiveStartup("AlreadyConfirmed");
+            if (activeStartupBaseline == null) return RejectActiveStartup("NoEarlyBaseline");
+            if (!IdentifiedRows(identities)) return RejectActiveStartup("InvalidLogicalRows");
+            if (Status != ChatTranscriptStatus.Current && Status != ChatTranscriptStatus.Recovered) return RejectActiveStartup("UntrackedTranscript");
+            if (snapshot.LaterTurns != 0) return RejectActiveStartup("LaterTurn");
+            if (snapshot.PrecedingUserIdentities.Count < 2) return RejectActiveStartup("QuestionIdentitiesMissing");
+            int previous = -1;
+            foreach (object identity in activeStartupBaseline)
+            {
+                int index = IdentityIndex(identities!, identity);
+                if (index <= previous) return RejectActiveStartup("HistoryChanged baselineRows=" + activeStartupBaseline.Length +
+                    " logicalRows=" + identities!.Count + " anchors=" + string.Join(",", activeStartupBaseline.Take(8).Select(old => IdentityIndex(identities!, old))));
+                previous = index;
+            }
+            if (activeStartupHeader == null)
+            {
+                if (responding != true) return RejectActiveStartup("RespondingUnconfirmed");
+                if (snapshot.BodyCount != 0) return RejectActiveStartup("EmptyTurnNotObserved");
+                if (snapshot.HeaderIdentity == null) return RejectActiveStartup("AssistantHeaderMissing");
+                previous = -1;
+                foreach (object? identity in snapshot.PrecedingUserIdentities.Concat(new[] { snapshot.HeaderIdentity }))
+                {
+                    int index = IdentityIndex(activeStartupBaseline, identity);
+                    if (index <= previous) return RejectActiveStartup("QuestionOrHeaderChanged baselineRows=" + activeStartupBaseline.Length +
+                        " questionAnchors=" + string.Join(",", snapshot.PrecedingUserIdentities.Take(8).Select(row => IdentityIndex(activeStartupBaseline, row))) +
+                        " headerAnchor=" + IdentityIndex(activeStartupBaseline, snapshot.HeaderIdentity));
+                    previous = index;
+                }
+                // Every old row after this header must be a known non-body row, not an unrealized old answer.
+                foreach (object identity in activeStartupBaseline.Skip(previous + 1))
+                {
+                    ChatItemInfo? row = retained.FirstOrDefault(item => ReferenceEquals(item.Identity, identity));
+                    if (row == null || !IsKnownNonBodyTail(row))
+                        return RejectActiveStartup("UnprovenOldTail row=" + IdentityIndex(activeStartupBaseline, identity) +
+                            " realized=" + (row != null) + " body=" + (row?.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer) == true));
+                }
+                activeStartupHeader = snapshot.HeaderIdentity;
+                activeStartupQuestion = snapshot.PrecedingUserIdentities.ToArray();
+                // A fully exposed first question has no previous answer to replay. Arm it while its
+                // native response header is still empty, before Copilot recreates the row objects.
+                if (IsExposedNativeFirstTurn(snapshot))
+                {
+                    turnBaseline = activeStartupBaseline;
+                    startupBaseline = null;
+                    ClearActiveStartup();
+                    ActiveStartupDetail = "ConfirmedEmptyNativeTurn";
+                    return true;
+                }
+            }
+            if (!ReferenceEquals(snapshot.HeaderIdentity, activeStartupHeader) ||
+                snapshot.PrecedingUserIdentities.Count != activeStartupQuestion.Length ||
+                snapshot.PrecedingUserIdentities.Where((identity, index) => !ReferenceEquals(identity, activeStartupQuestion[index])).Any())
+                return RejectActiveStartup("AnchoredTurnChanged");
+            if (snapshot.BodyIdentities.Count == 0) return RejectActiveStartup("FreshBodyPending");
+            previous = IdentityIndex(identities!, activeStartupHeader);
+            foreach (object? identity in snapshot.BodyIdentities)
+            {
+                int index = IdentityIndex(identities!, identity);
+                if (index <= previous || IdentityIndex(activeStartupBaseline, identity) >= 0) return RejectActiveStartup("BodyNotFreshOrOrdered");
+                previous = index;
+            }
+            turnBaseline = activeStartupBaseline;
+            startupBaseline = null;
+            ClearActiveStartup();
+            snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot);
+            ActiveStartupDetail = "Confirmed";
+            return snapshot.HasNewBodyIdentity;
+        }
+
+        private bool RejectActiveStartup(string detail)
+        {
+            ActiveStartupDetail = detail;
+            return false;
+        }
+
+        private bool IsExposedNativeFirstTurn(ChatReplySnapshot snapshot)
+        {
+            if (activeStartupBaseline == null || retained.Count != activeStartupBaseline.Length ||
+                IdentityIndex(activeStartupBaseline, snapshot.HeaderIdentity) != snapshot.PrecedingUserIdentities.Count)
+                return false;
+            for (int i = 0; i < activeStartupBaseline.Length; i++)
+                if (!ReferenceEquals(retained[i].Identity, activeStartupBaseline[i])) return false;
+            for (int i = 0; i < snapshot.PrecedingUserIdentities.Count; i++)
+                if (!ReferenceEquals(snapshot.PrecedingUserIdentities[i], activeStartupBaseline[i])) return false;
+            ChatItemInfo header = retained[snapshot.PrecedingUserIdentities.Count];
+            return header.Markers.Contains(ChatTranscriptAnalyzer.NativeAssistantHeaderMarker) &&
+                ChatTranscriptAnalyzer.IsAssistantHeader(header);
+        }
+
+        private void ClearActiveStartup()
+        {
+            activeStartupBaseline = null;
+            activeStartupHeader = null;
+            activeStartupQuestion = Array.Empty<object?>();
+        }
+
+        private static int IdentityIndex(IReadOnlyList<object?> identities, object? identity)
+        {
+            if (identity != null)
+                for (int i = 0; i < identities.Count; i++)
+                    if (ReferenceEquals(identity, identities[i])) return i;
+            return -1;
+        }
+
         internal bool TryBeginInitialReplyTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?>? identities)
+            => TryBeginAppendedReplyTurn(snapshot, identities, null);
+
+        internal bool TryBeginAppendedReplyTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?>? identities, bool? responding)
         {
             if (snapshot == null) throw new ArgumentNullException(nameof(snapshot));
             if ((Status != ChatTranscriptStatus.Current && Status != ChatTranscriptStatus.Recovered) ||
                 turnBaseline != null || startupBaseline == null || !IdentifiedRows(identities) ||
-                identities!.Count < startupBaseline.Length || snapshot.PrecedingUserIdentities.Count < 2 || snapshot.BodyIdentities.Count == 0)
+                identities!.Count < startupBaseline.Length || snapshot.PrecedingUserIdentities.Count < 2 || snapshot.LaterTurns != 0)
                 return false;
             for (int i = 0; i < startupBaseline.Length; i++)
                 if (!ReferenceEquals(startupBaseline[i], identities[i])) return false;
@@ -117,10 +242,66 @@ namespace VsCopilotChatVoice.Monitor
                 if (index < 0) return false;
                 previous = index;
             }
+            if (snapshot.BodyCount == 0)
+            {
+                if (responding != true || !IsExposedAppendedNativeTurn(snapshot, identities)) return false;
+                turnBaseline = identities.Select(identity => identity!).ToArray();
+                return true;
+            }
+            if (snapshot.BodyIdentities.Count == 0) return false;
             turnBaseline = startupBaseline;
-            startupBaseline = null;
             snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot);
             return snapshot.HasNewBodyIdentity;
+        }
+
+        private bool IsExposedAppendedNativeTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?> identities)
+        {
+            int start = startupBaseline!.Length;
+            if (identities.Count != start + retained.Count ||
+                IdentityIndex(identities, snapshot.HeaderIdentity) != start + snapshot.PrecedingUserIdentities.Count)
+                return false;
+            for (int i = 0; i < retained.Count; i++)
+                if (!ReferenceEquals(retained[i].Identity, identities[start + i])) return false;
+            for (int i = 0; i < snapshot.PrecedingUserIdentities.Count; i++)
+                if (!ReferenceEquals(snapshot.PrecedingUserIdentities[i], identities[start + i])) return false;
+            ChatItemInfo header = retained[snapshot.PrecedingUserIdentities.Count];
+            return header.Markers.Contains(ChatTranscriptAnalyzer.NativeAssistantHeaderMarker) &&
+                ChatTranscriptAnalyzer.IsAssistantHeader(header) &&
+                retained.Skip(snapshot.PrecedingUserIdentities.Count + 1).All(IsKnownNonBodyTail);
+        }
+
+        private static bool IsKnownNonBodyTail(ChatItemInfo row) => !row.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer) &&
+            (row.Markers.Contains(ChatTranscriptAnalyzer.LikeButton) || row.Markers.Contains("toolCallExpander") || row.Markers.Contains("HeaderSite"));
+
+        private bool MatchesLogicalTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?>? identities)
+        {
+            if (!IdentifiedRows(identities) || snapshot.PrecedingUserIdentities.Count < 2) return false;
+            if (startupBaseline != null && (identities!.Count < startupBaseline.Length ||
+                startupBaseline.Where((identity, index) => !ReferenceEquals(identity, identities[index])).Any())) return false;
+            int previous = startupBaseline?.Length - 1 ?? -1;
+            foreach (object? identity in snapshot.PrecedingUserIdentities.Concat(new[] { snapshot.HeaderIdentity }).Concat(snapshot.BodyIdentities))
+            {
+                int index = IdentityIndex(identities!, identity);
+                if (index <= previous) return false;
+                previous = index;
+            }
+            return true;
+        }
+
+        internal void ValidateReplyHistory(ChatReplySnapshot? snapshot, IReadOnlyList<object?>? identities)
+        {
+            if (snapshot != null && NeedsLogicalHistoryFence)
+                snapshot.HasNewBodyIdentity = HasFreshBodies(snapshot) && MatchesLogicalTurn(snapshot, identities);
+        }
+
+        internal bool CompleteReplyTurn(ChatReplySnapshot snapshot, IReadOnlyList<object?>? identities)
+        {
+            bool complete = (Status == ChatTranscriptStatus.Current || Status == ChatTranscriptStatus.Recovered) &&
+                snapshot.Finished && HasFreshBodies(snapshot) && MatchesLogicalTurn(snapshot, identities);
+            // Only a confirmed completion renews the fence; invalid logical history cannot be rebased.
+            turnBaseline = null;
+            ClearActiveStartup();
+            return BaselineLogicalRows(complete ? identities : null);
         }
 
         private static bool IdentifiedRows(IReadOnlyList<object?>? identities)
@@ -268,6 +449,7 @@ namespace VsCopilotChatVoice.Monitor
         internal const string LikeButton = "PART_LikeButton";
         internal const string BodyViewer = "PART_FlowScrollViewer";
         internal const string AssistantHeader = "GitHub Copilot";
+        internal const string NativeAssistantHeaderMarker = "NativeAssistantHeader";
         private const string RestoreHeader = "Restore Checkpoint";
         // Every message row carries a hidden "Pending" label. The reader adds this marker only while that label is on screen, which is
         // the short moment (about a second) a prompt typed during a reply is shown as pending. That row is the user's prompt: it has no
@@ -280,9 +462,13 @@ namespace VsCopilotChatVoice.Monitor
 
         private enum Role { Header, Assistant, User, Footer, Tool, Unknown }
 
-        internal static bool IsHeaderCandidate(ChatItemInfo item) => item.ChildCount <= 2 && item.Name.Length <= 60 &&
+        internal static bool IsHeaderCandidate(ChatItemInfo item) => item.ChildCount <= 2 &&
+            (item.Name.Length <= 60 || item.Markers.Contains(NativeAssistantHeaderMarker)) &&
             !item.Markers.Contains(LikeButton) && !item.Markers.Contains(BodyViewer) &&
             !item.Markers.Contains("toolCallExpander") && !item.Markers.Contains("HeaderSite") && !CostFooter.IsMatch(item.Name);
+
+        internal static bool IsAssistantHeader(ChatItemInfo item) => IsHeaderCandidate(item) &&
+            (item.Name == AssistantHeader || item.Markers.Contains(NativeAssistantHeaderMarker));
 
         // userRows: prompts already seen pending (identity and text). Rows seen pending now are added to it, so the caller keeps it between looks.
         internal static ChatReplySnapshot? LastReply(IReadOnlyList<ChatItemInfo> items, PendingPromptMemory? userRows = null)
@@ -297,7 +483,7 @@ namespace VsCopilotChatVoice.Monitor
             int turn = 0;
             foreach (ChatItemInfo item in items)
             {
-                string name = item.Name;
+                string name = IsAssistantHeader(item) ? AssistantHeader : item.Name;
                 if (item.Markers.Contains(LikeButton)) { roles.Add((Role.Footer, turn, name, item.Identity)); turnRole = null; }
                 else if (item.Markers.Contains(BodyViewer))
                 {

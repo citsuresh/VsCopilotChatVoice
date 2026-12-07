@@ -541,6 +541,8 @@ if (args.Length == 1 && args[0] == "--computer-audio-probe") return ComputerAudi
 if (args.Length == 1 && args[0] == "--chat-monitor-probe") return ChatMonitorRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--reply-blocks-probe") return ReplyBlockConverterRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--reply-stream-probe") return ReplyStreamRegressionTests.Run();
+if (args.Length == 2 && args[0] == "--reply-monitor-stream-probe") return NativeReaderRegressionTests.RunMonitorStream(args[1]);
+if (args.Length == 2 && args[0] == "--reply-monitor-startup-probe") return NativeReaderRegressionTests.RunMonitorStartup(args[1]);
 if (args.Length == 1 && args[0] == "--transcription-setup-probe") return TranscriptionSetupRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--engine-check-probe") return EngineCheckRegressionTests.Run();
 if (args.Length == 1 && args[0] == "--foreground-access-probe") return ForegroundAccessRegressionTests.Run();

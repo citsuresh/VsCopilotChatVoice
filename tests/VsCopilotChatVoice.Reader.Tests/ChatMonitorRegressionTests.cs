@@ -27,6 +27,9 @@ internal static class ChatMonitorRegressionTests
             Analyzer();
             TranscriptBuffer();
             InitialReplyTurn();
+            ActiveStartupReplyTurn();
+            NativeEmptyStartupReplyTurn();
+            ConsecutiveNativeReplyTurns();
             TranscriptInsertions();
             TranscriptDiagnostics();
             Tracker();
@@ -304,6 +307,270 @@ internal static class ChatMonitorRegressionTests
             Check(!buffer.BaselineLogicalRows(invalid), "An unsupported or oversized logical baseline was accepted.");
         Check(buffer.BaselineLogicalRows(Enumerable.Range(0, ChatTranscriptBuffer.MaxRows).Select(_ => new object()).ToArray()),
             "The exact logical baseline row limit was rejected.");
+    }
+
+    private static void ConsecutiveNativeReplyTurns()
+    {
+        DateTime now = DateTime.UtcNow;
+        var buffer = new ChatTranscriptBuffer();
+        ChatItemInfo[] Empty() => new[] { Header("Restore Checkpoint", new object()), Body("Question.", new object()),
+            new ChatItemInfo("", new[] { ChatTranscriptAnalyzer.NativeAssistantHeaderMarker }, 2, new object()), Footer(new object()) };
+        ChatItemInfo[] Answer(ChatItemInfo[] empty, object identity = null) => new[] { empty[0], empty[1], empty[2],
+            Body("Identical completed answer.", identity ?? new object()), empty[3] };
+        object[] Ids(ChatItemInfo[] rows) => rows.Select(row => row.Identity).ToArray();
+        ChatReplySnapshot Observe(ChatItemInfo[] rows) => buffer.Observe(rows, now);
+        object[] CompleteFirst()
+        {
+            buffer.Reset();
+            var empty = Empty();
+            buffer.BaselineActiveLogicalRows(Ids(empty));
+            Check(buffer.TryBeginActiveReplyTurn(Observe(empty), Ids(empty), true), "First native turn did not establish its pre-churn proof.");
+            var first = Answer(Empty());
+            Check(buffer.CompleteReplyTurn(Observe(first), Ids(first)), "Confirmed first completion did not renew its logical append fence.");
+            Check(!Observe(first).HasNewBodyIdentity && !buffer.TryBeginAppendedReplyTurn(Observe(first), Ids(first), true),
+                "Idle/reopened old history was rearmed after first completion.");
+            return Ids(first);
+        }
+        object[] prefix = CompleteFirst();
+        foreach (int turn in new[] { 2, 3 })
+        {
+            var empty = Empty();
+            object[] logical = prefix.Concat(Ids(empty)).ToArray();
+            foreach (bool? responding in new bool?[] { null, false })
+                Check(!buffer.TryBeginAppendedReplyTurn(Observe(empty), logical, responding), "An empty native next turn was armed without trusted responding evidence.");
+            Check(buffer.TryBeginAppendedReplyTurn(Observe(empty), logical, true) && !Observe(empty).HasNewBodyIdentity,
+                "A fresh native appended empty turn was not armed before tail recreation.");
+            var answer = Answer(Empty());
+            object[] completedRows = prefix.Concat(Ids(answer)).ToArray();
+            ChatReplySnapshot completed = Observe(answer);
+            Check(completed.LaterTurns == 0 && completed.HasNewBodyIdentity, "Consecutive native tail replacement lost body freshness.");
+            Check(buffer.CompleteReplyTurn(completed, completedRows), "Consecutive identical completion did not renew the next-turn fence.");
+            Check(!buffer.TryBeginAppendedReplyTurn(Observe(answer), completedRows, true), "Retired native history replayed on responding observation.");
+            prefix = completedRows;
+        }
+        foreach (int invalidCase in Enumerable.Range(0, 9))
+        {
+            prefix = CompleteFirst();
+            var empty = Empty();
+            object[] logical = prefix.Concat(Ids(empty)).ToArray();
+            object[] invalid = logical.ToArray();
+            switch (invalidCase)
+            {
+                case 0: invalid = null; break;
+                case 1: invalid[0] = new object(); break;
+                case 2: invalid = logical.Skip(1).ToArray(); break;
+                case 3: invalid[0] = prefix[1]; invalid[1] = prefix[0]; break;
+                case 4: invalid[6] = invalid[5]; break;
+                case 5: invalid[7] = null; break;
+                case 6: invalid = logical.Concat(new[] { new object() }).ToArray(); break;
+                case 7: invalid[5] = prefix[0]; break;
+                case 8: invalid = Enumerable.Range(0, ChatTranscriptBuffer.MaxRows + 1).Select(_ => new object()).ToArray(); break;
+            }
+            Check(!buffer.TryBeginAppendedReplyTurn(Observe(empty), invalid, true),
+                "Missing, changed, reordered, duplicated, stale, unrealized or oversized history armed a native next turn.");
+            Check(buffer.TryBeginAppendedReplyTurn(Observe(empty), logical, true), "A rejected observation destroyed the completed logical fence.");
+        }
+        foreach (bool missingHeader in new[] { false, true })
+        {
+            prefix = CompleteFirst();
+            var empty = Empty();
+            empty[missingHeader ? 2 : 0] = Header("", empty[missingHeader ? 2 : 0].Identity);
+            ChatReplySnapshot candidate = Observe(empty);
+            Check(candidate == null || !buffer.TryBeginAppendedReplyTurn(candidate, prefix.Concat(Ids(empty)).ToArray(), true),
+                "An unknown native header or missing preceding question enabled empty-turn admission.");
+        }
+        foreach (int invalidCase in Enumerable.Range(0, 5))
+        {
+            prefix = CompleteFirst();
+            var empty = Empty();
+            buffer.TryBeginAppendedReplyTurn(Observe(empty), prefix.Concat(Ids(empty)).ToArray(), true);
+            var answer = Answer(Empty());
+            ChatReplySnapshot reply = Observe(answer);
+            object[] logical = prefix.Concat(Ids(answer)).ToArray();
+            switch (invalidCase)
+            {
+                case 0: logical = null; break;
+                case 1: logical[0] = new object(); break;
+                case 2: logical[7] = null; break;
+                case 3: logical[6] = logical[5]; break;
+                case 4: reply.HasFooter = false; break;
+            }
+            Check(!buffer.CompleteReplyTurn(reply, logical), "Unconfirmed completion or arbitrary replaced history renewed the next-turn fence.");
+            empty = Empty();
+            Check(!buffer.TryBeginAppendedReplyTurn(Observe(empty), prefix.Concat(Ids(empty)).ToArray(), true),
+                "A failed completion baseline retained permission for a future native turn.");
+        }
+        prefix = CompleteFirst();
+        var activeEmpty = Empty();
+        buffer.TryBeginAppendedReplyTurn(Observe(activeEmpty), prefix.Concat(Ids(activeEmpty)).ToArray(), true);
+        var activeAnswer = Answer(Empty());
+        object[] activeLogical = prefix.Concat(Ids(activeAnswer)).ToArray();
+        foreach (object[] invalid in new[] { null, activeLogical.Skip(1).ToArray(),
+            new[] { new object() }.Concat(activeLogical.Skip(1)).ToArray(),
+            new[] { prefix[1], prefix[0] }.Concat(activeLogical.Skip(2)).ToArray() })
+        {
+            ChatReplySnapshot active = Observe(activeAnswer);
+            buffer.ValidateReplyHistory(active, invalid);
+            Check(!active.HasNewBodyIdentity, "Missing or replaced older history remained eligible during an active appended native turn.");
+            active = Observe(activeAnswer);
+            buffer.ValidateReplyHistory(active, activeLogical);
+            Check(active.HasNewBodyIdentity, "A rejected active observation destroyed the valid completed-history fence.");
+        }
+        var staleHeader = new[] { Header("Restore Checkpoint", prefix[0]), Body("Old question.", prefix[1]),
+            new ChatItemInfo("", new[] { ChatTranscriptAnalyzer.NativeAssistantHeaderMarker }, 2, prefix[2]),
+            Body("Re-realized old answer.", new object()), Footer(new object()) };
+        ChatReplySnapshot staleSnapshot = Observe(staleHeader);
+        buffer.ValidateReplyHistory(staleSnapshot, prefix.Concat(Ids(staleHeader).Skip(3)).ToArray());
+        Check(!staleSnapshot.HasNewBodyIdentity, "A new body under an old historical native header bypassed the active logical fence.");
+        prefix = CompleteFirst();
+        buffer.Reset();
+        var resetTail = Empty();
+        Check(!buffer.TryBeginAppendedReplyTurn(Observe(resetTail), prefix.Concat(Ids(resetTail)).ToArray(), true),
+            "Reset retained the reusable next-turn fence.");
+    }
+
+    private static void NativeEmptyStartupReplyTurn()
+    {
+        DateTime now = DateTime.UtcNow;
+        object[] ids = Enumerable.Range(0, 5).Select(_ => new object()).ToArray();
+        var empty = new[] { Header("Restore Checkpoint", ids[0]), Body("Question.", ids[1]),
+            new ChatItemInfo("Early native header label is not yet available.", new[] { ChatTranscriptAnalyzer.NativeAssistantHeaderMarker }, 2, ids[2]), Footer(ids[3]) };
+        object[] baseline = ids.Take(4).ToArray();
+        var buffer = new ChatTranscriptBuffer();
+        ChatReplySnapshot Observe(ChatItemInfo[] rows) => buffer.Observe(rows, now);
+        void Capture() { buffer.Reset(); buffer.BaselineActiveLogicalRows(baseline); }
+        Capture();
+        Check(buffer.TryBeginActiveReplyTurn(Observe(empty), baseline, true), "A fully realized native first turn was not armed before row recreation.");
+        Check(buffer.ActiveStartupDetail == "ConfirmedEmptyNativeTurn" && !Observe(empty).HasNewBodyIdentity,
+            "Empty native confirmation implied a deliverable body.");
+        var recreated = new[] { Header("Restore Checkpoint", new object()), Body("Question.", new object()),
+            new ChatItemInfo("", new[] { ChatTranscriptAnalyzer.NativeAssistantHeaderMarker }, 2, new object()),
+            Body("The fresh first reply.", new object()), Footer(new object()) };
+        Check(Observe(recreated).HasNewBodyIdentity, "Established native first turn lost freshness when all logical objects were recreated.");
+        foreach (bool? responding in new bool?[] { null, false })
+        {
+            Capture(); Check(!buffer.TryBeginActiveReplyTurn(Observe(empty), baseline, responding), "Missing responding proof armed an empty native turn.");
+            Check(!buffer.TryBeginActiveReplyTurn(Observe(recreated), recreated.Select(row => row.Identity).ToArray(), true),
+                "Recreated history without prior responding proof bypassed the original identity fence.");
+        }
+        Capture();
+        var populated = new[] { empty[0], empty[1], empty[2], Body("Restored reply.", ids[4]), empty[3] };
+        Check(!buffer.TryBeginActiveReplyTurn(Observe(populated), new[] { ids[0], ids[1], ids[2], ids[4], ids[3] }, true),
+            "A populated native reply was treated as an observed empty turn.");
+        Capture(); buffer.Reset();
+        Check(!buffer.TryBeginActiveReplyTurn(Observe(recreated), recreated.Select(row => row.Identity).ToArray(), true), "Reset retained native startup permission.");
+        Capture();
+        Check(!buffer.TryBeginActiveReplyTurn(Observe(empty), new[] { new object(), ids[1], ids[2], ids[3] }, true),
+            "Stale native startup proof bypassed HistoryChanged.");
+        foreach (bool realized in new[] { false, true })
+        {
+            buffer.Reset();
+            object old = new object();
+            object[] history = new[] { old }.Concat(baseline).ToArray();
+            buffer.BaselineActiveLogicalRows(history);
+            ChatItemInfo[] rows = realized ? new[] { Body("Older restored answer.", old) }.Concat(empty).ToArray() : empty;
+            Check(!buffer.TryBeginActiveReplyTurn(Observe(rows), history, true),
+                "Realized or hidden prior history enabled early native confirmation.");
+            Check(!buffer.TryBeginActiveReplyTurn(Observe(recreated), recreated.Select(row => row.Identity).ToArray(), true),
+                "Prior history was arbitrarily rebased after native reference replacement.");
+        }
+        buffer.Reset();
+        object unseen = new object();
+        object[] hiddenTail = new[] { ids[0], ids[1], ids[2], unseen, ids[3] };
+        buffer.BaselineActiveLogicalRows(hiddenTail);
+        Check(!buffer.TryBeginActiveReplyTurn(Observe(empty), hiddenTail, true), "An unrealized old answer after the native header enabled early confirmation.");
+        Capture();
+        var oldBody = new[] { empty[0], empty[1], empty[2], Body("Reused footer as body.", ids[3]) };
+        buffer.TryBeginActiveReplyTurn(Observe(empty), baseline, true);
+        Check(!Observe(oldBody).HasNewBodyIdentity, "Early native admission weakened the old-body identity guard.");
+        Check(!Observe(new[] { empty[0], empty[1], empty[2], Body("Unknown identity.") }).HasNewBodyIdentity,
+            "Early native admission accepted an unidentified body.");
+    }
+
+    private static void ActiveStartupReplyTurn()
+    {
+        DateTime now = new DateTime(2026, 12, 7, 9, 0, 0, DateTimeKind.Utc);
+        object[] ids = Enumerable.Range(0, 8).Select(_ => new object()).ToArray();
+        object[] baseline = ids.Take(4).ToArray();
+        object[] logical = new[] { ids[0], ids[1], ids[2], ids[4], ids[3] };
+        var empty = new[] { Header("User", ids[0]), Body("New question.", ids[1]), Header("GitHub Copilot", ids[2]), Footer(ids[3]) };
+        var answer = new[] { empty[0], empty[1], empty[2], Body("New answer.", ids[4]), empty[3] };
+        var buffer = new ChatTranscriptBuffer();
+        void Capture()
+        {
+            buffer.Reset();
+            Check(buffer.BaselineActiveLogicalRows(baseline), "The busy startup identity fence was not captured.");
+            Check(!buffer.BaselineActiveLogicalRows(logical), "A later poll replaced the original busy-startup fence.");
+            ChatReplySnapshot waiting = buffer.Observe(empty, now)!;
+            Check(!buffer.TryBeginActiveReplyTurn(waiting, baseline, true), "An empty turn was delivered while observing its active anchor.");
+            Check(!buffer.BaselineLogicalRows(null), "Busy startup fabricated an idle baseline.");
+        }
+        Capture();
+        Check(buffer.ActiveStartupDetail == "FreshBodyPending", "The observed empty turn did not report its content-free wait state.");
+        ChatReplySnapshot reply = buffer.Observe(answer, now)!;
+        Check(buffer.TryBeginActiveReplyTurn(reply, logical, false) && reply.HasNewBodyIdentity,
+            "An observed empty responding turn lost its fresh answer when responding ended.");
+        Check(buffer.ActiveStartupDetail == "Confirmed", "Successful active startup did not report confirmation.");
+        Check(!buffer.TryBeginActiveReplyTurn(reply, logical, true), "The busy-startup turn was armed twice.");
+        Check(buffer.Observe(answer, now)!.HasNewBodyIdentity, "The admitted busy-startup body lost freshness on the next poll.");
+        foreach (bool? responding in new bool?[] { null, false })
+        {
+            buffer.Reset(); buffer.BaselineActiveLogicalRows(baseline);
+            buffer.TryBeginActiveReplyTurn(buffer.Observe(empty, now), baseline, responding);
+            Check(!buffer.TryBeginActiveReplyTurn(buffer.Observe(answer, now), logical, true),
+                "Missing responding evidence admitted an already-populated turn.");
+        }
+        foreach (object[] invalid in new[]
+        {
+            null, logical.Skip(1).ToArray(), new[] { ids[1], ids[0], ids[2], ids[4], ids[3] },
+            new[] { new object(), ids[1], ids[2], ids[4], ids[3] }, logical.Concat(new[] { ids[0] }).ToArray(),
+            logical.Concat(new object[] { null }).ToArray(), logical.Concat(new object[] { "text" }).ToArray(),
+            logical.Concat(new object[] { 1 }).ToArray(), new[] { ids[0], ids[1], ids[4], ids[2], ids[3] },
+            Enumerable.Range(0, ChatTranscriptBuffer.MaxRows + 1).Select(_ => new object()).ToArray()
+        })
+        {
+            Capture(); reply = buffer.Observe(answer, now)!;
+            Check(!buffer.TryBeginActiveReplyTurn(reply, invalid, true) && !reply.HasNewBodyIdentity,
+                "Changed ordering/history or unsupported logical identities bypassed busy-startup admission.");
+            Check(buffer.TryBeginActiveReplyTurn(reply, logical, true), "An invalid poll destroyed a valid active-turn anchor.");
+        }
+        foreach (ChatItemInfo[] stale in new[]
+        {
+            new[] { empty[0], empty[1], empty[2], Body("Old answer.", ids[3]) },
+            new[] { empty[0], empty[1], empty[2], Body("Old answer.", ids[3]), answer[3] },
+            new[] { empty[0], empty[1], Header("GitHub Copilot", ids[5]), answer[3], empty[3] },
+            new[] { Header("User", ids[5]), empty[1], empty[2], answer[3], empty[3] },
+            new[] { empty[0], empty[1], empty[2], Body("Unknown answer."), empty[3] },
+            answer.Concat(new[] { Header("User", ids[5]), Body("Next question.", ids[6]) }).ToArray()
+        })
+        {
+            Capture(); reply = buffer.Observe(stale, now)!;
+            Check(!buffer.TryBeginActiveReplyTurn(reply, logical.Concat(new[] { ids[5], ids[6] }).ToArray(), true) && !reply.HasNewBodyIdentity,
+                "An old/mixed body, replaced question/header, unidentified body or later turn bypassed the active anchor.");
+        }
+        buffer.Reset();
+        object[] oldLogical = new[] { ids[0], ids[1], ids[2], ids[5], ids[3] };
+        buffer.BaselineActiveLogicalRows(oldLogical);
+        buffer.TryBeginActiveReplyTurn(buffer.Observe(empty, now), oldLogical, true);
+        Check(buffer.ActiveStartupDetail.StartsWith("UnprovenOldTail row=", StringComparison.Ordinal),
+            "An unrealized old answer did not identify its rejecting structural guard.");
+        reply = buffer.Observe(answer, now)!;
+        Check(!buffer.TryBeginActiveReplyTurn(reply, oldLogical.Concat(new[] { ids[4] }).ToArray(), true),
+            "An unrealized existing body after the header was treated as a proven empty turn.");
+        buffer.Reset(); buffer.BaselineActiveLogicalRows(logical);
+        buffer.TryBeginActiveReplyTurn(buffer.Observe(answer, now), logical, true);
+        Check(!buffer.TryBeginActiveReplyTurn(buffer.Observe(answer, now), logical, true), "An already-populated active reply was read at startup.");
+        Capture(); buffer.Reset();
+        Check(!buffer.TryBeginActiveReplyTurn(buffer.Observe(answer, now), logical, true), "Chat reset retained a busy-startup anchor.");
+        Capture();
+        reply = buffer.Observe(new[] { empty[0], empty[1], empty[2], Body(new string('x', ChatTranscriptBuffer.MaxChars + 1), ids[4]), empty[3] }, now)!;
+        Check(!buffer.TryBeginActiveReplyTurn(reply, logical, true), "Busy-startup admission bypassed the character budget.");
+        foreach (object[] invalid in new[] { null, new object[] { null }, new object[] { "text" }, new object[] { 1 },
+            new[] { ids[0], ids[0] }, Enumerable.Range(0, ChatTranscriptBuffer.MaxRows + 1).Select(_ => new object()).ToArray() })
+        {
+            buffer.Reset();
+            Check(!buffer.BaselineActiveLogicalRows(invalid), "An unsupported busy-startup identity fence was accepted.");
+        }
     }
 
     private static void TranscriptInsertions()

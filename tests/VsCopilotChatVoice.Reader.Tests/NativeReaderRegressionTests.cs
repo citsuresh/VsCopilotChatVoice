@@ -103,6 +103,350 @@ internal static class NativeReaderRegressionTests
         }
     }
 
+    internal static int RunMonitorStream(string assemblyPath)
+    {
+        ResolveEventHandler resolve = ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        try
+        {
+            assembly = Assembly.LoadFrom(Path.GetFullPath(assemblyPath));
+            MonitorStreamIdleCompletion();
+            Console.WriteLine("PASS: actual-DLL monitor stream idle completion, " + assertions + " assertions; no chat, speech or preferences.");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally { AppDomain.CurrentDomain.AssemblyResolve -= resolve; }
+    }
+
+    internal static int RunMonitorStartup(string assemblyPath)
+    {
+        ResolveEventHandler resolve = ResolveSdk;
+        AppDomain.CurrentDomain.AssemblyResolve += resolve;
+        try
+        {
+            assembly = Assembly.LoadFrom(Path.GetFullPath(assemblyPath));
+            foreach (bool settleBeforeBody in new[] { false, true })
+                MonitorStartupReply(settleBeforeBody);
+            foreach (string earlyLabel in new[] { string.Empty,
+                typeof(Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel).FullName })
+                foreach (bool identicalReply in new[] { false, true })
+                    MonitorNativeStartupReply(earlyLabel, identicalReply);
+            Console.WriteLine("PASS: actual-DLL monitor startup admission, " + assertions + " assertions; no chat, speech or preferences.");
+            return 0;
+        }
+        catch (Exception error) { Console.Error.WriteLine("FAIL: " + error); return 1; }
+        finally { AppDomain.CurrentDomain.AssemblyResolve -= resolve; }
+    }
+
+    private static void MonitorNativeStartupReply(string earlyLabel, bool identicalReply)
+    {
+        Type monitorType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReplyMonitor", true);
+        Type readerType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ChatTranscriptReader", true);
+        Type registryType = assembly.GetType("VsCopilotChatVoice.Monitor.ReplyStreamRegistry", true);
+        object registry = Activator.CreateInstance(registryType, Members, null, new object[] { null }, null);
+        object delivery = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(
+            assembly.GetType("VsCopilotChatVoice.VisualStudio.ExplicitReplyDelivery", true));
+        var messages = new List<string>();
+        object monitor = Activator.CreateInstance(monitorType, Members, null, new object[]
+            { delivery, registry, new Action<string>(messages.Add), new Action<Exception>(error => { throw error; }), CancellationToken.None }, null);
+        object buffer = monitorType.GetField("transcript", Members).GetValue(monitor);
+        object tracker = monitorType.GetField("tracker", Members).GetValue(monitor);
+        object[] Ids() => new object[] { new object(), new object(),
+            new Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel(), new object(), new object(), new object(), new object() };
+        object[] ids = Ids();
+        var list = (ItemsControl)ChatTranscriptReaderRegressionTests.CreateNativeStartupList(ids, false, earlyLabel, null);
+        monitorType.GetField("observedList", Members).SetValue(monitor, list);
+        object context = list.DataContext;
+        int tailStart = 0;
+        object Read()
+        {
+            object[] arguments = { list, 0, null };
+            object rows = readerType.GetMethod("ReadTail", Static).Invoke(null, arguments);
+            Check(arguments[2].ToString() == "Complete", "Native fixture extraction was not complete.");
+            object snapshot = buffer.GetType().GetMethod("Observe", Members).Invoke(buffer, new object[] { rows, DateTime.UtcNow });
+            Check(snapshot != null && (int)Get(snapshot, "LaterTurns") == 0,
+                "The native consecutive-turn fixture unexpectedly relied on an older assistant/later-turn signal.");
+            return snapshot;
+        }
+        bool Startup(object snapshot, bool? responding)
+        {
+            object logical = readerType.GetMethod("ReadLogicalIdentities", Static).Invoke(null, new object[] { list });
+            return (bool)monitorType.GetMethod("ObserveStartup", Members).Invoke(monitor, new object[] { snapshot, logical, responding });
+        }
+        void Turn(object snapshot, bool initial = false) => monitorType.GetMethod("ObserveReplyTurn", Members)
+            .Invoke(monitor, new object[] { snapshot, initial, initial });
+        void Retire(object snapshot)
+        {
+            MethodInfo retire = monitorType.GetMethod("RetireReplyTurn", Members);
+            object logical = readerType.GetMethod("ReadLogicalIdentities", Static).Invoke(null, new object[] { list });
+            retire.Invoke(monitor, retire.GetParameters().Length == 1 ? new object[] { snapshot } : new object[] { snapshot, logical });
+        }
+        bool PollTurn(object snapshot, bool? responding)
+        {
+            object logical = readerType.GetMethod("ReadLogicalIdentities", Static).Invoke(null, new object[] { list });
+            buffer.GetType().GetMethod("ValidateReplyHistory", Members)?.Invoke(buffer, new object[] { snapshot, logical });
+            bool active = Startup(snapshot, responding);
+            bool initial = active;
+            if (!initial && !(bool)monitorType.GetField("sawNewTurn", Members).GetValue(monitor) &&
+                ((bool)monitorType.GetField("sawResponding", Members).GetValue(monitor) || (bool)Get(snapshot, "HasFooter")))
+            {
+                MethodInfo appended = buffer.GetType().GetMethod("TryBeginAppendedReplyTurn", Members);
+                initial = appended != null
+                    ? (bool)appended.Invoke(buffer, new object[] { snapshot, logical, responding })
+                    : (bool)buffer.GetType().GetMethod("TryBeginInitialReplyTurn", Members).Invoke(buffer, new object[] { snapshot, logical });
+            }
+            monitorType.GetMethod("ObserveReplyTurn", Members).Invoke(monitor, new object[] { snapshot, initial, active });
+            return initial;
+        }
+        void Replace(object[] replacementIds, bool body, string label, string text, bool tool = false, string followingBody = null)
+        {
+            var replacement = (ItemsControl)ChatTranscriptReaderRegressionTests.CreateNativeStartupList(replacementIds, body, label, text, tool, followingBody);
+            object[] rows = replacement.Items.Cast<object>().ToArray();
+            replacement.Items.Clear();
+            while (list.Items.Count > tailStart) list.Items.RemoveAt(list.Items.Count - 1);
+            foreach (object row in rows) list.Items.Add(row);
+            ChatTranscriptReaderRegressionTests.RefreshNativeStartupList(list);
+            Check(ReferenceEquals(list.DataContext, context), "Native recreation changed the session context fixture.");
+        }
+        object early = Read();
+        Check(early != null && (int)Get(early, "BodyCount") == 0 && ((IList)Get(early, "PrecedingUserIdentities")).Count == 2,
+            "The actual DLL missed the real native early response header/question shape.");
+        Check(!Startup(early, null), "Unknown responding metadata confirmed a native first turn.");
+        Check(Startup(early, true), "The native empty first turn was not confirmed before logical-reference recreation.");
+        Turn(early, true);
+        Check(!(bool)monitorType.GetField("needBaseline", Members).GetValue(monitor) &&
+            (bool)monitorType.GetField("sawNewTurn", Members).GetValue(monitor) && !(bool)Get(early, "HasNewBodyIdentity"),
+            "The production lifecycle failed to leave settling or treated an empty native turn as a deliverable reply.");
+        Check(tracker.GetType().GetMethod("Observe", Members).Invoke(tracker, new object[] { early, true }) == null,
+            "An empty native turn reached completion delivery.");
+        object[] replacedIds = Ids();
+        Replace(replacedIds, false, earlyLabel, null);
+        object recreatedEmpty = Read();
+        Check(!Startup(recreatedEmpty, true), "Logical recreation confirmed the native first turn twice.");
+        Turn(recreatedEmpty);
+        Check(!(bool)Get(recreatedEmpty, "HasNewBodyIdentity"), "Recreated empty native rows fabricated a reply body.");
+        Replace(replacedIds, true, "GitHub Copilot", new string('p', 76));
+        object placeholder = Read();
+        Turn(placeholder);
+        Check((bool)Get(placeholder, "HasNewBodyIdentity") && (bool)monitorType.GetField("sawNewReplyBodyIdentity", Members).GetValue(monitor),
+            "Complete native row recreation blocked the new first body in the actual lifecycle.");
+        MethodInfo track = tracker.GetType().GetMethod("Observe", Members);
+        Check(track.Invoke(tracker, new object[] { placeholder, true }) == null, "A responding placeholder was delivered as completed.");
+        const string first = "A first reply now reaches the native Reader";
+        Check(first.Length == 43, "First-reply fixture length drifted from the observed case.");
+        Replace(replacedIds, true, "GitHub Copilot", first);
+        for (int i = 0; i < 4; i++)
+        {
+            object completed = Read();
+            Turn(completed);
+            Check((i == 3 || (bool)Get(completed, "HasNewBodyIdentity")) && (string)Get(completed, "Text") == first,
+                "The final first reply lost identity admission or changed content.");
+            Check(ReferenceEquals(track.Invoke(tracker, new object[] { completed, false }), i == 2 ? completed : null),
+                "The native first reply was missed, offered prematurely, or offered more than once.");
+            if (i == 2) Retire(completed);
+        }
+        Check(!PollTurn(Read(), false) && !(bool)monitorType.GetField("sawNewTurn", Members).GetValue(monitor),
+            "Idle reopening armed the already delivered first reply.");
+        object[] AppendNativeTurn()
+        {
+            tailStart = list.Items.Count;
+            object[] appendedIds = Ids();
+            Replace(appendedIds, false, earlyLabel, null);
+            object empty = Read();
+            Check(list.Items.Count == tailStart + 4 && PollTurn(empty, true),
+                "A consecutive native empty turn with later=0 was never armed from the completed logical fence.");
+            Check((bool)monitorType.GetField("sawNewTurn", Members).GetValue(monitor) && !(bool)Get(empty, "HasNewBodyIdentity"),
+                "Appended native confirmation lost the new turn or fabricated a fresh body.");
+            object[] recreated = Ids();
+            Replace(recreated, false, earlyLabel, null);
+            Check(!PollTurn(Read(), true), "Replacing only the new native tail armed the same turn twice.");
+            return recreated;
+        }
+        object[] secondIds = AppendNativeTurn();
+        string second = identicalReply ? first : "The second native reply is admitted in this same chat now";
+        Check(second.Length == (identicalReply ? 43 : 57), "Second-reply fixture length drifted from the observed case.");
+        Replace(secondIds, true, "GitHub Copilot", second);
+        for (int i = 0; i < 4; i++)
+        {
+            object completed = Read();
+            PollTurn(completed, false);
+            Check((i == 3 || (bool)Get(completed, "HasNewBodyIdentity")) && (string)Get(completed, "Text") == second,
+                "The later reply lost its existing fresh-body admission.");
+            Check(ReferenceEquals(track.Invoke(tracker, new object[] { completed, false }), i == 2 ? completed : null),
+                "Second-turn completion regressed or replayed the first reply.");
+            if (i == 2) Retire(completed);
+        }
+        Check(!PollTurn(Read(), false), "Retiring the second turn replayed its idle snapshot.");
+        object[] thirdIds = AppendNativeTurn();
+        Replace(thirdIds, true, earlyLabel, new string('p', 76));
+        object thirdPlaceholder = Read();
+        PollTurn(thirdPlaceholder, true);
+        Check((bool)Get(thirdPlaceholder, "HasNewBodyIdentity") && track.Invoke(tracker, new object[] { thirdPlaceholder, true }) == null,
+            "The third native placeholder was blocked or prematurely completed.");
+        string opening = "The third reply has a first paragraph before its tool.".PadRight(96, ' ') + ".";
+        Replace(thirdIds, true, earlyLabel, opening, true);
+        object withTool = Read();
+        PollTurn(withTool, true);
+        Check((bool)Get(withTool, "HasNewBodyIdentity") && (int)Get(withTool, "ToolItems") == 1 && (string)Get(withTool, "Text") == opening,
+            "The third turn lost its tool-separated first body or included tool text.");
+        Replace(thirdIds, true, earlyLabel, opening, true, new string('g', 76));
+        object growing = Read();
+        PollTurn(growing, true);
+        Check(((string)Get(growing, "Text")).Length == 174 && (int)Get(growing, "BodyCount") == 2 &&
+            track.Invoke(tracker, new object[] { growing, true }) == null, "The third multipart growth was missed or delivered while responding.");
+        string finalBody = "The final multipart body remains separate from the tool.".PadRight(2237, 'x') + ".";
+        Replace(thirdIds, true, "GitHub Copilot", opening, true, finalBody);
+        for (int i = 0; i < 4; i++)
+        {
+            object completed = Read();
+            PollTurn(completed, false);
+            Check((i == 3 || (bool)Get(completed, "HasNewBodyIdentity")) && ((string)Get(completed, "Text")).Length == 2336 &&
+                (int)Get(completed, "BodyCount") == 2 && (int)Get(completed, "ToolItems") == 1,
+                "The long third reply lost admission, multipart shape or tool exclusion.");
+            Check(ReferenceEquals(track.Invoke(tracker, new object[] { completed, false }), i == 2 ? completed : null),
+                "The third consecutive long native reply was silent, premature or offered more than once.");
+            if (i == 2) Retire(completed);
+        }
+        Check(!PollTurn(Read(), false), "The retired long third reply replayed on idle observation.");
+        Check(messages.Any(message => message.Contains("fully exposed native empty responding turn")) &&
+            messages.All(message => !message.Contains(first) && !message.Contains(second) && !message.Contains(earlyLabel == string.Empty ? "fixture question" : earlyLabel)),
+            "Native startup lifecycle diagnostics were absent or exposed fixture content.");
+    }
+
+    private static void MonitorStartupReply(bool settleBeforeBody)
+    {
+        Type monitorType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReplyMonitor", true);
+        Type registryType = assembly.GetType("VsCopilotChatVoice.Monitor.ReplyStreamRegistry", true);
+        Type itemType = assembly.GetType("VsCopilotChatVoice.Monitor.ChatItemInfo", true);
+        object registry = Activator.CreateInstance(registryType, Members, null, new object[] { null }, null);
+        object delivery = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(
+            assembly.GetType("VsCopilotChatVoice.VisualStudio.ExplicitReplyDelivery", true));
+        var messages = new List<string>();
+        object monitor = Activator.CreateInstance(monitorType, Members, null, new object[]
+            { delivery, registry, new Action<string>(messages.Add), new Action<Exception>(error => { throw error; }), CancellationToken.None }, null);
+        object buffer = monitorType.GetField("transcript", Members).GetValue(monitor);
+        MethodInfo startup = monitorType.GetMethod("ObserveStartup", Members);
+        object[] ids = Enumerable.Range(0, 5).Select(_ => new object()).ToArray();
+        object Item(string text, int id, params string[] markers) => Activator.CreateInstance(itemType, Members, null,
+            new object[] { text, markers, markers.Length == 0 ? 1 : 5, ids[id] }, null);
+        object user = Item("User", 0), question = Item("A neutral fixture question.", 1, "PART_FlowScrollViewer"),
+            header = Item("GitHub Copilot", 2), footer = Item("Actions", 3, "PART_LikeButton");
+        object Observe(params object[] rows)
+        {
+            Array items = Array.CreateInstance(itemType, rows.Length);
+            for (int i = 0; i < rows.Length; i++) items.SetValue(rows[i], i);
+            return buffer.GetType().GetMethod("Observe", Members).Invoke(buffer, new object[] { items, DateTime.UtcNow });
+        }
+        bool Startup(object snapshot, object[] logical, bool? responding)
+        {
+            if (startup != null) return (bool)startup.Invoke(monitor, new object[] { snapshot, logical, responding });
+            // Frozen builds discarded the busy baseline and had only the idle, appended-question gate.
+            buffer.GetType().GetMethod("BaselineLogicalRows", Members).Invoke(buffer, new object[] { null });
+            return snapshot != null && (bool)buffer.GetType().GetMethod("TryBeginInitialReplyTurn", Members)
+                .Invoke(buffer, new object[] { snapshot, logical });
+        }
+        Check(!Startup(Observe(), ids.Take(4).ToArray(), null), "Unknown metadata admitted an unrendered startup turn.");
+        object empty = Observe(user, question, header, footer);
+        Check(!Startup(empty, ids.Take(4).ToArray(), true), "An empty responding turn delivered a reply.");
+        if (settleBeforeBody)
+        {
+            buffer.GetType().GetMethod("BaselineLogicalRows", Members).Invoke(buffer, new object[] { null });
+            monitorType.GetField("needBaseline", Members).SetValue(monitor, false);
+        }
+        object opening = Observe(user, question, header, Item("The fresh opening paragraph.", 4, "PART_FlowScrollViewer"), footer);
+        Check(Startup(opening, new[] { ids[0], ids[1], ids[2], ids[4], ids[3] }, false),
+            "A chat switched while responding never admitted its fresh first body after the busy baseline.");
+        Check((bool)Get(opening, "HasNewBodyIdentity") && !(bool)monitorType.GetField("needBaseline", Members).GetValue(monitor),
+            "Startup confirmation lost body freshness or remained trapped in baseline settling.");
+        Check(!Startup(opening, new[] { ids[0], ids[1], ids[2], ids[4], ids[3] }, true), "Startup armed the same reply twice.");
+        object tracker = monitorType.GetField("tracker", Members).GetValue(monitor);
+        tracker.GetType().GetMethod("BeginNewTurn", Members).Invoke(tracker, null);
+        MethodInfo track = tracker.GetType().GetMethod("Observe", Members);
+        for (int i = 0; i < 4; i++)
+            Check(ReferenceEquals(track.Invoke(tracker, new object[] { opening, false }), i == 2 ? opening : null),
+                "Startup completion skipped the three-observation gate or offered the reply twice.");
+    }
+
+    private static void MonitorStreamIdleCompletion()
+    {
+        Type monitorType = assembly.GetType("VsCopilotChatVoice.VisualStudio.ReplyMonitor", true);
+        Type registryType = assembly.GetType("VsCopilotChatVoice.Monitor.ReplyStreamRegistry", true);
+        Type snapshotType = assembly.GetType("VsCopilotChatVoice.Monitor.ChatReplySnapshot", true);
+        Type plannerType = assembly.GetType("VsCopilotChatVoice.Monitor.ReplyStreamPlanner", true);
+        const string first = "The streamed opening is already spoken.";
+        const string tail = "Only this remaining paragraph should follow.";
+        foreach (bool? responding in new bool?[] { false, null })
+        {
+            var messages = new List<string>();
+            object registry = Activator.CreateInstance(registryType, Members, null, new object[] { null }, null);
+            // Stream-only calls must not start the concrete delivery service's real metadata or ingress pipes.
+            object delivery = System.Runtime.Serialization.FormatterServices.GetUninitializedObject(
+                assembly.GetType("VsCopilotChatVoice.VisualStudio.ExplicitReplyDelivery", true));
+            object monitor = Activator.CreateInstance(monitorType, Members, null, new object[]
+                { delivery, registry, new Action<string>(messages.Add), new Action<Exception>(error => { throw error; }), CancellationToken.None }, null);
+            void Set(string name, object value) => monitorType.GetField(name, Members).SetValue(monitor, value);
+            object Read(string name) => monitorType.GetField(name, Members).GetValue(monitor);
+            object Invoke(string name, params object[] args) => monitorType.GetMethod(name, Members).Invoke(monitor, args);
+            object Snapshot(string text)
+            {
+                object snapshot = Activator.CreateInstance(snapshotType, true);
+                snapshotType.GetProperty("Text", Members).SetValue(snapshot, text);
+                snapshotType.GetProperty("StreamText", Members).SetValue(snapshot, text);
+                snapshotType.GetProperty("HasNewBodyIdentity", Members).SetValue(snapshot, true);
+                return snapshot;
+            }
+            IList sent = (IList)Read("streamSent");
+            object[] initialPlan = { sent, first + "\n\n", false, null, true };
+            plannerType.GetMethod("Next", Static).Invoke(null, initialPlan);
+            Array initial = (Array)initialPlan[3];
+            Check(initial.Length == 1, "The idle-stream fixture did not seed exactly one committed opening.");
+            sent.Add(initial.GetValue(0));
+            registryType.GetMethod("Open", Members).Invoke(registry, new object[] { "idle-stream" });
+            Set("streamId", "idle-stream");
+            Set("sawResponding", true);
+            Set("sawNewTurn", true);
+            Set("streamGrewAt", DateTime.UtcNow.AddMinutes(-1));
+            object idle = Snapshot(first + "\n\n");
+            for (int i = 0; i < 3; i++)
+            {
+                Check(!(bool)Invoke("Streamed", idle, responding), "An existing stream started another delivery during an idle gap.");
+                object[] state = { "idle-stream", null, false };
+                Check((bool)registryType.GetMethod("TryGet", Members).Invoke(registry, state) && !(bool)state[2] &&
+                    (string)Read("streamId") == "idle-stream" && sent.Count == 1,
+                    "An expired no-growth interval closed the stream or forgot the already-spoken opening.");
+            }
+            Check(messages.Count(message => message.Contains("waiting for confirmed completion")) == 1,
+                "An idle stream did not report its retained-prefix wait exactly once.");
+            if (!responding.HasValue)
+            {
+                object growth = Snapshot(first + "\n\n" + tail + "\n\n");
+                Invoke("Streamed", growth, true);
+                Invoke("Streamed", growth, true);
+                Check(sent.Count == 2 && !(bool)Read("streamStalled"), "Resumed growth did not append once and clear the idle-wait diagnostic.");
+            }
+            object final = Snapshot(first + "\n\n" + tail);
+            object tracker = Read("tracker");
+            MethodInfo observe = tracker.GetType().GetMethod("Observe", Members);
+            for (int i = 0; i < 3; i++)
+            {
+                Invoke("Streamed", final, false);
+                object completed = observe.Invoke(tracker, new object[] { final, false });
+                Check(i == 2 ? ReferenceEquals(completed, final) : completed == null,
+                    "Idle completion bypassed the three matching observation gate.");
+                Check((string)Read("streamId") == "idle-stream", "The completion gate lost the original stream before finalization.");
+                if (completed != null) Invoke("FinishStream", completed);
+            }
+            object[] finished = { "idle-stream", null, false };
+            Check((bool)registryType.GetMethod("TryGet", Members).Invoke(registry, finished) && (bool)finished[2],
+                "Confirmed completion did not close the original stream.");
+            object[] appended = ((IEnumerable)finished[1]).Cast<object>().ToArray();
+            Check(appended.Length == 1 && (string)Get(appended[0], "Block").GetType().GetField("Text").GetValue(Get(appended[0], "Block")) == tail,
+                "Finalization replayed the opening, duplicated resumed growth or dropped the remaining paragraph.");
+            Check(Read("streamId") == null && sent.Count == 0 && observe.Invoke(tracker, new object[] { final, false }) == null,
+                "Finalization retained an active stream or offered the finished reply twice.");
+        }
+    }
+
     private static void ReceiptAndVersion()
     {
         Type blockType = assembly.GetType("VsCopilotChatVoice.History.CapturedReplyBlock", true);

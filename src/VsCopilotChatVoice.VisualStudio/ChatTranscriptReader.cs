@@ -20,6 +20,7 @@ internal static class ChatTranscriptReader
     private const int MaxRowNodes = 4000;
     private const int MaxDepth = 60;
     private const string PendingLabel = "Pending";
+    private const string NativeResponseHeaderType = "Microsoft.VisualStudio.Copilot.UI.HarnessUi.Sessions.HarnessResponseHeaderViewModel";
 
     // Keep the preceding question when exposed. Budgets cover the whole look, not each individual row.
     internal static List<ChatItemInfo> ReadTail(FrameworkElement sessionList, out int totalRows, out ChatTranscriptReadStatus status)
@@ -43,7 +44,7 @@ internal static class ChatTranscriptReader
             if (!string.Equals(row.GetClassName(), ItemClassName, StringComparison.Ordinal)) continue;
             ChatItemInfo? item = Describe(row, ref budget, ref characters, out ChatTranscriptReadStatus read);
             if (item == null) { status = read; return new List<ChatItemInfo>(); }
-            bool header = item.Name == ChatTranscriptAnalyzer.AssistantHeader && ChatTranscriptAnalyzer.IsHeaderCandidate(item);
+            bool header = ChatTranscriptAnalyzer.IsAssistantHeader(item);
             if (assistant && (header || item.Markers.Contains(ChatTranscriptAnalyzer.LikeButton))) break;
             if (items.Count == 0 && item.Markers.Count == 0 && item.ChildCount <= 2 &&
                 item.Name.StartsWith("Microsoft.VisualStudio.", StringComparison.Ordinal)) continue;
@@ -71,6 +72,50 @@ internal static class ChatTranscriptReader
         return identity is string || identity?.GetType().IsValueType == true ? null : identity;
     }
 
+    internal static string DescribeStartupRows(FrameworkElement sessionList, IReadOnlyList<ChatItemInfo> rows,
+        IReadOnlyList<object?>? logical, IReadOnlyList<object?>? previous)
+    {
+        sessionList.Dispatcher.VerifyAccess();
+        var anchors = new List<string>();
+        if (logical != null)
+            for (int i = 0; i < Math.Min(logical.Count, 8); i++)
+                anchors.Add(DiagnosticIndex(previous, logical[i]).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var details = new List<string>();
+        for (int i = 0; i < Math.Min(rows.Count, 8); i++)
+        {
+            ChatItemInfo row = rows[i];
+            string flags = (row.Name == ChatTranscriptAnalyzer.AssistantHeader ? "A" : "") +
+                (ChatTranscriptAnalyzer.IsHeaderCandidate(row) ? "H" : "") +
+                (row.Name.Length == 0 ? "E" : "") +
+                (row.Markers.Contains(ChatTranscriptAnalyzer.BodyViewer) ? "B" : "") +
+                (row.Markers.Contains(ChatTranscriptAnalyzer.LikeButton) ? "F" : "") +
+                (row.Markers.Contains("toolCallExpander") || row.Markers.Contains("HeaderSite") ? "T" : "") +
+                (row.Markers.Contains(ChatTranscriptAnalyzer.PendingVisibleMarker) ? "P" : "") +
+                (row.Markers.Contains(ChatTranscriptAnalyzer.PendingHiddenMarker) ? "p" : "");
+            details.Add("r" + i + ":logical=" + DiagnosticIndex(logical, row.Identity) + ":flags=" + (flags.Length == 0 ? "-" : flags) +
+                ":children=" + row.ChildCount + ":type=" + DiagnosticType(row.Identity));
+        }
+        return "listType=" + DiagnosticType(sessionList) + " contextType=" + DiagnosticType(sessionList.DataContext) +
+            " logical=" + (logical == null ? "unavailable" : logical.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)) +
+            " previous=" + (previous == null ? "unavailable" : previous.Count.ToString(System.Globalization.CultureInfo.InvariantCulture)) +
+            " previousAnchors=" + (anchors.Count == 0 ? "none" : string.Join(",", anchors)) + " realized=" + rows.Count +
+            " sample=" + details.Count + " rows=" + string.Join(";", details);
+    }
+
+    private static int DiagnosticIndex(IReadOnlyList<object?>? identities, object? identity)
+    {
+        if (identities != null && identity != null)
+            for (int i = 0; i < identities.Count; i++)
+                if (ReferenceEquals(identities[i], identity)) return i;
+        return -1;
+    }
+
+    private static string DiagnosticType(object? value)
+    {
+        string name = value?.GetType().FullName ?? "none";
+        return name.Length <= 96 ? name : name.Substring(0, 96);
+    }
+
     private static ChatItemInfo? Describe(AutomationPeer row, ref int budget, ref int characters, out ChatTranscriptReadStatus status)
     {
         status = ChatTranscriptReadStatus.Complete;
@@ -82,8 +127,11 @@ internal static class ChatTranscriptReader
         if (status != ChatTranscriptReadStatus.Complete) return null;
         object? identity = row is ItemAutomationPeer item ? item.Item :
             row is FrameworkElementAutomationPeer element && element.Owner is FrameworkElement owner ? owner.DataContext : null;
+        identity = ItemIdentity(identity);
+        if (string.Equals(identity?.GetType().FullName, NativeResponseHeaderType, StringComparison.Ordinal))
+            markers.Add(ChatTranscriptAnalyzer.NativeAssistantHeaderMarker);
         // Containers and peers can be recycled; only the underlying reference-type item can anchor a missing header.
-        return new ChatItemInfo(name, markers, row.GetChildren()?.Count ?? 0, ItemIdentity(identity));
+        return new ChatItemInfo(name, markers, row.GetChildren()?.Count ?? 0, identity);
     }
 
     internal static List<ChatItemInfo> ReadItems(FrameworkElement sessionList)

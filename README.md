@@ -33,12 +33,19 @@ with a themed reader and companion skill. Not an official Microsoft or GitHub pr
 - The 0.5.107 source build passes with the existing warnings and the focused Reader/monitor executable passes 320 playback/state assertions, 7 live-progress mappings and speech-output suppression. Runtime audible acceptance and deployment to the main Visual Studio instance remain pending; no claim is made that UI extraction failures are impossible.
 - Build/package output must use the new `bin\\0.5.107` folder and versioned VSIX; frozen 0.5.106 artifacts remain unchanged.
 
+## 0.5.119 fix - Play does nothing after Stop
+
+- Reported: after pressing Stop during a long reply, Play in the Reader did nothing, and later replies were not read either, until the chat was reopened or Visual Studio restarted.
+- Cause: Stop waits for the speech worker to exit (up to 2 s graceful, then kill and up to 2 s more) and for other apps' audio to be restored. The reply policy allowed only the 5 s control deadline for that. A Stop that took longer marked the policy Failed, and nothing a user could do cleared it: Play was ignored without an error and the late Stop acknowledgement was discarded.
+- Fix: Stop now has its own 15 s deadline (`ReplyPlaybackPolicy.StopTimeout`; Pause/Resume keep 5 s, Start keeps 20 s). A Stop acknowledged after its deadline still counts as proof the reader is silent. Pressing Play, or turning read-aloud on again, clears a reader failure once the reader is verified silent (the late Stop acknowledgement, or no outstanding command, every Stop finished and the shown Reader stopped), then plays as usual. A Reader that is still speaking or retiring is never reset. Each attempt is written to `reader.log` (`policy failure ... cleared/kept`).
+- Verified offline on 2026-12-07 with the Debug build in `bin\0.5.119` (`VsCopilotChatVoice.0.5.119.vsix`, deploy off): `--playback-driver-probe` 130 (new late-Stop then Play regression), `--reply-queue-probe` 533, `--automatic-playback-probe` 221, `--speaker-state-probe` 89, `--reader-reply-binding-probe` 67, `--native-reply-subscription-probe` 29, `--reader-playback-probe` 247, `--error-boundaries-probe` 37, `--speaker-persistence-probe` 77, `--reply-delivery-probe` 40, default 320. Pending: Exp check with a real long reply, then main-instance install with approval.
+
 ## 0.5.118 diagnostic - Reader log file
 
 - Reported: after the user pressed Stop, pressing Play in the Reader did nothing (status "Stopped. Follow suspended.", no error). The cause could not be traced because Reader diagnostics went only to the Visual Studio ActivityLog, which is kept only when Visual Studio runs with `/log`.
 - Reader diagnostics are now also written to `%LOCALAPPDATA%\VsCopilotChatVoice\Logs\reader.log` (time and Visual Studio process id per line; names, phases and counts only, never reply text). The file is bounded like `controller.log`: at 1 MB it becomes `reader.log.1` (replacing the previous one), so at most about 2 MB is kept. Write failures are ignored.
 - New entries: Reader Play/Stop clicks (and a Play ignored because the frame is unavailable), which policy action the toggle chose (Pause, Resume or PlayLatest) and whether it issued a new command, every policy command with its cancellation or failure, Reader play/stop/failure, waiting for and failing to retire the previous speech worker, and playback failure messages. Existing reply-received and speech-worker lines go to the file too.
-- Not fixed yet: the Play-after-Stop issue itself; the log is meant to identify it on the next occurrence.
+- Not fixed in 0.5.118: the Play-after-Stop issue itself (fixed in 0.5.119).
 - Verified offline on 2026-12-07 with the Debug build in `bin\0.5.118` (`VsCopilotChatVoice.0.5.118.vsix`, deploy off): `--error-boundaries-probe` 37, `--reader-playback-probe` 247, `--playback-driver-probe` 117. Pending: install and confirm the log fills in during real Play/Stop use.
 
 ## 0.5.117 fix - Reader voice and other audio ratcheting quieter

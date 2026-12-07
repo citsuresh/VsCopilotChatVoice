@@ -132,16 +132,14 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
     internal void SetPreferences(bool enabled, ReplyQueuePolicy policy, bool replayLatest = false)
     {
         VerifyAlive();
+        bool reenabled = enabled && !speaker;
         speaker = enabled;
         driver.SetSpeaker(enabled && !ReadAloudCaptureStop.IsCaptureHeld);
         driver.SetPolicy(policy);
+        if (reenabled && !replayLatest && !ReadAloudCaptureStop.IsCaptureHeld) RecoverFailure("read-aloud on");
         if (enabled && replayLatest && !ReadAloudCaptureStop.IsCaptureHeld)
         {
-            if (driver.Phase == ReplyPlaybackPhase.Failed)
-            {
-                driver.ResetFailure(driver.ReaderStopped);
-                if (driver.Failure == null) reportedFailure = null;
-            }
+            RecoverFailure("replay latest");
             driver.PlayLatest();
         }
         if (!enabled) DetachView();
@@ -292,11 +290,27 @@ internal sealed class NativeReplyPlayback : IReplyPlaybackReader, IDisposable
         Log("policy toggle: reader=" + phase + " policy=" + driver.Phase + " -> " + chosen + " pending=" + Describe(command));
         if (chosen == "Pause") driver.Pause();
         else if (chosen == "Resume") driver.Resume();
-        else driver.PlayLatest();
+        else { RecoverFailure("play"); driver.PlayLatest(); }
         if (ReferenceEquals(before, command))
             Log("policy toggle issued no new command: policy=" + driver.Phase + " failure=" + (driver.Failure ?? "none"));
         ReportFailure();
         return commandWork;
+    }
+
+    // A failed Stop (late or unconfirmed) left the policy Failed, which ignored every later Play and new reply until the chat was reopened.
+    // A user request to play again clears it once the reader is verified silent: its Stop was acknowledged late, or no command is
+    // outstanding, every Stop has finished, and the shown reader is stopped.
+    private void RecoverFailure(string trigger)
+    {
+        if (driver.Phase != ReplyPlaybackPhase.Failed) return;
+        ReaderPlaybackPhase? shown = view?.Controller.Phase;
+        bool quiet = command == null && stopping.IsCompleted &&
+            (shown == null || shown == ReaderPlaybackPhase.Stopped || shown == ReaderPlaybackPhase.Finished);
+        string failure = driver.Failure ?? "none";
+        bool recovered = driver.RecoverFailure(quiet);
+        Log("policy failure " + failure + " on " + trigger + ": " + (recovered ? "cleared" : "kept") +
+            " verifiedStopped=" + driver.ReaderStopped + " quiet=" + quiet + " reader=" + (shown?.ToString() ?? "none"));
+        if (recovered) reportedFailure = null;
     }
 
     private void StopFromUser()

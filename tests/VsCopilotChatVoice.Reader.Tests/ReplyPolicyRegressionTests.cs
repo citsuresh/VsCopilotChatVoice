@@ -313,7 +313,8 @@ internal static class ReplyPolicyRegressionTests
         {
             ReplyPlaybackDecision start = f.Add("A"); f.Reader.Apply(start);
             Check(ReplyPlaybackPolicy.StartupTimeout == TimeSpan.FromSeconds(20) &&
-                ReplyPlaybackPolicy.CommandTimeout == TimeSpan.FromSeconds(5), "Startup and control deadline bounds changed.");
+                ReplyPlaybackPolicy.CommandTimeout == TimeSpan.FromSeconds(5) && ReplyPlaybackPolicy.StopTimeout == TimeSpan.FromSeconds(15),
+                "Startup and control deadline bounds changed.");
             f.Clock.Now = ReplyPlaybackPolicy.CommandTimeout;
             Check(f.Model.Tick().Action == ReplyPlaybackAction.None && f.Model.IsCurrentCommand(start),
                 "Cold startup was retired at the short control deadline.");
@@ -324,6 +325,8 @@ internal static class ReplyPolicyRegressionTests
             Check(stop.Action == ReplyPlaybackAction.Stop && stop.Reason == "ReaderTimeout", "Unacknowledged start did not fail boundedly.");
             Check(f.Model.Acknowledge(start.CommandId).Reason == "LateAcknowledgement", "Expired startup acknowledgement was accepted.");
             f.Clock.Now += ReplyPlaybackPolicy.CommandTimeout;
+            Check(f.Model.Tick().Action == ReplyPlaybackAction.None && f.Model.Phase == ReplyPlaybackPhase.Stopping, "Stop expired at the control deadline.");
+            f.Clock.Now += ReplyPlaybackPolicy.StopTimeout - ReplyPlaybackPolicy.CommandTimeout;
             Check(f.Model.Tick().Reason == "ReaderStopTimeout" && f.Model.Phase == ReplyPlaybackPhase.Failed, "Never-acknowledged stop did not fail visibly.");
             Check(f.Add("B").Action == ReplyPlaybackAction.None && f.Model.Resume().Reason == "ReaderFailure", "Failure started queued playback.");
             Check(f.Model.ResetFailure(false).Reason == "ReadAloudStopRequired", "Failure reset assumed reader silence.");

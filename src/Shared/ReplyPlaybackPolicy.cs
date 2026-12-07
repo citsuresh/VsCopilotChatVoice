@@ -39,6 +39,8 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
 {
     internal static readonly TimeSpan CommandTimeout = TimeSpan.FromSeconds(5);
     internal static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(20);
+    // Stop waits for the speech worker to exit (up to 2 s graceful, then kill and 2 s more) and for audio to be restored.
+    internal static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(15);
     private readonly CapturedReplyCatalog catalog;
     private readonly IReplyPlaybackClock clock;
     private readonly SingleThreadGuard thread = new SingleThreadGuard();
@@ -97,7 +99,8 @@ internal sealed class ReplyPlaybackPolicy : IDisposable
     {
         commandId = checked(++sequence);
         if (action == ReplyPlaybackAction.Start) generation = commandId;
-        deadline = lastTime + (action == ReplyPlaybackAction.Start ? StartupTimeout : CommandTimeout);
+        deadline = lastTime + (action == ReplyPlaybackAction.Start ? StartupTimeout :
+            action == ReplyPlaybackAction.Stop ? StopTimeout : CommandTimeout);
         Phase = action switch
         {
             ReplyPlaybackAction.Start => ReplyPlaybackPhase.Starting,

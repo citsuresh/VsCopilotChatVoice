@@ -104,6 +104,15 @@ internal sealed class ReplyPolicyDriver : IDisposable
         Pump(decision);
     }
 
+    // Clears a reader failure when the reader is verified silent; used only for an explicit user request to play again.
+    internal bool RecoverFailure(bool readerQuiet)
+    {
+        Enter();
+        if (policy.Phase != ReplyPlaybackPhase.Failed) return false;
+        ResetFailure(verifiedStopped || readerQuiet);
+        return policy.Phase == ReplyPlaybackPhase.Stopped;
+    }
+
     internal void Tick()
     {
         thread.Enter();
@@ -188,9 +197,12 @@ internal sealed class ReplyPolicyDriver : IDisposable
         ReplyPlaybackDecision decision;
         if (signal.Kind == ReplyReaderSignalKind.Acknowledged)
         {
-            if (sent == null || signal.CommandId != sent.CommandId || signal.Generation != sent.Generation ||
-                signal.Action != sent.Action || !policy.IsCurrentCommand(sent))
+            bool matchesSent = sent != null && signal.CommandId == sent.CommandId && signal.Generation == sent.Generation &&
+                signal.Action == sent.Action;
+            if (!matchesSent || !policy.IsCurrentCommand(sent!))
             {
+                // A Stop that finished after its deadline still proves the reader is silent, so a later explicit Play can recover.
+                if (matchesSent && signal.Action == ReplyPlaybackAction.Stop) { sent = null; verifiedStopped = true; }
                 Pump(policy.Tick());
                 return;
             }

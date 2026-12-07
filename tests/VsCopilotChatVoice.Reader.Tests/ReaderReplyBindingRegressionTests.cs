@@ -216,7 +216,7 @@ internal static class ReaderReplyBindingRegressionTests
         Throws<InvalidOperationException>(() => stalled.ReaderDisposed(), "A live Reader was detached without requested shutdown.");
         stalled.Dispose();
         Check(!stalled.Policy.Driver.IsClosed && stalledEntry.Calls.Last() == "stop", "Close claimed an unacknowledged Stop.");
-        stalledClock.Now = TimeSpan.FromSeconds(6); stalled.Tick();
+        stalledClock.Now = ReplyPlaybackPolicy.StopTimeout + TimeSpan.FromSeconds(1); stalled.Tick();
         Check(stalled.Policy.Driver.Failure == "ReaderStopTimeout", "Close timeout was hidden.");
         Check(!stalledEntry.Playing, "Fake speech instance was not stopped before final disposal.");
         stalled.ReaderDisposed();

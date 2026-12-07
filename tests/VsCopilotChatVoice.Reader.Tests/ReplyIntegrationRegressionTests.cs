@@ -305,10 +305,38 @@ internal static class ReplyIntegrationRegressionTests
             clock.Now = ReplyPlaybackPolicy.StartupTimeout; driver.Tick(); var stop = reader.Commands.Last();
             Check(driver.Failure == "ReaderTimeout" && stop.Action == ReplyPlaybackAction.Stop, "Missing start acknowledgement did not fail visibly and stop.");
             reader.Ack(start); Check(reader.Commands.Count == 2, "Expired acknowledgement resurrected start.");
-            clock.Now += ReplyPlaybackPolicy.CommandTimeout; driver.Tick();
+            clock.Now += ReplyPlaybackPolicy.StopTimeout; driver.Tick();
             Check(driver.Phase == ReplyPlaybackPhase.Failed && driver.Failure == "ReaderStopTimeout" && !driver.ReaderStopped, "Missing stop acknowledgement claimed silence.");
             driver.ResetFailure(false); Check(driver.Phase == ReplyPlaybackPhase.Failed && !driver.ReaderStopped, "Failure reset without stop proof succeeded.");
             driver.ResetFailure(true); Check(driver.Phase == ReplyPlaybackPhase.Stopped && driver.Failure == null && driver.ReaderStopped, "Verified stop did not reset failure or publish its stop proof.");
+        }
+        {
+            // A user Stop whose worker retirement outlived its deadline must not silently disable every later Play.
+            var reader = new Reader { AutoAck = false }; var clock = new Clock(); using var driver = Driver(clock, reader);
+            Check(ReplyPlaybackPolicy.StopTimeout > ReplyPlaybackPolicy.CommandTimeout, "Stop deadline does not cover worker retirement.");
+            driver.Receive(Input(reader.Origin, "long")); reader.Ack(reader.Commands.Last());
+            driver.Stop(); var stop = reader.Commands.Last();
+            clock.Now = ReplyPlaybackPolicy.CommandTimeout; driver.Tick();
+            Check(driver.Phase == ReplyPlaybackPhase.Stopping && driver.Failure == null, "Stop failed at the short control deadline.");
+            clock.Now = ReplyPlaybackPolicy.StopTimeout; driver.Tick();
+            Check(driver.Phase == ReplyPlaybackPhase.Failed && driver.Failure == "ReaderStopTimeout" && !driver.ReaderStopped, "Expired stop was not visible.");
+            int commands = reader.Commands.Count;
+            driver.PlayLatest(); Check(reader.Commands.Count == commands, "Failed policy played without recovery.");
+            Check(!driver.RecoverFailure(false) && driver.Phase == ReplyPlaybackPhase.Failed, "Recovery without stop proof succeeded.");
+            reader.Playing = false; reader.Ack(stop);
+            Check(driver.ReaderStopped && driver.Phase == ReplyPlaybackPhase.Failed, "Late stop acknowledgement was not kept as stop proof.");
+            Check(driver.RecoverFailure(false) && driver.Phase == ReplyPlaybackPhase.Stopped && driver.Failure == null, "Late-acknowledged stop did not allow recovery.");
+            driver.PlayLatest();
+            Check(reader.Starts.SequenceEqual(new[] { "long", "long" }) && driver.Phase == ReplyPlaybackPhase.Starting, "Play after a late stop did not start.");
+            reader.Ack(reader.Commands.Last()); driver.Receive(Input(reader.Origin, "next"));
+            Check(!driver.RecoverFailure(true), "Recovery reported success without a failure.");
+        }
+        {
+            var reader = new Reader { AutoAck = false }; var clock = new Clock(); using var driver = Driver(clock, reader);
+            driver.Receive(Input(reader.Origin, "quiet")); reader.Ack(reader.Commands.Last());
+            driver.Stop(); clock.Now = ReplyPlaybackPolicy.StopTimeout; driver.Tick();
+            reader.Playing = false;
+            Check(driver.RecoverFailure(true) && driver.Phase == ReplyPlaybackPhase.Stopped, "A host-verified quiet reader did not recover.");
         }
         {
             var reader = new Reader(); var clock = new Clock(); using var driver = Driver(clock, reader);
@@ -384,7 +412,7 @@ internal static class ReplyIntegrationRegressionTests
             var reader = new Reader { FailStop = true }; var clock = new Clock(); using var driver = Driver(clock, reader);
             driver.Receive(Input(reader.Origin, "stop-failure")); driver.Stop();
             Check(driver.Failure == "ReaderCommandFailed" && reader.Playing, "Failed stop claimed the reader was silent.");
-            clock.Now = ReplyPlaybackPolicy.CommandTimeout; driver.Tick();
+            clock.Now = ReplyPlaybackPolicy.StopTimeout; driver.Tick();
             Check(driver.Phase == ReplyPlaybackPhase.Failed && driver.Failure == "ReaderStopTimeout", "Failed stop had no bounded terminal failure.");
             reader.Playing = false; reader.FailStop = false; driver.ResetFailure(true);
         }
